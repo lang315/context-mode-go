@@ -184,17 +184,21 @@ func stringsOf(v any) []string {
 	return out
 }
 
-// globToRegex ports security.ts:69-90. "cmd:args" becomes ^cmd(\s args)?$;
-// otherwise * becomes .* and everything else is literal.
+// globToRegex follows Claude Code's Bash rule semantics (spec §2), not
+// security.ts:69-90: only a trailing ":*" is a prefix rule, and a trailing
+// " *" also matches the bare head; both become ^head(\s.*)?$. Any other ":"
+// is literal. * becomes .* and crosses newlines; ? and the rest are literal.
 func globToRegex(glob string, fold bool) *regexp.Regexp {
 	var expr string
-	if cmd, args, ok := strings.Cut(glob, ":"); ok {
-		expr = `^` + regexp.QuoteMeta(cmd) + `(\s` + convertGlobPart(args) + `)?$`
+	if strings.HasSuffix(glob, ":*") || strings.HasSuffix(glob, " *") {
+		expr = `^` + convertGlobPart(glob[:len(glob)-2]) + `(\s.*)?$`
 	} else {
 		expr = `^` + convertGlobPart(glob) + `$`
 	}
 	if fold {
-		expr = `(?i)` + expr
+		expr = `(?is)` + expr
+	} else {
+		expr = `(?s)` + expr
 	}
 	return regexp.MustCompile(expr)
 }

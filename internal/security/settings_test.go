@@ -195,3 +195,29 @@ func TestNewPolicyDirReadsGlobalFromClaudeDir(t *testing.T) {
 		t.Fatalf("EvaluateCommand = %q, want deny", got)
 	}
 }
+
+func TestGlobToRegexCC(t *testing.T) {
+	for _, c := range []struct {
+		glob, cmd string
+		want      bool
+	}{
+		{"curl http://evil*", "curl http://evil.com", true}, // C2: inner colon is literal
+		{"git push origin:feature*", "git push origin:feature1", true},
+		{"*host:8080*", "curl host:8080/x", true},
+		{"git:push*", "git push", false}, // no longer a prefix rule
+		{"tree:*", "tree", true}, {"tree:*", "tree -L 2", true}, {"tree:*", "treex", false},
+		{"ls *", "ls", true}, {"ls *", "ls -la", true}, // C2b
+		{"ls *", "lsof", false}, {"ls *", "ls-foo", false},
+		{"sudo *", "sudo", true}, {"sudo *", "sudoedit x", false},
+		{"rm *", "rm \"a\nb\"", true}, // C3: * crosses newline
+		{"*secret*", "echo a\nb secret", true},
+		{"echo ?", "echo a", false}, {"echo ?", "echo ?", true}, // ? stays literal
+	} {
+		if got := globToRegex(c.glob, false).MatchString(c.cmd); got != c.want {
+			t.Errorf("globToRegex(%q).Match(%q) = %v, want %v", c.glob, c.cmd, got, c.want)
+		}
+	}
+	if !globToRegex("ls *", true).MatchString("LS\n-la") {
+		t.Error("fold + newline: want match")
+	}
+}

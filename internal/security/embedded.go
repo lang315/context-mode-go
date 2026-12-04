@@ -8,9 +8,10 @@ import (
 
 // Quote alternations replace the JS backreference form (['"])(.*?)\1, which
 // RE2 lacks. Leftmost-first submatching makes the lazy bodies equivalent.
+// The s flag lets a quoted command span lines (spec §2, C3).
 const (
-	q2 = `(?:'(.*?)'|"(.*?)")`
-	q3 = `(?:'(.*?)'|"(.*?)"|` + "`(.*?)`" + `)`
+	q2 = `(?s:'(.*?)'|"(.*?)")`
+	q3 = `(?s:'(.*?)'|"(.*?)"|` + "`(.*?)`" + `)`
 )
 
 // shellEscapePatterns ports SHELL_ESCAPE_PATTERNS (security.ts:795-825).
