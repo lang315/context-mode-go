@@ -73,7 +73,9 @@ func matchFileRules(cands []string, rules []*fileRules, pick func(*fileRules) []
 }
 
 // isPathInsideProject ports security.ts:686-730: the resolved path must be
-// inside root, and when both exist their realpaths must be too (symlink escape).
+// inside root, and its realpath inside root's realpath (symlink escape).
+// Unlike TS, a path that does not exist yet is resolved through its nearest
+// existing ancestor (upstream security spec §3, C7).
 func isPathInsideProject(path, root string, fold bool) bool {
 	if root == "" {
 		return true
@@ -83,12 +85,28 @@ func isPathInsideProject(path, root string, fold bool) bool {
 	if !within(root, lexical, fold) {
 		return false
 	}
-	realRoot, err1 := filepath.EvalSymlinks(root)
-	real, err2 := filepath.EvalSymlinks(lexical)
-	if err1 == nil && err2 == nil && !within(realRoot, real, fold) {
-		return false
+	realRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return true
 	}
-	return true
+	return within(realRoot, realpathNearest(lexical), fold)
+}
+
+// realpathNearest returns the realpath of p's nearest existing ancestor,
+// joined with the components below it that do not exist.
+func realpathNearest(p string) string {
+	tail := ""
+	for {
+		if real, err := filepath.EvalSymlinks(p); err == nil {
+			return filepath.Join(real, tail)
+		}
+		parent := filepath.Dir(p)
+		if parent == p {
+			return filepath.Join(p, tail)
+		}
+		tail = filepath.Join(filepath.Base(p), tail)
+		p = parent
+	}
 }
 
 // within ports the inner helper of security.ts:696-713.

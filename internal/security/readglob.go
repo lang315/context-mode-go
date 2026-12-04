@@ -13,6 +13,7 @@ func expandReadGlob(glob, base, project, home string, deny bool) string {
 	case strings.HasPrefix(glob, "//"):
 		return glob[1:]
 	case strings.HasPrefix(glob, "~/"):
+		// shortcut: a deny rule is skipped when HOME is unset; fail closed if that ever happens in practice.
 		if home == "" {
 			return ""
 		}

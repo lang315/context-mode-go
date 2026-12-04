@@ -202,3 +202,17 @@ func TestReadAnchorsCC(t *testing.T) {
 		checkErr(t, p, filepath.Join(project, "abs", "a.txt"), "")
 	})
 }
+
+// A path that does not exist yet is checked through its nearest existing
+// ancestor's realpath, so a symlinked dir cannot leak a new file outside.
+func TestBoundaryNonExistingViaSymlink(t *testing.T) {
+	p, project, _, _ := newTestPolicy(t)
+	outside := t.TempDir()
+	symlink(t, outside, filepath.Join(project, "link"))
+
+	path := filepath.Join(project, "link", "new.txt")
+	if err := p.CheckReadPath(path); err == nil || !strings.HasPrefix(err.Error(), `File access blocked: "`) {
+		t.Errorf("CheckReadPath(%q) = %v, want boundary error", path, err)
+	}
+	checkErr(t, p, filepath.Join(project, "sub", "new.txt"), "")
+}
