@@ -8,7 +8,8 @@ Upstream `mksglu/context-mode` is now v2.2.7 (`593777a`, Elastic-2.0). It rewrot
 
 Inputs:
 - Gap reports: `docs/superpowers/research/2026-12-04-upstream-v2/gap-core.md` (C ids), `gap-hooks.md` (H ids), `gap-tools.md` (T ids). They come from code reading.
-- Every item below was reproduced with a failing Go test on 2026-12-04, before this spec was written. The repro tests are `internal/security/gap_repro_test.go`, `internal/security/gap_control_repro_test.go` and `internal/fetch/gap_repro_test.go`, in the worktree `.claude/worktrees/agent-a4fd6c250f823853c`. Use them as the RED step.
+- Every item below was reproduced with a failing Go test on 2026-12-04, before this spec was written. Repro reports: `repro-c1.md` and `repro-c2-c8.md` next to the gap reports.
+- The repro tests are committed under the `repro` build tag: `internal/security/gap_repro_test.go`, `internal/security/gap_control_repro_test.go`, `internal/fetch/gap_repro_test.go`. `go test -tags repro ./internal/security ./internal/fetch -run Repro` fails 7 tests today (C2-C8). Use them as the RED step.
 
 Refs: `U:` is upstream v2.2.7 `src/core/` (scratch clone, see §6). `TS:` is the TS fork at `a5e6dd31`. `CC:` is Claude Code's permissions doc, https://code.claude.com/docs/en/permissions, as read on 2026-12-04.
 
@@ -32,12 +33,12 @@ Out of PR 1, with reasons:
 - **C1** (Bash deny rules matched against the whole code of `ctx_execute` in every language): dropped (Q29). A replay of the owner's 9 global Bash deny rules over 899 past `ctx_*` calls (363 non-shell) found 0 hits, both under C1 and under today's check. CC itself does not apply Bash rules to MCP tool code. A future rule like `Bash(*secret*)` would add false positives. The C3 newline fix still reaches embedded shell calls (`os.system(...)` and others), which cmgo already checks.
 - **C9** `PYTHONUTF8=1`: already set (`internal/executor/env.go:80`).
 - **C16** settings backup: `cmgo install` already keeps the first original as `<file>.cmgo-bak` (`internal/install/install.go:187-199`).
-- **H10** deny checks on `ctx_*` tools: already server-side (`mcpserver/execute.go:60`, `batch.go:179`, `executefile.go:43`).
+- **H10** deny checks on `ctx_*` tools: already server-side (`mcpserver/execute.go:60`, `batch.go:179`, `executefile.go:43,46`: `ctx_execute_file` runs both `CheckReadPath` and the code check).
 
 ## 2. Bash rules (C2, C2b, C3)
 
-CC semantics, which the new `globToRegex` follows:
-- `*` matches any text, newlines included. `?` matches one character, a newline included.
+Semantics the new `globToRegex` follows. They apply to every rule list cmgo reads (deny, and allow where cmgo uses one):
+- `*` matches any text. CC's doc does not say whether `*` or `?` cross a newline. Crossing it is v2's choice (`U: policy/user-deny.ts`, matchStarts), and it is the safe one for deny, so cmgo takes it: `*` matches any text and `?` one character, a newline included.
 - `:*` is special only at the end of the pattern. `Bash(git:*)` means the head `git`, then end of text or whitespace and anything after it. In `Bash(git:* push)` or `Bash(curl http://x*)`, every `:` is a literal.
 - A pattern ending in ` *` (a space and a sole trailing wildcard) also matches the bare head: `Bash(ls *)` matches `ls` and `ls -la`. It does not match `lsof`.
 - Matching stays case-folded wherever cmgo folds today.
@@ -78,11 +79,17 @@ Changes to `ClassifyIP`:
 
 | Range | Class |
 |---|---|
-| `100.64.0.0/10` (includes `100.100.100.200`), `198.18.0.0/15`, `::/96` (IPv4-compatible), `64:ff9b:1::/48`, `fec0::/10` | **private**: blocked only in strict mode (Q28: strict stays opt-in via `CMGO_FETCH_STRICT=1`) |
-| `64:ff9b::/96` (NAT64) and `2002::/16` (6to4) | classified by the IPv4 address they carry, with the IPv4 rules; for example, `64:ff9b::a9fe:a9fe` is always blocked like `169.254.169.254` |
+| `100.64.0.0/10` (includes `100.100.100.200`), `198.18.0.0/15`, `64:ff9b:1::/48`, `fec0::/10` | **private**: blocked only in strict mode (Q28: strict stays opt-in via `CMGO_FETCH_STRICT=1`) |
+| `64:ff9b::/96` (NAT64), `2002::/16` (6to4, IPv4 in bytes 2-5) and `::/96` (IPv4-compatible, other than `::` and `::1`) | classified by the IPv4 address they carry, with the IPv4 rules. `64:ff9b::a9fe:a9fe` and `::169.254.169.254` are always blocked, like `169.254.169.254` |
+| `::` (always blocked), `::1` (private) | unchanged; tested explicitly because both sit inside `::/96` |
 | `240.0.0.0/4`, `::ffff:a.b.c.d` | already blocked; no change |
 
-Fake-IP exemption (Q31, as `U: D-SSRF-FAKEIP-1`): in strict mode, a `198.18/15` answer is allowed when the host is a name, not an IP literal. Proxies such as Clash and Mihomo in TUN mode answer every name with an address from this pool. An IP literal in `198.18/15` stays blocked in strict mode. Read v2's exact rule in `U: sandbox/fetch.ts` before implementing, and keep cmgo's dial-time check per hop.
+Fake-IP exemption (Q31, `U: sandbox/fetch.ts:40-65,197-205`, D-SSRF-FAKEIP-1). This applies only in strict mode, where `198.18/15` is blocked:
+- A `198.18/15` address passes only when the URL host is a name (not an IP literal) and the local resolver is a Fake-IP resolver.
+- Detection is a probe, run at most once per process and cached: resolve a random name `<16 hex>.invalid` with a 1500 ms timeout. The resolver is Fake-IP when the lookup returns at least one address and every address is in `198.18/15`. A real resolver returns NXDOMAIN for `.invalid`.
+- Every other address of that name is still checked as usual. The check stays at dial time, per hop.
+
+Clash and Mihomo in TUN mode answer every name with an address from this pool; without the exemption, strict mode breaks every fetch on such a machine.
 
 ### C6
 - Set `User-Agent: cmgo/<buildinfo.Version()>` and `Accept: */*` on every request, redirect hops included.
@@ -99,7 +106,7 @@ Fake-IP exemption (Q31, as `U: D-SSRF-FAKEIP-1`): in strict mode, a `198.18/15` 
 - **TDD:** start from the repro tests (RED), rename them into the package's normal test files, then fix.
 - Each row of §2-§5 gets at least one positive and one negative case.
 - C2b and C4 need cases that pin CC semantics: `Bash(sudo *)` vs bare `sudo` blocked and vs `sudoedit` allowed; `.env` at depth 2 denied; `src/**` in allow vs `other/src/x` not allowed.
-- **Goldens:** no golden file changes (checked 2026-12-04: `hooks-pretooluse.json` only uses `Bash(sudo *)`, single line). Add one entry per deliberate divergence from TS to `testdata/golden/KNOWN-DIFFS.md`, for traceability: C2, C2b, C3, C4, C5, C7, C8. Add an H17 entry to `HOOKS-KNOWN-DIFFS.md`. Each entry records that no golden currently exercises the case.
+- **Goldens:** no golden file changes (checked 2026-12-04: `hooks-pretooluse.json` only uses `Bash(sudo *)`, single line). No KNOWN-DIFFS entries either: those lists only hold differences tied to a golden case ID, and none of these fixes touches one. Check this again: if a golden test fails after a fix, add the entry in the same commit. The divergences from TS are recorded in §1 of this spec.
 - **Hook path:** `internal/security` and `internal/routing` are linked into `cmgo-hook`. The PR body carries `python3 -I bench/hook-latency.py bin/cmgo-hook`; take it when the 1-minute load average is under 5. `internal/fetch` is not hook-reachable. `hookcmd` must still not import `mcpserver`, `executor` or `fetch`.
 - The PR body also carries the standard evidence: `gofmt -l .` (empty), `go vet ./...`, `go test ./... -count=1`, and the `-race` tail.
 - v2 source for reading the exact rules: shallow clone of tag `v2.2.7` into a scratch dir. Never run npm or node there for this PR.
@@ -108,6 +115,7 @@ Fake-IP exemption (Q31, as `U: D-SSRF-FAKEIP-1`): in strict mode, a `198.18/15` 
 
 No schema change and no `cmgo install` needed. After merge, on owner request: `go install ./cmd/...` from a clean worktree, then `cmgo doctor`. New hook processes pick the fix up at once. Running `serve` processes keep the old `ctx_execute_file` and fetch behavior until `/mcp` reconnects or a new session starts.
 
-## 8. Open question for the owner
+## 8. Defaults taken without an owner answer
 
+- **C5 classes:** `100.64/10` (CGNAT; includes Alibaba's IMDS address `100.100.100.200`) and `198.18/15` are treated as **private**, so they are blocked only in strict mode. v2 blocks them always, but v2 also blocks RFC 1918 always. cmgo's default is open (Q28), and a Tailscale address (`100.64/10`) is a normal fetch target on this machine. Cloud IMDS does not exist on a Mac.
 - **C8 fail-closed switch:** v2 has `CONTEXT_MODE_REQUIRE_SECURITY=1`: when a settings file cannot be parsed, every PreToolUse is denied. Default in this spec: not added (YAGNI; the BOM case, the only one seen in practice, is fixed). Add it only if the owner asks.
