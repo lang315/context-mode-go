@@ -58,6 +58,13 @@ Out of PR 2, with the PR that takes it:
   An unknown key reads `Unknown field "<f>". Fix: use "queries".` (`U:contracts/errors.ts:15`; v2 says `"queries"` for every tool, and cmgo copies it). When every issue is a missing top-level field, the detail is `<field>: missing` and the correct call is the example merged with the caller's valid fields, capped at 300 chars (`CORRECTED_CALL_CAP`).
 - **Reply cap (S5):** every reply of `ctx_execute`, `ctx_batch`, `ctx_search`, `ctx_index` and `ctx_purge` passes through a UTF-8-safe cut at 16,384 B (`U:sandbox/cap.ts`). `ctx_stats` and `ctx_doctor` keep their own caps.
 - **Invisible parts kept (Q12):** Python read counters (`CMGO_PY_COUNTERS`), `SandboxBytes` measurement, `tool_stats` accounting.
+- **Deny checks stay server-side (PR 1, H10).** The rewritten handlers keep every check today's handlers make, before anything runs:
+  - `ctx_execute`: `CheckCode` on `code` for every language, and `CheckReadPath` on `file` when set.
+  - `ctx_batch`: `CheckCommand` on every command, before the first one runs.
+  - A denied call returns today's text (`security.BlockedMessage`, `EmbeddedBlockedMessage`, or the `CheckReadPath` error) as one line with `isError: true`, and runs nothing.
+  - Each check gets a test through the new handler.
+- **Instructions reach the model with deferred tools.** Checked on 2026-12-04 in this session's own system prompt: it lists the `instructions` of MCP servers whose tools are all deferred. Claude Code sends them independently of tool loading.
+- **License:** 2a copies v2 description text (Elastic-2.0). It adds the ELv2 provenance note to `README.md` that Q7 approved. The note does not exist yet.
 
 ### 2.2 `ctx_execute`
 
@@ -81,7 +88,7 @@ Schema (`U:tools/batch.ts:25-28`): `commands: string[]` (min 1, each min 1 char)
 - All output is indexed as one source `ctx_batch:<serial>`, serial = 1 + the highest serial among this project's `ctx_batch:` labels. v2's label is `ctx_batch:<turn>:<serial>`. cmgo's server has no turn counter, so the turn is dropped (§7).
 - Reply (`U:batch.ts:191-285`): lines `[exit line?, cut notice?, ...query sections, footer?]` joined by `\n`, then the 16 KB cap.
   - Exit line `exit <code>`, only when the last command ran and its exit is non-zero.
-  - Each query section is `## <query>` (or `## query <n>` when the query is over 256 B), then whole chunks from this batch's source ranked by cmgo's search, with a fallback to the whole session as in v2. When nothing matches, the section says `No hits.` or `No new section.`. Each query gets `floor((16384 - fixed) / len(queries))` bytes.
+  - Each query section is `## <query>` (or `## query <n>` when the query is over 256 B), then whole chunks from this batch's source ranked by cmgo's search. When the batch's own source has no hit, the fallback searches the whole project in 2a (rows carry no session yet) and the current session from 2b on, as v2 does. When nothing matches, the section says `No hits.` or `No new section.`. Each query gets `floor((16384 - fixed) / len(queries))` bytes.
   - Footer `more: ctx_search({queries:[...], source:"<label>"})`, with a lowercase `more:` and a literal `[...]`.
   - Cut notice `Indexed <indexed> of <total> B.`, with the stop cause in front when there is one.
 
@@ -95,7 +102,7 @@ Schema: `url` (required in 2a), `source?`. `requests[]`, `concurrency`, `force`,
 ### 2.5 `ctx_purge`
 
 Schema: `confirm` (must be `true`, Q13), plus exactly one of `session` (string) or `project` (boolean). `source` arrives in 2b.
-- The scope errors are v2's lines (`U:contracts/constants.ts:531-532`).
+- The scope errors are v2's lines (`U:contracts/constants.ts:531-532`). In 2a they read `session or project` in place of `session, source, or project`, because 2a rejects `source`. 2b restores v2's wording.
 - The success lines are v2's `PURGE_SUMMARY` (`U:tools/purge.ts:60-95`).
 - With `confirm` absent or false, the reply keeps cmgo's cancel text.
 
@@ -111,7 +118,8 @@ Schema: `confirm` (must be `true`, Q13), plus exactly one of `session` (string) 
 
 ### 2.7 Stats, skills, docs
 
-- **`tool_stats` migration (Q35):** one store migration renames `ctx_batch_execute` to `ctx_batch`, `ctx_fetch_and_index` to `ctx_index` and `ctx_execute_file` to `ctx_execute`. Rows that collide are merged by summing every counter. `store/stats.go` `rawTools` uses the new names.
+- **`tool_stats` migration (Q35):** one store migration renames `ctx_batch_execute` to `ctx_batch`, `ctx_fetch_and_index` to `ctx_index` and `ctx_execute_file` to `ctx_execute`. Rows that collide are merged by summing every counter.
+- **Old names on read:** an old `serve` still running after the migration keeps writing old names, so stats reads also map the three old names to the new ones. `store/stats.go` `rawTools` uses the new names and the alias map.
 - **Skills** (`internal/install/skills/*/SKILL.md`): `ctx-search` and `ctx-purge` name the new parameters. The other skills are checked for old names.
 - **Docs:** `CLAUDE.md` (tool list, the `CMGO_PY_COUNTERS` note), `README.md`, `bench/driver.py` and the `tools/audit` scripts count adoption by the new names. The audit scripts keep the old names as aliases, so history still counts.
 
@@ -157,9 +165,15 @@ Schema (`U:tools/search.ts:23-30`): `queries: string[]` (may be empty), `scope?:
 
 ### 3.3 Schema migration (one entry in `migrations`)
 
-- Rebuild `sources` with: `AUTOINCREMENT` ids; new columns `session_id TEXT NOT NULL DEFAULT ''`, `worktree TEXT NOT NULL DEFAULT ''` and `body TEXT` (raw indexed text, for the ordered read); the existing columns and `UNIQUE(project, label)` unchanged.
-- Backfill: `worktree = project` and `session_id = ''`. Old rows match the `worktree` and `project` scopes and miss `session`.
-- From now on, every writer sets `session_id`, `worktree` and `body`: `Store.Index` callers, `IndexBashOutput` and the TS import (`body` stays NULL for imported rows).
+- **Rebuild `sources`** with:
+  - `AUTOINCREMENT` ids;
+  - new columns `session_id TEXT NOT NULL DEFAULT ''` and `worktree TEXT NOT NULL DEFAULT ''`;
+  - `UNIQUE(project, worktree, label)` in place of `UNIQUE(project, label)`.
+- **Why the unique key changes.** `Store.Index` replaces the source with the same key (`G:store/index.go:72-80`). Once two worktrees share a project key (§3.4), a common label such as `ctx_execute:ls` would otherwise let one worktree's source replace the other's. With this key a re-index replaces only within its own worktree. Label lookups take the newest row across worktrees (§3.1), and purge by label deletes all of them (§3.2), as v2 does.
+- **Raw text** for the ordered read goes in a new table `source_text(source_id INTEGER PRIMARY KEY, body TEXT NOT NULL)`, filled as §8 decides.
+- **Backfill:** `worktree = project`, `session_id = ''`.
+- **Writers.** From now on every writer sets `session_id` and `worktree`: the `Store.Index` callers, `IndexBashOutput` and the TS import.
+- **Old binaries keep running.** Migrations run when any process opens the store (`G:store/store.go:178`), so the first hook after `go install` migrates. A `serve` started before that keeps the old code: it skips migrations when `user_version` is ahead and inserts rows with `worktree = ''`. Reads therefore treat `worktree = ''` as matching the `worktree` scope, and `session_id = ''` as matching no session. Nothing depends on a one-shot fix.
 
 ### 3.4 Project identity (C13, Q36)
 
@@ -187,9 +201,12 @@ New resolver in `internal/config`. It reads files only and never spawns `git`, s
    - `stats_totals` and `tool_stats`: sum every counter.
    - Event tables: no collision is possible.
 5. Leave keys whose path no longer exists as they are, and report how many.
-6. Record that the migration is done in `meta` (`c13_keys = done`).
 
-`cmgo doctor` prints a WARN with the fix `run cmgo install` when `meta.c13_keys` is unset and rows exist.
+The migration is idempotent: every `cmgo install` runs it, and a run with nothing to remap changes nothing and takes no backup. It does not record a done flag, because an old `serve` can still write old-style keys after it runs.
+
+`cmgo doctor` prints a WARN with the fix `run cmgo install` when any row's key is a path that exists and resolves to a different key.
+
+`pr2-blast-radius.md` §8 says PR 2 does not touch project-key callers. That was written before C13 entered PR 2. This section supersedes it.
 
 ### 3.5 Bash compaction handle (H6, Q25)
 
@@ -214,9 +231,12 @@ New resolver in `internal/config`. It reads files only and never spawns `git`, s
   - Steps are in `pr2-facts-goldengen.md`. Run it by hand only, never from `go test`.
 - **Golden files:** output goes to `testdata/golden/v2-*.json`, with allowed differences in a new `testdata/golden/V2-KNOWN-DIFFS.md`, held by the Go test in the same way as the other lists. They cover only replies that depend on neither ranking nor chunking:
   - 2a: the `ctx_execute` direct path (exit 0, empty, non-zero, soft exit, summary, hold note), every error line, the strict-schema lines, the `ctx_batch` exit line, cut notice and footer, and the `ctx_purge` lines.
-  - 2b: zero-hit, unknown-source and collision lines, the source card, ordered read (single and multi-page, UTF-8 edges), timeline lines, argument errors, the `ctx_index` reply line and the handle line.
+  - 2b: zero-hit, unknown-source and collision lines, argument errors, the handle line, and the ordered read. The ordered read is compared only on fixtures where v2's stored text equals the input; the generator asserts this before writing the case.
+  - Kept out of v2 goldens, and covered by unit tests: the source card and the `ctx_index` reply (both carry v2's chunk count), timeline lines (they show the first chunk, and event names are cmgo's), and any `ctx_index(url)` case (it needs v2's HTTP-only net shim).
 - **Ranking-dependent bodies** (the execute preview, batch sections, search hits) are covered by unit tests against cmgo's engine. Their v2 goldens come with PR 6.
-- **TS goldens:** `tools.json` and `search.json` cases for removed or reshaped tools are deleted, together with their KNOWN-DIFFS rows. The `hooks-*` goldens stay TS output.
+- **TS goldens:**
+  - The `tools.json` and `search.json` cases for tools that are removed or reshaped at the MCP level are deleted, together with their KNOWN-DIFFS rows.
+  - The store-level `search.json` cases (ranking, snippets, fallback) stay until PR 6, since ranking is unchanged. Only the `contentType` case q30 goes, in 2b. The `hooks-*` goldens stay TS output.
   - The golden loader's name map grows with the three renames (it already maps `mcp__plugin_context-mode_context-mode__` to `mcp__cmgo__`).
   - Each case that still differs (tips dropped, Agent block dropped, SessionStart block) gets a `HOOKS-KNOWN-DIFFS.md` row citing this spec.
   - The `strings:*` routing-block cases are replaced by a Go test on the new 120 B line.
@@ -232,7 +252,8 @@ New resolver in `internal/config`. It reads files only and never spawns `git`, s
 
 ## 5. Rollout
 
-- Both PRs need `go install ./cmd/...` and `cmgo install`, on owner request only. `install` refreshes the embedded skills; in 2b it also runs the key migration, which backs up the DB first.
+- Both PRs need `go install ./cmd/...` and `cmgo install`, on owner request only. `install` refreshes the embedded skills, and in 2b it also runs the key migration, which takes its own backup.
+- **Back up first.** Copy `cmgo.db` (after a WAL checkpoint) **before** `go install`. Both PRs add store migrations, and the first hook after `go install` runs them. The C13 backup in `cmgo install` comes too late to cover them.
 - **Mixed window:** once the new hook is installed, it names the new tools. A running `serve` still exposes the old ones until `/mcp` reconnects or a new session starts. Reconnect after installing.
 - **Success check** (Q23, Q27): one week after 2a, rerun the net accounting scripts and compare `ctx_*` adoption with the week before. If adoption drops, grow the instructions text before PR 3.
 
@@ -257,8 +278,13 @@ New resolver in `internal/config`. It reads files only and never spawns `git`, s
 | handle line | no `asked` words, no `search.mjs` twin, adds `# cmgo:full` hint | both present | Q25 |
 | search ranking, snippets, chunking | cmgo's | v2's | until PR 6 |
 
-## 8. Defaults taken without an owner answer
+## 8. Open points for the owner, and defaults
 
-- **Raw text column (`sources.body`).** cmgo's plain-text chunker trims sections and overlaps lines, so the chunks are not spans of the input, and joining them cannot give the ordered read v2 promises. Storing the indexed text once per source is the smallest exact fix. Cost: about one more copy of each indexed output in `cmgo.db`; the 500 MB cap of PR 5 (C12) bounds it. The alternative, a span chunker, belongs to PR 6.
-- **Keys stay lowercased** (§3.4 correction to Q36).
+- **Raw text for the ordered read (Q37, open).** cmgo's plain-text chunker trims sections and overlaps lines, so its chunks are not spans of the input, and joining them cannot give the exact in-order read v2 promises. Three options:
+  - (a) Store raw text for every source.
+  - (b) Store it only for sources up to 1 MiB.
+  - (c) Store it only for Bash compaction sources (at most 30,000 B each, the source the H6 handle points at).
+
+  Sources without raw text fall back to their chunks joined in order, which is not exact. Cost: one more copy of the stored text in `cmgo.db`, which cuts against the low-disk-writes goal, and PR 5's 500 MB cap does not exist yet. A span chunker, the other fix, belongs to PR 6.
+- **Keys stay lowercased (Q36 correction, open).** Tested on 2026-12-04 on this machine: `filepath.EvalSymlinks` returns `.../PROJ` for a dir created as `Proj`. It keeps the input case and does not give the canonical one. Unlowercased keys would split one project when `CLAUDE_PROJECT_DIR` is spelled in two cases.
 - **Agent PreToolUse matcher:** removed only when no other routing needs it. It is decided in the plan after a grep, and it needs no owner input.
