@@ -75,7 +75,7 @@ Schema (`U:tools/execute.ts:33-41`): `language` (cmgo's enum), `code` (min 1), `
   - `combined` = stdout + (stderr when exit != 0) + hold note (`BACKGROUND_HOLD_NOTE`) when a background child held the pipes.
   - Head line `exit <code> · <bytes> B` (U+00B7), bytes = UTF-8 length of `combined`.
   - No `intent` and the head + echo + combined fit 16,384 B: exit 0 with output returns the raw output only; exit 0 with no output returns `exit 0 · 0 B\n`; any other exit returns head + `\n` + combined. `summary: true` adds the echo block `` ```<language>\n<code>\n``` `` after the head.
-  - Otherwise: the output is indexed as source `ctx_execute:<first line of code>` (first 80 code points), and the reply is head + `\n` + the chunks picked by v2's `select` (`U:index/select.ts:37-61`), with cmgo's chunker and cmgo's BM25 for the scores, then `\n` + the `more` line `ctx_search({queries:[<intent JSON>], source:<label JSON>})` when a chunk was left out. Budget: `(fits ? 16384 : 4096) - bytes(head) - 2 - bytes(more)`.
+  - Otherwise: the output is indexed as source `ctx_execute:<first line of code>` (first 80 code points), and the reply is head + `\n` + the chunks picked by v2's `select` (`U:index/select.ts:37-61`), with cmgo's BM25 for the scores. The output is indexed with a new span chunker (`store.ChunkSpans`: line-aligned pieces of at most 4,096 B whose concatenation is the output), so the preview never repeats the overlap lines of `ChunkPlainText`. `ctx_batch` uses it too; other sources keep their chunkers, then `\n` + the `more` line `ctx_search({queries:[<intent JSON>], source:<label JSON>})` when a chunk was left out. Budget: `(fits ? 16384 : 4096) - bytes(head) - 2 - bytes(more)`.
   - `isError` = exit != 0, except shell exit 1 with empty stderr.
 - **Errors** (`U:contracts/errors.ts`): `Timed out after <ms> ms. Fix: pass background: true.`, `No <lang> runtime on PATH. Fix: install it or pick another language.`, `Failed to start the process: <detail>. Fix: check the command and PATH.`, `Cancelled.`.
 - **Background:** reply `started in background, pid <pid>`.
@@ -268,7 +268,7 @@ The migration is idempotent: every `cmgo install` runs it, and a run with nothin
 |---|---|---|---|
 | `ctx_purge` | requires `confirm: true` | no confirm | Q13: irreversible |
 | `ctx_execute({file})` refused path | PR 1 boundary/deny message | `OUTSIDE_ROOT` line | PR 1 message suggests the exact `Read(//...)` rule |
-| `ctx_execute` languages | cmgo's runtime set | 5 named + any on PATH | executor unchanged |
+| `ctx_execute` languages | cmgo's 12-value enum; another value is a schema error | 5 named + any string, then a PATH lookup | executor unchanged; "No bash runtime on PATH" would be false advice |
 | `ctx_batch` label | `ctx_batch:<serial>` | `ctx_batch:<turn>:<serial>` | no turn counter in `serve` |
 | `ctx_index` fetch | cmgo fetcher (30 s, 50 MB, private ranges only in strict) | 600 s, private blocked always | Q28 |
 | `ctx_index` URL | no `(raw)` second source | raw HTML kept | disk; nothing reads it |
@@ -283,6 +283,6 @@ The migration is idempotent: every `cmgo install` runs it, and a run with nothin
 - **Raw text for the ordered read (Q37 (c), approved 2026-12-04).** cmgo's plain-text chunker trims sections and overlaps lines, so its chunks are not spans of the input, and joining them cannot give the exact in-order read v2 promises.
   - Raw text is stored only for Bash compaction sources: at most 30,000 B each, and they are what the H6 handle points at.
   - Every other source falls back to its chunks joined in rowid order, which is not exact.
-  - Storing raw text for every source was rejected: it costs one more copy of the text and cuts against the low-disk-writes goal. A span chunker, the other fix, belongs to PR 6.
+  - Storing raw text for every source was rejected: it costs one more copy of the text and cuts against the low-disk-writes goal. 2a's span chunker (`store.ChunkSpans`, §2.2) already makes `ctx_execute` and `ctx_batch` sources exact spans, so the fallback (chunk contents joined with no separator, in rowid order) is exact for them too. URL and imported sources stay approximate until PR 6 brings the v2 chunker.
 - **Keys stay lowercased (Q36 correction, approved 2026-12-04).** Tested on this machine: `filepath.EvalSymlinks` returns `.../PROJ` for a dir created as `Proj`. It keeps the input case and does not give the canonical one. Unlowercased keys would split one project when `CLAUDE_PROJECT_DIR` is spelled in two cases.
 - **Agent PreToolUse matcher:** removed only when no other routing needs it. It is decided in the plan after a grep, and it needs no owner input.
