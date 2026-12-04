@@ -221,3 +221,14 @@ func TestGlobToRegexCC(t *testing.T) {
 		t.Error("fold + newline: want match")
 	}
 }
+
+func TestParseSettingsBOM(t *testing.T) {
+	p, _, home, warn := newTestPolicy(t)
+	writeFile(t, homeSettings(home), "\xef\xbb\xbf"+`{"permissions":{"deny":["Bash(sudo *)"]}}`)
+	if blocked, _ := p.CheckCommand("sudo ls"); !blocked {
+		t.Error("CheckCommand(sudo ls): want blocked")
+	}
+	if warn.Len() != 0 {
+		t.Errorf("unexpected warning: %q", warn.String())
+	}
+}

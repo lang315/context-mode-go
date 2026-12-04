@@ -76,7 +76,7 @@ func TestCheckReadPathAllowRule(t *testing.T) {
 	writeFile(t, filepath.Join(outside, "log.txt"), "l")
 	writeFile(t, filepath.Join(outside, "other", "x.txt"), "x")
 	symlink(t, filepath.Join(outside, "log.txt"), filepath.Join(project, "log-link.txt"))
-	writeFile(t, homeSettings(home), `{"permissions":{"allow":["Read(`+outside+`/*.txt)"]}}`)
+	writeFile(t, homeSettings(home), `{"permissions":{"allow":["Read(/`+outside+`/*.txt)"]}}`)
 
 	checkErr(t, p, filepath.Join(outside, "log.txt"), "")
 	checkErr(t, p, "../"+filepath.Base(outside)+"/log.txt", "")
@@ -100,13 +100,15 @@ func TestCheckReadPathDenyCandidates(t *testing.T) {
 	writeFile(t, filepath.Join(project, "secrets", "key"), "k")
 	writeFile(t, filepath.Join(project, "secrets", "real-only"), "r")
 	symlink(t, filepath.Join(project, "secrets", "real-only"), filepath.Join(project, "innocent.txt"))
-	writeFile(t, sharedSettings(project), `{"permissions":{"deny":["Read(.env)","Read(`+project+`/secrets/key)"]}}`)
-	writeFile(t, homeSettings(home), `{"permissions":{"deny":["Read(`+realProject+`/secrets/real-only)"]}}`)
+	writeFile(t, sharedSettings(project), `{"permissions":{"deny":["Read(.env)","Read(/`+project+`/secrets/key)"]}}`)
+	writeFile(t, homeSettings(home), `{"permissions":{"deny":["Read(/`+realProject+`/secrets/real-only)"]}}`)
 
-	checkErr(t, p, ".env", denyMessage(".env"))                                   // raw
-	checkErr(t, p, "secrets/../secrets/key", denyMessage(project+"/secrets/key")) // resolved
-	checkErr(t, p, "innocent.txt", denyMessage(realProject+"/secrets/real-only")) // realpath
-	checkErr(t, p, filepath.Join(project, ".env"), "")                            // ".env" glob is anchored
+	checkErr(t, p, ".env", denyMessage(".env"))                                       // resolved
+	checkErr(t, p, "secrets/../secrets/key", denyMessage("/"+project+"/secrets/key")) // resolved
+	checkErr(t, p, "innocent.txt", denyMessage("/"+realProject+"/secrets/real-only")) // realpath
+	// A bare name in deny matches at any depth under the project, as in Claude
+	// Code (spec §3); TS anchored it to the raw input only.
+	checkErr(t, p, filepath.Join(project, ".env"), denyMessage(".env"))
 }
 
 func TestCheckReadPathDenyDarwinCaseFolding(t *testing.T) {
@@ -116,10 +118,10 @@ func TestCheckReadPathDenyDarwinCaseFolding(t *testing.T) {
 	p, project, _, _ := newTestPolicy(t)
 	writeFile(t, sharedSettings(project), `{"permissions":{"deny":["Read(.env)","Read(**/.env)"]}}`)
 
-	// ".ENV" resolves to <project>/.ENV; the anchored ".env" glob matches its raw form.
+	// ".ENV" resolves to <project>/.ENV, which the folded <project>/**/.env matches.
 	checkErr(t, p, ".ENV", denyMessage(".env"))
-	// The absolute form needs a glob that spans directories.
-	checkErr(t, p, filepath.Join(project, ".ENV"), denyMessage("**/.env"))
+	// The bare ".env" rule matches at any depth (spec §3), so it is found first.
+	checkErr(t, p, filepath.Join(project, ".ENV"), denyMessage(".env"))
 }
 
 func TestCheckReadPathAllowedOutsideStillDenied(t *testing.T) {
@@ -128,18 +130,18 @@ func TestCheckReadPathAllowedOutsideStillDenied(t *testing.T) {
 	writeFile(t, filepath.Join(outside, "id_rsa"), "k")
 	realOutside := realpath(t, outside)
 	symlink(t, filepath.Join(outside, "id_rsa"), filepath.Join(project, "notes.txt"))
-	writeFile(t, homeSettings(home), `{"permissions":{"allow":["Read(`+realOutside+`/**)"],"deny":["Read(`+realOutside+`/id_rsa)"]}}`)
+	writeFile(t, homeSettings(home), `{"permissions":{"allow":["Read(/`+realOutside+`/**)"],"deny":["Read(/`+realOutside+`/id_rsa)"]}}`)
 
 	// Boundary passes through the allow rule; deny then matches the realpath.
-	checkErr(t, p, "notes.txt", denyMessage(realOutside+"/id_rsa"))
+	checkErr(t, p, "notes.txt", denyMessage("/"+realOutside+"/id_rsa"))
 }
 
 func TestCheckReadPathNoProjectDir(t *testing.T) {
 	home := t.TempDir()
 	p := NewPolicy("", home)
-	writeFile(t, homeSettings(home), `{"permissions":{"deny":["Read(/etc/passwd)"]}}`)
+	writeFile(t, homeSettings(home), `{"permissions":{"deny":["Read(//etc/passwd)"]}}`)
 	checkErr(t, p, "/etc/hosts", "")
-	checkErr(t, p, "/etc/passwd", denyMessage("/etc/passwd"))
+	checkErr(t, p, "/etc/passwd", denyMessage("//etc/passwd"))
 }
 
 func TestCheckReadPathDarwinCaseFolding(t *testing.T) {
@@ -150,8 +152,53 @@ func TestCheckReadPathDarwinCaseFolding(t *testing.T) {
 	writeFile(t, filepath.Join(project, "a.txt"), "a")
 	outside := filepath.Join(filepath.Dir(project), "outside-"+filepath.Base(project))
 	writeFile(t, filepath.Join(outside, "b.txt"), "b")
-	writeFile(t, homeSettings(home), `{"permissions":{"allow":["Read(`+strings.ToUpper(outside)+`/*)"]}}`)
+	writeFile(t, homeSettings(home), `{"permissions":{"allow":["Read(/`+strings.ToUpper(outside)+`/*)"]}}`)
 
 	checkErr(t, p, strings.ToUpper(project)+"/a.txt", "") // boundary folds case
 	checkErr(t, p, filepath.Join(outside, "b.txt"), "")   // allow folds case
+}
+
+// Read rule anchors follow Claude Code's gitignore-style syntax (spec §3).
+func TestReadAnchorsCC(t *testing.T) {
+	t.Run("double slash is absolute", func(t *testing.T) {
+		p, project, _, _ := newTestPolicy(t)
+		writeFile(t, sharedSettings(project), `{"permissions":{"deny":["Read(/`+project+`/abs/**)"]}}`)
+		checkErr(t, p, filepath.Join(project, "abs", "a.txt"), denyMessage("/"+project+"/abs/**"))
+	})
+	t.Run("dot slash is project relative", func(t *testing.T) {
+		p, project, _, _ := newTestPolicy(t)
+		writeFile(t, sharedSettings(project), `{"permissions":{"deny":["Read(./secrets/**)"]}}`)
+		checkErr(t, p, "secrets/k.txt", denyMessage("./secrets/**"))
+		checkErr(t, p, filepath.Join(project, "secrets", "k.txt"), denyMessage("./secrets/**"))
+	})
+	t.Run("tilde allow passes the boundary", func(t *testing.T) {
+		p, project, home, _ := newTestPolicy(t)
+		writeFile(t, sharedSettings(project), `{"permissions":{"allow":["Read(~/ok/**)"]}}`)
+		checkErr(t, p, filepath.Join(home, "ok", "f.txt"), "")
+	})
+	t.Run("tilde deny in global settings", func(t *testing.T) {
+		home := t.TempDir()
+		p := NewPolicy(home, home)
+		writeFile(t, homeSettings(home), `{"permissions":{"deny":["Read(~/.ssh/**)"]}}`)
+		checkErr(t, p, filepath.Join(home, ".ssh", "id"), denyMessage("~/.ssh/**"))
+	})
+	t.Run("bare name in deny matches at any depth", func(t *testing.T) {
+		p, project, _, _ := newTestPolicy(t)
+		writeFile(t, sharedSettings(project), `{"permissions":{"deny":["Read(.env)"]}}`)
+		checkErr(t, p, filepath.Join(project, "a", "b", ".env"), denyMessage(".env"))
+	})
+	t.Run("darwin folds the expanded prefix", func(t *testing.T) {
+		if runtime.GOOS != "darwin" {
+			t.Skip("case folding applies on darwin only")
+		}
+		home := t.TempDir()
+		p := NewPolicy(home, home)
+		writeFile(t, homeSettings(home), `{"permissions":{"deny":["Read(~/.SSH/**)"]}}`)
+		checkErr(t, p, filepath.Join(home, ".ssh", "id"), denyMessage("~/.SSH/**"))
+	})
+	t.Run("single slash is base relative", func(t *testing.T) {
+		p, project, _, _ := newTestPolicy(t)
+		writeFile(t, sharedSettings(project), `{"permissions":{"deny":["Read(`+project+`/abs/**)"]}}`)
+		checkErr(t, p, filepath.Join(project, "abs", "a.txt"), "")
+	})
 }
