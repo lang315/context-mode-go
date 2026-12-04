@@ -255,3 +255,26 @@ func TestBoundaryAdviceWorks(t *testing.T) {
 		checkErr(t, p, path, "")
 	}
 }
+
+// The OS follows link before "..", so <project>/link/../secret.txt reads
+// <outside>/secret.txt when link points at <outside>/deep (R2).
+func TestBoundaryDotDotAfterSymlink(t *testing.T) {
+	p, project, _, _ := newTestPolicy(t)
+	outside := t.TempDir()
+	realOutside := realpath(t, outside)
+	writeFile(t, filepath.Join(outside, "deep", "x"), "x")
+	writeFile(t, filepath.Join(outside, "secret.txt"), "s")
+	symlink(t, filepath.Join(outside, "deep"), filepath.Join(project, "link"))
+
+	for _, path := range []string{filepath.Join(project, "link") + "/../secret.txt", "link/../secret.txt"} {
+		checkErr(t, p, path, boundaryMessage(path, project))
+	}
+	// With the outside allowed, a deny rule sees the real target.
+	writeFile(t, sharedSettings(project), `{"permissions":{"allow":["Read(/`+realOutside+`/**)"],"deny":["Read(/`+realOutside+`/secret.txt)"]}}`)
+	checkErr(t, p, "link/../secret.txt", denyMessage("/"+realOutside+"/secret.txt"))
+
+	// Control: ".." with no link stays inside.
+	writeFile(t, filepath.Join(project, "a", "y"), "y")
+	writeFile(t, filepath.Join(project, "b.txt"), "b")
+	checkErr(t, p, filepath.Join(project, "a")+"/../b.txt", "")
+}

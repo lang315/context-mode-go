@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -56,7 +57,25 @@ func pathCandidates(path, root string) []string {
 	if real, err := filepath.EvalSymlinks(lexical); err == nil {
 		cands = append(cands, real)
 	}
+	if raw := rawJoin(root, path); hasDotDot(raw) {
+		if real, err := filepath.EvalSymlinks(raw); err == nil {
+			cands = append(cands, real) // the file the OS opens (R2)
+		}
+	}
 	return cands
+}
+
+// rawJoin joins path to root without cleaning, so ".." keeps the meaning the
+// OS gives it: applied after the symlinks before it are followed.
+func rawJoin(root, path string) string {
+	if filepath.IsAbs(path) {
+		return path
+	}
+	return root + string(filepath.Separator) + path
+}
+
+func hasDotDot(p string) bool {
+	return slices.Contains(strings.Split(p, string(filepath.Separator)), "..")
 }
 
 // matchFileRules ports the matching loop of evaluateFilePath
@@ -91,6 +110,15 @@ func isPathInsideProject(path, root string, fold bool) bool {
 	realRoot, err := filepath.EvalSymlinks(root)
 	if err != nil {
 		return true
+	}
+	// Lexical cleaning applies ".." before a symlink that precedes it; the OS
+	// does not. Resolve the raw path in OS order, and fail closed if it does
+	// not resolve.
+	if raw := rawJoin(root, path); hasDotDot(raw) {
+		real, err := filepath.EvalSymlinks(raw)
+		if err != nil || !within(realRoot, real, fold) {
+			return false
+		}
 	}
 	real, ok := realpathNearest(lexical)
 	return ok && within(realRoot, real, fold)
