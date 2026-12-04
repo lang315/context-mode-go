@@ -212,13 +212,17 @@ func TestGlobToRegexCC(t *testing.T) {
 		{"rm *", "rm \"a\nb\"", true}, // C3: * crosses newline
 		{"*secret*", "echo a\nb secret", true},
 		{"echo ?", "echo a", false}, {"echo ?", "echo ?", true}, // ? stays literal
+		{"* --help *", "npm --help", false}, // bare match only when the head has no other *
+		{"* --help *", "npm --help x", true},
+		{"ls *", "ls\n-la", false},   // " *" needs a literal space
+		{"tree:*", "tree\n-a", true}, // ":*" keeps \s
 	} {
 		if got := globToRegex(c.glob, false).MatchString(c.cmd); got != c.want {
 			t.Errorf("globToRegex(%q).Match(%q) = %v, want %v", c.glob, c.cmd, got, c.want)
 		}
 	}
-	if !globToRegex("ls *", true).MatchString("LS\n-la") {
-		t.Error("fold + newline: want match")
+	if re := globToRegex("ls *", true); !re.MatchString("LS -la\nx") || re.MatchString("LS\n-la") {
+		t.Error(`fold + newline: want "LS -la\nx" matched and "LS\n-la" not`)
 	}
 }
 

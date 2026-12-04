@@ -205,13 +205,17 @@ func stringsOf(v any) []string {
 }
 
 // globToRegex follows Claude Code's Bash rule semantics (spec §2), not
-// security.ts:69-90: only a trailing ":*" is a prefix rule, and a trailing
-// " *" also matches the bare head; both become ^head(\s.*)?$. Any other ":"
-// is literal. * becomes .* and crosses newlines; ? and the rest are literal.
+// security.ts:69-90: only a trailing ":*" is a prefix rule, ^head(\s.*)?$.
+// A trailing " *" also matches the bare head, ^head( .*)?$, when the head has
+// no other *. Any other ":" is literal. * becomes .* and crosses newlines; ?
+// and the rest are literal.
 func globToRegex(glob string, fold bool) *regexp.Regexp {
 	var expr string
-	if strings.HasSuffix(glob, ":*") || strings.HasSuffix(glob, " *") {
-		expr = `^` + convertGlobPart(glob[:len(glob)-2]) + `(\s.*)?$`
+	head := glob[:max(len(glob)-2, 0)]
+	if strings.HasSuffix(glob, ":*") {
+		expr = `^` + convertGlobPart(head) + `(\s.*)?$`
+	} else if strings.HasSuffix(glob, " *") && !strings.Contains(head, "*") {
+		expr = `^` + convertGlobPart(head) + `( .*)?$`
 	} else {
 		expr = `^` + convertGlobPart(glob) + `$`
 	}
