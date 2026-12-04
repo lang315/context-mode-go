@@ -97,7 +97,7 @@ func matchFileRules(cands []string, rules []*fileRules, pick func(*fileRules) []
 	for _, r := range rules {
 		for _, fr := range pick(r) {
 			for _, c := range cands {
-				if fr.re.MatchString(c) {
+				if fr.re.MatchString(c) || fr.dir != nil && fr.dir.MatchString(c) {
 					return fr.glob, true
 				}
 			}

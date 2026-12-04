@@ -299,3 +299,19 @@ func TestAllowDotDotRule(t *testing.T) {
 	writeFile(t, sharedSettings(project), `{"permissions":{"allow":["Read(../sib/**)"]}}`)
 	checkErr(t, p, "../sib/f.txt", "")
 }
+
+// A deny rule that names a directory covers what is inside it, as in
+// gitignore (R5). Allow rules do not get this.
+func TestDenyDirectoryRule(t *testing.T) {
+	p, project, _, _ := newTestPolicy(t)
+	writeFile(t, sharedSettings(project), `{"permissions":{"deny":["Read(secrets)","Read(keys/)"]}}`)
+	checkErr(t, p, "secrets/a.pem", denyMessage("secrets"))
+	checkErr(t, p, "keys/k", denyMessage("keys/"))
+	checkErr(t, p, "a/keys/k", denyMessage("keys/"))
+	checkErr(t, p, "secrets-old/x", "")
+
+	p2, project2, home2, _ := newTestPolicy(t)
+	writeFile(t, homeSettings(home2), `{"permissions":{"allow":["Read(//`+filepath.Dir(project2)[1:]+`/sib)"]}}`)
+	path := filepath.Join(filepath.Dir(project2), "sib", "f.txt")
+	checkErr(t, p2, path, boundaryMessage(path, project2))
+}
