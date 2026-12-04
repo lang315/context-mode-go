@@ -38,7 +38,8 @@ Out of PR 1, with reasons:
 ## 2. Bash rules (C2, C2b, C3)
 
 Semantics the new `globToRegex` follows. They apply to every rule list cmgo reads (deny, and allow where cmgo uses one):
-- `*` matches any text. CC's doc does not say whether `*` or `?` cross a newline. Crossing it is v2's choice (`U: policy/user-deny.ts`, matchStarts), and it is the safe one for deny, so cmgo takes it: `*` matches any text and `?` one character, a newline included.
+- `*` matches any text, a newline included. CC's doc does not say whether `*` crosses a newline. Crossing it is v2's choice (`U: policy/user-deny.ts`, matchStarts), and it is the safe one for deny, so cmgo takes it.
+- `?` stays a literal character, as today. CC documents only `*` for Bash rules. v2's "`?` = any character" would also widen allow and ask rules, which `EvaluateCommand` reads.
 - `:*` is special only at the end of the pattern. `Bash(git:*)` means the head `git`, then end of text or whitespace and anything after it. In `Bash(git:* push)` or `Bash(curl http://x*)`, every `:` is a literal.
 - A pattern ending in ` *` (a space and a sole trailing wildcard) also matches the bare head: `Bash(ls *)` matches `ls` and `ls -la`. It does not match `lsof`.
 - Matching stays case-folded wherever cmgo folds today.
