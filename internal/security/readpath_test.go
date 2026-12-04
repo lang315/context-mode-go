@@ -291,3 +291,11 @@ func TestDenyViaSymlinkedProjectDir(t *testing.T) {
 	writeFile(t, sharedSettings(project), `{"permissions":{"deny":["Read(.env)"]}}`)
 	checkErr(t, p, "innocent.txt", denyMessage(".env"))
 }
+
+// A ".." in a Read rule is cleaned like the candidates it is matched against (R4).
+func TestAllowDotDotRule(t *testing.T) {
+	p, project, _, _ := newTestPolicy(t)
+	writeFile(t, filepath.Join(filepath.Dir(project), "sib", "f.txt"), "f")
+	writeFile(t, sharedSettings(project), `{"permissions":{"allow":["Read(../sib/**)"]}}`)
+	checkErr(t, p, "../sib/f.txt", "")
+}

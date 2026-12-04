@@ -1,14 +1,30 @@
 package security
 
-import "strings"
+import (
+	"path/filepath"
+	"strings"
+)
 
 // expandReadGlob turns a Read(...) glob into an absolute glob, following
 // Claude Code's gitignore-style anchors (spec §3), not TS, which matched the
 // glob as written: "//x" is /x, "~/x" is under home, "/x" is under the
 // settings file's base, "./x" and "x" are under the project. In deny, an
 // un-anchored glob matches at any depth under the project. It returns "" when
-// the glob cannot be anchored (an empty home or project).
+// the glob cannot be anchored (an empty home or project). The result is
+// cleaned, as the path candidates are, keeping a trailing "/".
 func expandReadGlob(glob, base, project, home string, deny bool) string {
+	g := anchorReadGlob(glob, base, project, home, deny)
+	if g == "" {
+		return ""
+	}
+	clean := filepath.Clean(g)
+	if strings.HasSuffix(g, "/") && clean != "/" {
+		clean += "/"
+	}
+	return clean
+}
+
+func anchorReadGlob(glob, base, project, home string, deny bool) string {
 	switch {
 	case strings.HasPrefix(glob, "//"):
 		return glob[1:]
@@ -30,7 +46,7 @@ func expandReadGlob(glob, base, project, home string, deny bool) string {
 	if rest, ok := strings.CutPrefix(glob, "./"); ok {
 		return project + "/" + rest
 	}
-	if deny && !strings.HasPrefix(glob, "**/") {
+	if deny && !strings.HasPrefix(glob, "**/") && !strings.HasPrefix(glob, "../") {
 		return project + "/**/" + glob
 	}
 	return project + "/" + glob
