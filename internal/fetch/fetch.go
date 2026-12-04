@@ -38,13 +38,16 @@ type Fetcher struct {
 	MaxRedirects int
 
 	resolver *net.Resolver // nil = default resolver; tests inject a fake DNS
+	fakeIP   func(context.Context) bool
 }
 
 // ErrEmpty is returned when the fetched body is empty after trimming.
 var ErrEmpty = errors.New("empty content")
 
 func New(strict bool) *Fetcher {
-	return &Fetcher{Strict: strict, Timeout: 30 * time.Second, MaxBody: 50 << 20, MaxRedirects: 5}
+	f := &Fetcher{Strict: strict, Timeout: 30 * time.Second, MaxBody: 50 << 20, MaxRedirects: 5}
+	f.fakeIP = fakeIPProbe(func() *net.Resolver { return f.resolver })
+	return f
 }
 
 // dnsRetryHint is appended to transient DNS/network errors (S:3222-3223, S:3334-3335).
@@ -69,7 +72,7 @@ func (f *Fetcher) Fetch(ctx context.Context, rawURL string) (Result, error) {
 	defer cancel()
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.Proxy = nil // a proxy would resolve the name itself and bypass the dial-time check
-	tr.DialContext = dialContext(f.Strict, f.resolver)
+	tr.DialContext = dialContext(f.Strict, f.resolver, f.fakeIP)
 	defer tr.CloseIdleConnections()
 
 	resp, hop, err := f.follow(ctx, tr, u)

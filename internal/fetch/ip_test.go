@@ -88,7 +88,7 @@ func dialErr(t *testing.T, strict bool, r *net.Resolver, addr string) error {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	c, err := dialContext(strict, r)(ctx, "tcp", addr)
+	c, err := dialContext(strict, r, nil)(ctx, "tcp", addr)
 	if c != nil {
 		c.Close()
 	}

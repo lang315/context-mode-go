@@ -4,9 +4,13 @@ package fetch
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"net"
 	"strings"
+	"sync"
 	"syscall"
+	"time"
 )
 
 // ClassifyIP reports whether ip is always blocked (link-local/IMDS, 0/8,
@@ -72,13 +76,15 @@ func (e *ssrfError) Error() string {
 
 // dialContext returns a DialContext that remembers the pre-resolution host and
 // rejects, in Control, every address actually dialed that ClassifyIP blocks.
-// resolver nil means the default resolver (tests inject a fake one).
-func dialContext(strict bool, resolver *net.Resolver) func(ctx context.Context, network, addr string) (net.Conn, error) {
+// resolver nil means the default resolver (tests inject a fake one). In strict
+// mode a 198.18/15 address of a host name passes when fakeIP reports a Fake-IP
+// resolver (upstream security spec §4); fakeIP nil means it never does.
+func dialContext(strict bool, resolver *net.Resolver, fakeIP func(context.Context) bool) func(ctx context.Context, network, addr string) (net.Conn, error) {
 	return func(ctx context.Context, network, addr string) (net.Conn, error) {
 		host, _, _ := net.SplitHostPort(addr)
 		d := net.Dialer{
 			Resolver: resolver,
-			Control: func(_, address string, _ syscall.RawConn) error {
+			ControlContext: func(ctx context.Context, _, address string, _ syscall.RawConn) error {
 				ipStr, _, err := net.SplitHostPort(address)
 				if err != nil {
 					ipStr = address
@@ -89,11 +95,44 @@ func dialContext(strict bool, resolver *net.Resolver) func(ctx context.Context, 
 					return &ssrfError{host, ipStr, "block"}
 				}
 				if private && strict {
+					ip4 := net.ParseIP(ipStr).To4()
+					in198 := ip4 != nil && ip4[0] == 198 && ip4[1]&0xfe == 18
+					if in198 && net.ParseIP(host) == nil && fakeIP != nil && fakeIP(ctx) {
+						return nil
+					}
 					return &ssrfError{host, ipStr, "private"}
 				}
 				return nil
 			},
 		}
 		return d.DialContext(ctx, network, addr)
+	}
+}
+
+// fakeIPProbe returns a probe, run at most once, that reports whether the
+// resolver is a Fake-IP proxy (Clash/Mihomo TUN): a random ".invalid" name,
+// which a real resolver answers with NXDOMAIN, resolves only into 198.18/15.
+// U: sandbox/fetch.ts:40-65.
+func fakeIPProbe(resolver func() *net.Resolver) func(context.Context) bool {
+	var once sync.Once
+	var fake bool
+	return func(ctx context.Context) bool {
+		once.Do(func() {
+			r := resolver()
+			if r == nil {
+				r = net.DefaultResolver
+			}
+			b := make([]byte, 8)
+			rand.Read(b)
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 1500*time.Millisecond)
+			defer cancel()
+			addrs, err := r.LookupIPAddr(ctx, hex.EncodeToString(b)+".invalid")
+			fake = err == nil && len(addrs) > 0
+			for _, a := range addrs {
+				ip4 := a.IP.To4()
+				fake = fake && ip4 != nil && ip4[0] == 198 && ip4[1]&0xfe == 18
+			}
+		})
+		return fake
 	}
 }
