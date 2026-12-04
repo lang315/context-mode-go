@@ -23,7 +23,9 @@ func (p *Policy) CheckReadPath(path string) error {
 				`(%s). context-mode confines ctx_execute_file to the workspace so it `+
 				`cannot be used to bypass the host's sandbox/permission controls (issue #852). `+
 				`To intentionally process a file outside the project, add a host allow rule, `+
-				`e.g. "permissions": { "allow": ["Read(%s)"] } in your settings.`, path, p.projectDir, path)
+				`e.g. "permissions": { "allow": ["Read(%s)"] } in your settings.`, path, p.projectDir,
+				// "//" marks an absolute Read rule (spec §3); TS suggested the bare path.
+				"/"+resolveIn(p.projectDir, path))
 		}
 	}
 	if glob, ok := matchFileRules(cands, rules, func(r *fileRules) []fileRule { return r.readDeny }); ok {

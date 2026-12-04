@@ -3,7 +3,9 @@ package security
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -25,10 +27,11 @@ func symlink(t *testing.T, target, link string) {
 }
 
 func boundaryMessage(path, project string) string {
+	rule := "/" + resolveIn(project, path)
 	return `File access blocked: "` + path + `" resolves outside the project root (` + project +
 		`). context-mode confines ctx_execute_file to the workspace so it cannot be used to bypass ` +
 		`the host's sandbox/permission controls (issue #852). To intentionally process a file outside ` +
-		`the project, add a host allow rule, e.g. "permissions": { "allow": ["Read(` + path + `)"] } in your settings.`
+		`the project, add a host allow rule, e.g. "permissions": { "allow": ["Read(` + rule + `)"] } in your settings.`
 }
 
 func denyMessage(glob string) string {
@@ -226,4 +229,29 @@ func TestBoundaryDanglingSymlink(t *testing.T) {
 		checkErr(t, p, path, boundaryMessage(path, project))
 	}
 	checkErr(t, p, filepath.Join(project, "sub", "new.txt"), "")
+}
+
+// The allow rule the boundary error suggests must admit the path when
+// written to settings as is (R1).
+func TestBoundaryAdviceWorks(t *testing.T) {
+	re := regexp.MustCompile(`"allow": \["(Read\(.*\))"\]`)
+	for _, rel := range []bool{false, true} {
+		p, project, _, _ := newTestPolicy(t)
+		outside := filepath.Join(filepath.Dir(project), "outside-"+filepath.Base(project))
+		writeFile(t, filepath.Join(outside, "x.txt"), "x")
+		path := filepath.Join(outside, "x.txt")
+		if rel {
+			path = "../" + filepath.Base(outside) + "/x.txt"
+		}
+		err := p.CheckReadPath(path)
+		if err == nil {
+			t.Fatalf("CheckReadPath(%q) = nil, want boundary error", path)
+		}
+		m := re.FindStringSubmatch(err.Error())
+		if m == nil {
+			t.Fatalf("no suggested rule in %q", err)
+		}
+		writeFile(t, sharedSettings(project), `{"permissions":{"allow":[`+strconv.Quote(m[1])+`]}}`)
+		checkErr(t, p, path, "")
+	}
 }
