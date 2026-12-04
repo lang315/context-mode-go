@@ -3,6 +3,7 @@ package security
 import (
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 )
@@ -89,20 +90,27 @@ func isPathInsideProject(path, root string, fold bool) bool {
 	if err != nil {
 		return true
 	}
-	return within(realRoot, realpathNearest(lexical), fold)
+	real, ok := realpathNearest(lexical)
+	return ok && within(realRoot, real, fold)
 }
 
 // realpathNearest returns the realpath of p's nearest existing ancestor,
-// joined with the components below it that do not exist.
-func realpathNearest(p string) string {
+// joined with the components below it that do not exist. It returns false
+// when an entry exists but does not resolve (a dangling or looping symlink):
+// its target is unknown, so it may lead outside. This goes beyond upstream v2,
+// whose existsSync follows links and has the same gap.
+func realpathNearest(p string) (string, bool) {
 	tail := ""
 	for {
 		if real, err := filepath.EvalSymlinks(p); err == nil {
-			return filepath.Join(real, tail)
+			return filepath.Join(real, tail), true
+		}
+		if _, err := os.Lstat(p); err == nil {
+			return "", false
 		}
 		parent := filepath.Dir(p)
 		if parent == p {
-			return filepath.Join(p, tail)
+			return filepath.Join(p, tail), true
 		}
 		tail = filepath.Join(filepath.Base(p), tail)
 		p = parent

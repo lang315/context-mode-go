@@ -216,3 +216,14 @@ func TestBoundaryNonExistingViaSymlink(t *testing.T) {
 	}
 	checkErr(t, p, filepath.Join(project, "sub", "new.txt"), "")
 }
+
+// A dangling symlink resolves nowhere, so it and anything below it are outside.
+func TestBoundaryDanglingSymlink(t *testing.T) {
+	p, project, _, _ := newTestPolicy(t)
+	symlink(t, filepath.Join(t.TempDir(), "missing"), filepath.Join(project, "link"))
+
+	for _, path := range []string{filepath.Join(project, "link"), filepath.Join(project, "link", "new.txt")} {
+		checkErr(t, p, path, boundaryMessage(path, project))
+	}
+	checkErr(t, p, filepath.Join(project, "sub", "new.txt"), "")
+}
