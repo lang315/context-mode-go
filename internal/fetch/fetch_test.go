@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -326,5 +327,32 @@ func TestFakeIPProbe(t *testing.T) {
 	}
 	if fakeIPProbe(resolver("198.18.3.4", "8.8.8.8"))(context.Background()) {
 		t.Error("mixed answer: want false")
+	}
+}
+
+// Every hop carries a cmgo User-Agent with no URL in it, and Accept: */*.
+func TestFetchHeaders(t *testing.T) {
+	var mu sync.Mutex
+	var seen []http.Header
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		seen = append(seen, r.Header.Clone())
+		mu.Unlock()
+		if r.URL.Path == "/" {
+			http.Redirect(w, r, "/next", http.StatusFound)
+			return
+		}
+		fmt.Fprint(w, "ok")
+	}))
+	defer srv.Close()
+	mustFetch(t, testFetcher(false), srv.URL+"/")
+	if len(seen) != 2 {
+		t.Fatalf("requests = %d, want 2", len(seen))
+	}
+	for i, h := range seen {
+		ua := h.Get("User-Agent")
+		if !strings.HasPrefix(ua, "cmgo/") || strings.Contains(ua, "http") || h.Get("Accept") != "*/*" {
+			t.Errorf("hop %d: User-Agent %q, Accept %q", i, ua, h.Get("Accept"))
+		}
 	}
 }

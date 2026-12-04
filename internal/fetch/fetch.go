@@ -13,6 +13,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/lang315/context-mode-go/internal/buildinfo"
 )
 
 // Kind is the content route chosen from Content-Type (TS "__CM_CT__:<kind>").
@@ -39,13 +41,15 @@ type Fetcher struct {
 
 	resolver *net.Resolver // nil = default resolver; tests inject a fake DNS
 	fakeIP   func(context.Context) bool
+	ua       string // "cmgo/<version>": no URL, nothing user-specific (upstream security spec §4)
 }
 
 // ErrEmpty is returned when the fetched body is empty after trimming.
 var ErrEmpty = errors.New("empty content")
 
 func New(strict bool) *Fetcher {
-	f := &Fetcher{Strict: strict, Timeout: 30 * time.Second, MaxBody: 50 << 20, MaxRedirects: 5}
+	f := &Fetcher{Strict: strict, Timeout: 30 * time.Second, MaxBody: 50 << 20, MaxRedirects: 5,
+		ua: "cmgo/" + buildinfo.Version("")}
 	f.fakeIP = fakeIPProbe(func() *net.Resolver { return f.resolver })
 	return f
 }
@@ -134,6 +138,8 @@ func (f *Fetcher) follow(ctx context.Context, rt http.RoundTripper, u *url.URL) 
 		if err != nil {
 			return nil, hop, err
 		}
+		req.Header.Set("User-Agent", f.ua)
+		req.Header.Set("Accept", "*/*")
 		resp, err := rt.RoundTrip(req)
 		if err != nil {
 			return nil, hop, err
