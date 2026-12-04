@@ -3,6 +3,7 @@
 package security
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -26,9 +27,12 @@ type bashRule struct {
 }
 
 // fileRule is one `Read(glob)` entry; glob is the text inside the parens.
+// dir, set for deny rules only, matches what is inside a directory the glob
+// names, as in gitignore.
 type fileRule struct {
 	glob string
 	re   *regexp.Regexp
+	dir  *regexp.Regexp
 }
 
 // fileRules holds the rules parsed from one settings file.
@@ -50,6 +54,7 @@ type cacheEntry struct {
 type Policy struct {
 	projectDir string
 	claudeDir  string
+	home       string // expands "~/" in Read rules
 	warn       io.Writer
 
 	mu    sync.Mutex
@@ -63,31 +68,37 @@ func NewPolicy(projectDir, home string) *Policy {
 	if home != "" {
 		claudeDir = filepath.Join(home, ".claude")
 	}
-	return NewPolicyDir(projectDir, claudeDir)
+	p := NewPolicyDir(projectDir, claudeDir)
+	p.home = home
+	return p
 }
 
 // NewPolicyDir is NewPolicy with the Claude config dir given directly, for
 // when $CLAUDE_CONFIG_DIR moves the global settings.json away from ~/.claude.
 func NewPolicyDir(projectDir, claudeDir string) *Policy {
-	return &Policy{projectDir: projectDir, claudeDir: claudeDir, warn: os.Stderr, cache: map[string]cacheEntry{}}
+	home, _ := os.UserHomeDir()
+	return &Policy{projectDir: projectDir, claudeDir: claudeDir, home: home, warn: os.Stderr, cache: map[string]cacheEntry{}}
 }
 
 // settingsPaths ports readBashPolicies / readToolPermissionPatterns file order
 // (security.ts:363-394, 426-490). Only the claude global is read, from the
 // Claude config dir (cmgo follows CLAUDE_CONFIG_DIR, as install does): adapter
-// globals are dropped (spec §4.5).
-func (p *Policy) settingsPaths() []string {
-	var paths []string
+// globals are dropped (spec §4.5). base is where a "/x" Read rule of that
+// file is rooted (upstream security spec §3).
+func (p *Policy) settingsPaths() []settingsPath {
+	var paths []settingsPath
 	if p.projectDir != "" {
 		paths = append(paths,
-			filepath.Join(p.projectDir, ".claude", "settings.local.json"),
-			filepath.Join(p.projectDir, ".claude", "settings.json"))
+			settingsPath{filepath.Join(p.projectDir, ".claude", "settings.local.json"), p.projectDir},
+			settingsPath{filepath.Join(p.projectDir, ".claude", "settings.json"), p.projectDir})
 	}
 	if p.claudeDir != "" {
-		paths = append(paths, filepath.Join(p.claudeDir, "settings.json"))
+		paths = append(paths, settingsPath{filepath.Join(p.claudeDir, "settings.json"), p.claudeDir})
 	}
 	return paths
 }
+
+type settingsPath struct{ path, base string }
 
 // rules returns the parsed rules of every readable settings file in
 // precedence order. Each file costs one stat; it is re-parsed only when its
@@ -96,7 +107,8 @@ func (p *Policy) rules() []*fileRules {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	var out []*fileRules
-	for _, path := range p.settingsPaths() {
+	for _, sp := range p.settingsPaths() {
+		path := sp.path
 		fi, err := os.Stat(path)
 		if err != nil {
 			delete(p.cache, path)
@@ -105,7 +117,7 @@ func (p *Policy) rules() []*fileRules {
 		e, ok := p.cache[path]
 		if !ok || !e.mtime.Equal(fi.ModTime()) || e.size != fi.Size() {
 			e = cacheEntry{mtime: fi.ModTime(), size: fi.Size()}
-			r, err := parseSettingsFile(path)
+			r, err := parseSettingsFile(path, sp.base, p.projectDir, p.home)
 			if err != nil {
 				// Fail-open like TS; warn once per file version, not per call.
 				fmt.Fprintf(p.warn, "context-mode: ignoring settings file %s: %v\n", path, err)
@@ -127,11 +139,14 @@ var toolPattern = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompi
 // parseSettingsFile ports readSingleSettings + readToolPermissionPatterns
 // extractGlobs (security.ts:321-351, 434-461): permissions.deny Bash()/Read(),
 // permissions.allow Bash()/Read() and permissions.ask Bash() entries are kept.
-func parseSettingsFile(path string) (*fileRules, error) {
+// Unlike TS, a leading UTF-8 BOM is dropped (upstream security spec §5), and
+// Read globs are anchored with expandReadGlob before compiling (spec §3).
+func parseSettingsFile(path, base, project, home string) (*fileRules, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
+	raw = bytes.TrimPrefix(raw, []byte("\xef\xbb\xbf"))
 	var doc any
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		return nil, err
@@ -149,7 +164,10 @@ func parseSettingsFile(path string) (*fileRules, error) {
 			r.bashDeny = append(r.bashDeny, bashRule{pattern: entry, re: globToRegex(m[2], caseInsensitive)})
 		case "Read":
 			// Intentional difference from TS (server.ts:1222 folds only on win32): fold on darwin so .ENV cannot bypass Read(.env) on APFS.
-			r.readDeny = append(r.readDeny, fileRule{glob: m[2], re: fileGlobToRegex(m[2], caseInsensitive)})
+			if g := expandReadGlob(m[2], base, project, home, true); g != "" {
+				r.readDeny = append(r.readDeny, fileRule{glob: m[2], re: fileGlobToRegex(g, caseInsensitive),
+					dir: fileGlobToRegex(strings.TrimSuffix(g, "/")+"/**", caseInsensitive)})
+			}
 		}
 	}
 	for _, entry := range stringsOf(perms["allow"]) {
@@ -161,7 +179,9 @@ func parseSettingsFile(path string) (*fileRules, error) {
 		case "Bash":
 			r.bashAllow = append(r.bashAllow, bashRule{pattern: entry, re: globToRegex(m[2], caseInsensitive)})
 		case "Read":
-			r.readAllow = append(r.readAllow, fileRule{glob: m[2], re: fileGlobToRegex(m[2], caseInsensitive)})
+			if g := expandReadGlob(m[2], base, project, home, false); g != "" {
+				r.readAllow = append(r.readAllow, fileRule{glob: m[2], re: fileGlobToRegex(g, caseInsensitive)})
+			}
 		}
 	}
 	for _, entry := range stringsOf(perms["ask"]) {
@@ -184,17 +204,25 @@ func stringsOf(v any) []string {
 	return out
 }
 
-// globToRegex ports security.ts:69-90. "cmd:args" becomes ^cmd(\s args)?$;
-// otherwise * becomes .* and everything else is literal.
+// globToRegex follows Claude Code's Bash rule semantics (spec §2), not
+// security.ts:69-90: only a trailing ":*" is a prefix rule, ^head(\s.*)?$.
+// A trailing " *" also matches the bare head, ^head( .*)?$, when the head has
+// no other *. Any other ":" is literal. * becomes .* and crosses newlines; ?
+// and the rest are literal.
 func globToRegex(glob string, fold bool) *regexp.Regexp {
 	var expr string
-	if cmd, args, ok := strings.Cut(glob, ":"); ok {
-		expr = `^` + regexp.QuoteMeta(cmd) + `(\s` + convertGlobPart(args) + `)?$`
+	head := glob[:max(len(glob)-2, 0)]
+	if strings.HasSuffix(glob, ":*") {
+		expr = `^` + convertGlobPart(head) + `(\s.*)?$`
+	} else if strings.HasSuffix(glob, " *") && !strings.Contains(head, "*") {
+		expr = `^` + convertGlobPart(head) + `( .*)?$`
 	} else {
 		expr = `^` + convertGlobPart(glob) + `$`
 	}
 	if fold {
-		expr = `(?i)` + expr
+		expr = `(?is)` + expr
+	} else {
+		expr = `(?s)` + expr
 	}
 	return regexp.MustCompile(expr)
 }

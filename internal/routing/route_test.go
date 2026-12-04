@@ -254,3 +254,18 @@ func TestRoutePassthrough(t *testing.T) {
 		check(t, tool, Route(tool, input(t, `{"command":"curl x","prompt":"p","language":"shell","code":"sudo ls"}`), false, d), "", "")
 	}
 }
+
+// WebFetch to Claude's own artifact hosts is never redirected (H17).
+func TestWebFetchNeverDenyHosts(t *testing.T) {
+	d := testDeps(t)
+	for _, u := range []string{"https://claude.ai/public/artifacts/x", "https://a.claudeusercontent.com/y", "https://CLAUDE.SITE/"} {
+		if dec := Route("WebFetch", input(t, `{"url":"`+u+`"}`), false, d); dec.Action != "" || dec.Redirect != nil {
+			t.Errorf("%s: got %+v, want no decision", u, dec)
+		}
+	}
+	for _, u := range []string{"https://evilclaude.ai/", "https://claude.ai.evil.com/", "https://example.com/"} {
+		if dec := Route("WebFetch", input(t, `{"url":"`+u+`"}`), false, d); dec.Action != "deny" {
+			t.Errorf("%s: action %q, want deny", u, dec.Action)
+		}
+	}
+}

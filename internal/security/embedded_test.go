@@ -82,3 +82,12 @@ func TestEmbeddedBlockedMessage(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+func TestEmbeddedMultiline(t *testing.T) {
+	p, _, home, _ := newTestPolicy(t)
+	writeFile(t, homeSettings(home), `{"permissions":{"deny":["Bash(rm *)"]}}`)
+	blocked, cmd, _ := p.CheckCodeMatch("python", "import os\nos.system(\"rm -rf x\n y\")")
+	if !blocked || cmd != "rm -rf x\n y" {
+		t.Errorf("CheckCodeMatch = %v, %q; want true, %q", blocked, cmd, "rm -rf x\n y")
+	}
+}
