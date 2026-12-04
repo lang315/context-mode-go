@@ -170,7 +170,7 @@ Schema (`U:tools/search.ts:23-30`): `queries: string[]` (may be empty), `scope?:
   - new columns `session_id TEXT NOT NULL DEFAULT ''` and `worktree TEXT NOT NULL DEFAULT ''`;
   - `UNIQUE(project, worktree, label)` in place of `UNIQUE(project, label)`.
 - **Why the unique key changes.** `Store.Index` replaces the source with the same key (`G:store/index.go:72-80`). Once two worktrees share a project key (§3.4), a common label such as `ctx_execute:ls` would otherwise let one worktree's source replace the other's. With this key a re-index replaces only within its own worktree. Label lookups take the newest row across worktrees (§3.1), and purge by label deletes all of them (§3.2), as v2 does.
-- **Raw text** for the ordered read goes in a new table `source_text(source_id INTEGER PRIMARY KEY, body TEXT NOT NULL)`, filled as §8 decides.
+- **Raw text** for the ordered read goes in a new table `source_text(source_id INTEGER PRIMARY KEY, body TEXT NOT NULL)`. Only `IndexBashOutput` fills it (Q37 (c)). Deleting a source also deletes its `source_text` row.
 - **Backfill:** `worktree = project`, `session_id = ''`.
 - **Writers.** From now on every writer sets `session_id` and `worktree`: the `Store.Index` callers, `IndexBashOutput` and the TS import.
 - **Old binaries keep running.** Migrations run when any process opens the store (`G:store/store.go:178`), so the first hook after `go install` migrates. A `serve` started before that keeps the old code: it skips migrations when `user_version` is ahead and inserts rows with `worktree = ''`. Reads therefore treat `worktree = ''` as matching the `worktree` scope, and `session_id = ''` as matching no session. Nothing depends on a one-shot fix.
@@ -278,13 +278,11 @@ The migration is idempotent: every `cmgo install` runs it, and a run with nothin
 | handle line | no `asked` words, no `search.mjs` twin, adds `# cmgo:full` hint | both present | Q25 |
 | search ranking, snippets, chunking | cmgo's | v2's | until PR 6 |
 
-## 8. Open points for the owner, and defaults
+## 8. Owner decisions taken after review
 
-- **Raw text for the ordered read (Q37, open).** cmgo's plain-text chunker trims sections and overlaps lines, so its chunks are not spans of the input, and joining them cannot give the exact in-order read v2 promises. Three options:
-  - (a) Store raw text for every source.
-  - (b) Store it only for sources up to 1 MiB.
-  - (c) Store it only for Bash compaction sources (at most 30,000 B each, the source the H6 handle points at).
-
-  Sources without raw text fall back to their chunks joined in order, which is not exact. Cost: one more copy of the stored text in `cmgo.db`, which cuts against the low-disk-writes goal, and PR 5's 500 MB cap does not exist yet. A span chunker, the other fix, belongs to PR 6.
-- **Keys stay lowercased (Q36 correction, open).** Tested on 2026-12-04 on this machine: `filepath.EvalSymlinks` returns `.../PROJ` for a dir created as `Proj`. It keeps the input case and does not give the canonical one. Unlowercased keys would split one project when `CLAUDE_PROJECT_DIR` is spelled in two cases.
+- **Raw text for the ordered read (Q37 (c), approved 2026-12-04).** cmgo's plain-text chunker trims sections and overlaps lines, so its chunks are not spans of the input, and joining them cannot give the exact in-order read v2 promises.
+  - Raw text is stored only for Bash compaction sources: at most 30,000 B each, and they are what the H6 handle points at.
+  - Every other source falls back to its chunks joined in rowid order, which is not exact.
+  - Storing raw text for every source was rejected: it costs one more copy of the text and cuts against the low-disk-writes goal. A span chunker, the other fix, belongs to PR 6.
+- **Keys stay lowercased (Q36 correction, approved 2026-12-04).** Tested on this machine: `filepath.EvalSymlinks` returns `.../PROJ` for a dir created as `Proj`. It keeps the input case and does not give the canonical one. Unlowercased keys would split one project when `CLAUDE_PROJECT_DIR` is spelled in two cases.
 - **Agent PreToolUse matcher:** removed only when no other routing needs it. It is decided in the plan after a grep, and it needs no owner input.
