@@ -84,7 +84,7 @@ Schema (`U:tools/execute.ts:33-41`): `language` (cmgo's enum), `code` (min 1), `
 
 Schema (`U:tools/batch.ts:25-28`): `commands: string[]` (min 1, each min 1 char), `queries: string[]` (min 1, each min 1 char). No labels, concurrency, timeout, cwd or `query_scope` (Q12; the lost parallelism is accepted).
 
-- Commands run one at a time in the project dir, each with the 600,000 ms default. Each command's block starts with `$ <command>\n`. The marker is indexed and is not shown in the reply.
+- Commands run one at a time in the project dir. One 600,000 ms deadline covers the whole batch (`U:batch.ts` `runBatch`): a command that times out, cannot start or is cancelled stops the batch, and its block is the marker plus the error line. Each command's block starts with `$ <command>\n`. The marker is indexed and is not shown in the reply.
 - All output is indexed as one source `ctx_batch:<serial>`, serial = 1 + the highest serial among this project's `ctx_batch:` labels. v2's label is `ctx_batch:<turn>:<serial>`. cmgo's server has no turn counter, so the turn is dropped (§7).
 - Reply (`U:batch.ts:191-285`): lines `[exit line?, cut notice?, ...query sections, footer?]` joined by `\n`, then the 16 KB cap.
   - Exit line `exit <code>`, only when the last command ran and its exit is non-zero.
@@ -97,7 +97,7 @@ Schema (`U:tools/batch.ts:25-28`): `commands: string[]` (min 1, each min 1 char)
 Schema: `url` (required in 2a), `source?`. `requests[]`, `concurrency`, `force`, `ttl` and the 24 h cache are gone (T34).
 - Fetch stays cmgo's `internal/fetch`, including PR 1's SSRF checks, its 30 s timeout and its 50 MB cap. HTML becomes Markdown as today.
 - The default label is the URL.
-- **Reply in 2a:** `Indexed 1 source(s), <n> chunk(s) from "<label>".` 2b replaces `"<label>"` with the handle and takes the v2 line from `U:tools/index.ts:150-190` byte for byte. Fetch errors keep cmgo's text (PR 1 §4.C6).
+- **Reply in 2a:** `Indexed 1 source(s), <n> chunk(s) from <label>.`, v2's line for a source with no id (`U:tools/index.ts:181-185`). 2b switches to v2's handle form `... from s<id>. Label: <label>`. Fetch errors keep cmgo's text (PR 1 §4.C6).
 
 ### 2.5 `ctx_purge`
 
@@ -111,7 +111,7 @@ Schema: `confirm` (must be `true`, Q13), plus exactly one of `session` (string) 
 - **SessionStart** (every source): the routing block (about 6 KB) is replaced by one line of about 120 B:
   `cmgo: for large output use mcp__cmgo__ctx_execute, mcp__cmgo__ctx_batch and mcp__cmgo__ctx_search (load them with ToolSearch).`
   The compact and resume directive is unchanged until PR 4. The block's `<ctx_commands>` section goes, because the `/ctx-*` skills cover it.
-- **Tips dropped (D2):** the once-per-session Read, Grep and Bash tips (`readGuidance`, `grepGuidance`, `bashGuidance`) are no longer emitted. The env-gated Bash read guidance and the command nudge stay as they are, off by default. Their texts name the new tools.
+- **Tips dropped (D2):** the once-per-session Read, Grep and Bash tips (`readGuidance`, `grepGuidance`, `bashGuidance`) and the large-file Read guidance are no longer emitted. Read and Grep then route nothing, so they leave the PreToolUse matcher (`Bash|WebFetch|Agent`), which saves one hook process per Read and Grep call. The env-gated Bash read guidance and the command nudge stay as they are, off by default. Their texts name the new tools.
 - **Agent prompt block dropped (D3):** `routeAgent` no longer appends anything. Agent leaves the PreToolUse matcher list only if nothing else routes it.
 - **Redirect texts:** the curl/wget, inline HTTP, build and WebFetch messages keep their behavior (H18 keeps the curl/wget redirect). Tool references are renamed: `ctx_fetch_and_index(url, source)` becomes `ctx_index(url, source)`, `ctx_batch_execute` becomes `ctx_batch`, and `ctx_execute_file(path, language, code)` becomes `ctx_execute(language, code, file)`.
 - **Other strings:** the compaction pointer (`G:compact/compact.go:77`) and the memory directive (`G:memory/directive.go`) name only tools that exist. Today's `ctx_index()` mention in the directive stays: it becomes true in 2a.
@@ -230,7 +230,7 @@ The migration is idempotent: every `cmgo install` runs it, and a run with nothin
   - Normalize temp paths, timestamps, pids, session ids and source ids before writing.
   - Steps are in `pr2-facts-goldengen.md`. Run it by hand only, never from `go test`.
 - **Golden files:** output goes to `testdata/golden/v2-*.json`, with allowed differences in a new `testdata/golden/V2-KNOWN-DIFFS.md`, held by the Go test in the same way as the other lists. They cover only replies that depend on neither ranking nor chunking:
-  - 2a: the `ctx_execute` direct path (exit 0, empty, non-zero, soft exit, summary, hold note), every error line, the strict-schema lines, the `ctx_batch` exit line, cut notice and footer, and the `ctx_purge` lines.
+  - 2a: the `ctx_execute` direct path (exit 0, empty, non-zero, soft exit, summary), its error lines (timeout, no runtime, background), the strict-schema lines, and the `ctx_batch` exit line, error blocks and footer. The `ctx_purge` row count depends on the store, so its lines are unit-tested from the v2 templates; the scope-error lines join the goldens in 2b, when the wording matches v2.
   - 2b: zero-hit, unknown-source and collision lines, argument errors, the handle line, and the ordered read. The ordered read is compared only on fixtures where v2's stored text equals the input; the generator asserts this before writing the case.
   - Kept out of v2 goldens, and covered by unit tests: the source card and the `ctx_index` reply (both carry v2's chunk count), timeline lines (they show the first chunk, and event names are cmgo's), and any `ctx_index(url)` case (it needs v2's HTTP-only net shim).
 - **Ranking-dependent bodies** (the execute preview, batch sections, search hits) are covered by unit tests against cmgo's engine. Their v2 goldens come with PR 6.
