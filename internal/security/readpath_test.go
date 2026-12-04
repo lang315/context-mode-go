@@ -278,3 +278,16 @@ func TestBoundaryDotDotAfterSymlink(t *testing.T) {
 	writeFile(t, filepath.Join(project, "b.txt"), "b")
 	checkErr(t, p, filepath.Join(project, "a")+"/../b.txt", "")
 }
+
+// When the project dir is reached through a symlink, a realpath inside the
+// project is also matched in the project's own spelling (R3).
+func TestDenyViaSymlinkedProjectDir(t *testing.T) {
+	base, home := t.TempDir(), t.TempDir()
+	writeFile(t, filepath.Join(base, "real", "proj", ".env"), "e")
+	symlink(t, filepath.Join(base, "real"), filepath.Join(base, "alias"))
+	project := filepath.Join(base, "alias", "proj")
+	symlink(t, filepath.Join(project, ".env"), filepath.Join(project, "innocent.txt"))
+	p := NewPolicy(project, home)
+	writeFile(t, sharedSettings(project), `{"permissions":{"deny":["Read(.env)"]}}`)
+	checkErr(t, p, "innocent.txt", denyMessage(".env"))
+}

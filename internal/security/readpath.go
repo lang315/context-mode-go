@@ -46,7 +46,8 @@ func resolveIn(root, p string) string {
 // pathCandidates ports the candidate set of evaluateFilePath
 // (security.ts:628-638): the raw input, the path resolved against the project
 // root, and its realpath when it exists. Backslash normalisation is dropped
-// with Windows support.
+// with Windows support. cmgo adds the OS-order realpath of a path with ".."
+// and the project-spelled form of a realpath inside a symlinked root.
 func pathCandidates(path, root string) []string {
 	cands := []string{path}
 	if root == "" {
@@ -54,12 +55,23 @@ func pathCandidates(path, root string) []string {
 	}
 	lexical := resolveIn(root, path)
 	cands = append(cands, lexical)
-	if real, err := filepath.EvalSymlinks(lexical); err == nil {
+	realRoot, rootErr := filepath.EvalSymlinks(root)
+	addReal := func(real string) {
 		cands = append(cands, real)
+		// Rules are anchored at root as spelled; when root itself goes through
+		// a symlink, also give a realpath inside it in root's spelling (R3).
+		if rootErr == nil && realRoot != root {
+			if rel, err := filepath.Rel(realRoot, real); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				cands = append(cands, filepath.Join(root, rel))
+			}
+		}
+	}
+	if real, err := filepath.EvalSymlinks(lexical); err == nil {
+		addReal(real)
 	}
 	if raw := rawJoin(root, path); hasDotDot(raw) {
 		if real, err := filepath.EvalSymlinks(raw); err == nil {
-			cands = append(cands, real) // the file the OS opens (R2)
+			addReal(real) // the file the OS opens (R2)
 		}
 	}
 	return cands
