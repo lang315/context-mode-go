@@ -10,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/lang315/context-mode-go/internal/fetch"
 	"github.com/lang315/context-mode-go/internal/security"
@@ -300,5 +301,32 @@ func TestStoreItemsCancelled(t *testing.T) {
 	}
 	if n := h.rows("SELECT count(*) FROM sources"); n != 0 {
 		t.Fatalf("%d sources stored", n)
+	}
+}
+
+// readUTF8 opens without blocking and reads only a regular file, so a path
+// swapped for a FIFO after the check cannot hang the call (whole-branch
+// review finding 5).
+func TestReadUTF8FIFO(t *testing.T) {
+	fifo := filepath.Join(t.TempDir(), "f")
+	if err := syscall.Mkfifo(fifo, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	type result struct {
+		text string
+		ok   bool
+	}
+	done := make(chan result, 1)
+	go func() { text, ok := readUTF8(fifo)(); done <- result{text, ok} }()
+	select {
+	case r := <-done:
+		if r.text != "" || r.ok {
+			t.Fatalf("(%q, %v)", r.text, r.ok)
+		}
+	case <-time.After(5 * time.Second):
+		if f, err := os.OpenFile(fifo, os.O_WRONLY|syscall.O_NONBLOCK, 0); err == nil {
+			f.Close()
+		}
+		t.Fatal("readUTF8 blocked on a FIFO")
 	}
 }

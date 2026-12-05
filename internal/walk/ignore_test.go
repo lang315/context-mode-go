@@ -1,8 +1,11 @@
 package walk
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -98,5 +101,27 @@ func TestStarStarMerged(t *testing.T) {
 	rules := parseRules("a/**/**", nil)
 	if ignored(rules, []string{"a"}, true) || !ignored(rules, []string{"a", "b"}, false) {
 		t.Fatal("a/**/** matches like a/**")
+	}
+}
+
+// readRules opens without blocking and reads only a regular file (whole-branch
+// review finding 5).
+func TestReadRulesFIFO(t *testing.T) {
+	fifo := filepath.Join(t.TempDir(), ".gitignore")
+	if err := syscall.Mkfifo(fifo, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan []rule, 1)
+	go func() { done <- readRules(fifo, nil) }()
+	select {
+	case r := <-done:
+		if r != nil {
+			t.Fatalf("%v", r)
+		}
+	case <-time.After(5 * time.Second):
+		if f, err := os.OpenFile(fifo, os.O_WRONLY|syscall.O_NONBLOCK, 0); err == nil {
+			f.Close()
+		}
+		t.Fatal("readRules blocked on a FIFO")
 	}
 }

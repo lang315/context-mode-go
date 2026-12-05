@@ -1,8 +1,11 @@
 package walk
 
 import (
+	"errors"
+	"io"
 	"os"
 	"strings"
+	"syscall"
 	"unicode/utf16"
 )
 
@@ -18,15 +21,33 @@ type rule struct {
 // readRules reads the .gitignore at file, based at base. Only a regular file
 // is read: a FIFO would block.
 func readRules(file string, base []string) []rule {
-	fi, err := os.Stat(file)
-	if err != nil || !fi.Mode().IsRegular() {
-		return nil
-	}
-	b, err := os.ReadFile(file)
+	b, err := ReadRegular(file)
 	if err != nil {
 		return nil
 	}
 	return parseRules(string(b), base)
+}
+
+// errNotRegular is ReadRegular's error for a path that is not a regular file.
+var errNotRegular = errors.New("not a regular file")
+
+// ReadRegular reads path when the opened file is a regular file. It opens
+// without blocking and checks the open file, so a path swapped for a FIFO
+// after an earlier check cannot hang the read.
+func ReadRegular(path string) ([]byte, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, errNotRegular
+	}
+	return io.ReadAll(f)
 }
 
 func parseRules(body string, base []string) []rule {

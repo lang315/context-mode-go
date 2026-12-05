@@ -214,11 +214,11 @@ func storeItems(ctx context.Context, d *Deps, items []indexItem, from, file stri
 	return reply(capBytes(line, outputCap), false), bytes
 }
 
-// readUTF8 reads path when called; a file that is not valid UTF-8 is binary
-// and skipped (U:index.ts readUtf8).
+// readUTF8 reads path when called, only if it opens as a regular file; a file
+// that is not valid UTF-8 is binary and skipped (U:index.ts readUtf8).
 func readUTF8(path string) func() (string, bool) {
 	return func() (string, bool) {
-		b, err := os.ReadFile(path)
+		b, err := walk.ReadRegular(path)
 		if err != nil || !utf8.Valid(b) {
 			return "", false
 		}
