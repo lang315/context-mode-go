@@ -3,7 +3,13 @@ package store
 import (
 	"database/sql"
 	"errors"
+	"strconv"
+	"strings"
 )
+
+// batchPrefix is the label prefix of ctx_batch outputs, numbered per project
+// by IndexSerial.
+const batchPrefix = "ctx_batch:"
 
 // Remap moves every row of one old project key to the key config.Resolve now
 // gives (upstream surface spec §3.4 steps 3-4). Worktree is set on sources
@@ -39,7 +45,9 @@ UNION SELECT project FROM stats_totals ORDER BY 1`)
 // RemapProjects rewrites every row of each Remap in one transaction. A moved
 // source whose (New, worktree, label) is already stored keeps the newer
 // indexed_at (ties: the higher id); the older row goes with its chunks
-// (upstream surface plan decision 5).
+// (upstream surface plan decision 5). A clashing ctx_batch:<n> label is a
+// different output with the same per-project serial: the moved row gets the
+// next serial under New and both stay.
 func (s *Store) RemapProjects(m []Remap) (RemapReport, error) {
 	var rep RemapReport
 	tx, err := s.db.Begin()
@@ -111,6 +119,12 @@ func remapSources(tx *sql.Tx, r Remap) (moved, dropped int, err error) {
 		case errors.Is(err, sql.ErrNoRows):
 		case err != nil:
 			return 0, 0, err
+		case isBatchSerial(x.label):
+			n, err := nextLabelSerial(tx, r.New, batchPrefix)
+			if err != nil {
+				return 0, 0, err
+			}
+			x.label = batchPrefix + strconv.Itoa(n)
 		case otherAt > x.at || otherAt == x.at && otherID > x.id: // the stored one is newer: drop this one
 			if err := deleteSource(tx, x.id); err != nil {
 				return 0, 0, err
@@ -123,12 +137,18 @@ func remapSources(tx *sql.Tx, r Remap) (moved, dropped int, err error) {
 			}
 			dropped++
 		}
-		if _, err := tx.Exec("UPDATE sources SET project = ?, worktree = ? WHERE id = ?", r.New, wt, x.id); err != nil {
+		if _, err := tx.Exec("UPDATE sources SET project = ?, worktree = ?, label = ? WHERE id = ?", r.New, wt, x.label, x.id); err != nil {
 			return 0, 0, err
 		}
 		moved++
 	}
 	return moved, dropped, nil
+}
+
+// isBatchSerial reports whether label is ctx_batch: followed by digits only.
+func isBatchSerial(label string) bool {
+	n, ok := strings.CutPrefix(label, batchPrefix)
+	return ok && n != "" && strings.Trim(n, "0123456789") == ""
 }
 
 // deleteSource deletes one source with its chunks in both FTS tables; the

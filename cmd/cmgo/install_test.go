@@ -326,3 +326,13 @@ func TestRemapAgainAfterOldWrites(t *testing.T) {
 		t.Fatalf("keys %q", got)
 	}
 }
+
+func TestInstallRemapReportsDropped(t *testing.T) {
+	db, _, repoKey := remapFixture(t)
+	seedKeys(t, db, "x", repoKey) // the same label already under the new key
+	code, out, errs := runCmd(t, "install", "--binary", fakeBinaries(t))
+	want := "cmgo: remapped 1 project key(s); 1 older duplicate source(s) deleted; 1 key(s) left as they are (path gone)\n"
+	if code != 0 || !strings.Contains(out, want) {
+		t.Fatalf("exit %d\nstdout %q\nstderr %q", code, out, errs)
+	}
+}

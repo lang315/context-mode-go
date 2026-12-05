@@ -110,3 +110,61 @@ func TestBackup(t *testing.T) {
 		t.Fatal("second backup to the same path did not fail")
 	}
 }
+
+// batch stores one ctx_batch output under k, as ctx_batch does.
+func batch(t *testing.T, s *Store, k Key, content string) int64 {
+	t.Helper()
+	r, err := s.IndexSerial(k, "ctx_batch:", []Chunk{{Title: "out", Content: content}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r.SourceID
+}
+
+// wantBatch checks source id still exists with label and its own text.
+func wantBatch(t *testing.T, s *Store, id int64, project, label, content string) {
+	t.Helper()
+	var p, l string
+	if err := s.db.QueryRow("SELECT project, label FROM sources WHERE id = ?", id).Scan(&p, &l); err != nil || p != project || l != label {
+		t.Errorf("source %d: %q %q, %v; want %q %q", id, p, l, err, project, label)
+		return
+	}
+	if n := count(t, s, "SELECT count(*) FROM chunks WHERE source_id = ? AND content = ?", id, content); n != 1 {
+		t.Errorf("source %d: %d chunks with its content", id, n)
+	}
+	if body, err := s.SourceText(id); err != nil || body != content {
+		t.Errorf("source %d: text %q, %v", id, body, err)
+	}
+}
+
+// A ctx_batch:<n> label is a per-project serial: the same label under two
+// old keys is two outputs, so a clash renumbers the moved one.
+func TestRemapRenumbersBatchSerial(t *testing.T) {
+	s := openTest(t)
+	keep := batch(t, s, Key{"/r", "/r", ""}, "root output")
+	moved := batch(t, s, Key{"/r/sub", "/r/sub", ""}, "sub output")
+	rep, err := s.RemapProjects([]Remap{{Old: "/r/sub", New: "/r", Worktree: "/r"}})
+	if err != nil || rep != (RemapReport{Keys: 1, Sources: 1}) {
+		t.Fatalf("report %+v, %v", rep, err)
+	}
+	wantBatch(t, s, keep, "/r", "ctx_batch:1", "root output")
+	wantBatch(t, s, moved, "/r", "ctx_batch:2", "sub output")
+}
+
+// An old serve still writing the old key after a remap restarts its serial
+// at ctx_batch:1; the next remap keeps both outputs.
+func TestRemapBatchSerialAgain(t *testing.T) {
+	s := openTest(t)
+	first := batch(t, s, Key{"/r/a", "/r/a", ""}, "first")
+	m := []Remap{{Old: "/r/a", New: "/r", Worktree: "/r"}}
+	if _, err := s.RemapProjects(m); err != nil {
+		t.Fatal(err)
+	}
+	second := batch(t, s, Key{"/r/a", "/r/a", ""}, "second")
+	rep, err := s.RemapProjects(m)
+	if err != nil || rep != (RemapReport{Keys: 1, Sources: 1}) {
+		t.Fatalf("report %+v, %v", rep, err)
+	}
+	wantBatch(t, s, first, "/r", "ctx_batch:1", "first")
+	wantBatch(t, s, second, "/r", "ctx_batch:2", "second")
+}

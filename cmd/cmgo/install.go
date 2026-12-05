@@ -133,6 +133,9 @@ func remapKeys(stdout io.Writer) error {
 		return fmt.Errorf("remap project keys (backup kept at %s): %w", bak, err)
 	}
 	line := fmt.Sprintf("cmgo: remapped %d project key(s)", rep.Keys)
+	if rep.Dropped > 0 {
+		line += fmt.Sprintf("; %d older duplicate source(s) deleted", rep.Dropped)
+	}
 	if missing > 0 {
 		line += fmt.Sprintf("; %d key(s) left as they are (path gone)", missing)
 	}
