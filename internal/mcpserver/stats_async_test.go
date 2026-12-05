@@ -84,9 +84,9 @@ func TestStatsKeptCappedPerCall(t *testing.T) {
 		kept int64
 	}{
 		{"ctx_execute", 750_000_000, 30000},
-		{"ctx_execute_file", 10 + 29999, 29999},
-		{"ctx_batch_execute", 10 + 30000, 30000},
-		{"ctx_fetch_and_index", 10 + 30001, 30000},
+		{"ctx_batch", 10 + 29999, 29999},
+		{"ctx_index", 10 + 30000, 30000},
+		{"ctx_doctor", 10 + 30001, 30000},
 		{"ctx_search", 4, 0},
 	}
 	for _, c := range cases {

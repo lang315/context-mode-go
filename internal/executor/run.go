@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-// Request is one ctx_execute / ctx_execute_file run.
+// Request is one ctx_execute run or ctx_batch command.
 type Request struct {
 	Language   Language
 	Code       string

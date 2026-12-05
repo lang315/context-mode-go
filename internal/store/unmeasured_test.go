@@ -108,8 +108,8 @@ func TestMigration5CapsKept(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if v, _ := s.SchemaVersion(); v != 5 {
-		t.Fatalf("SchemaVersion = %d, want 5", v)
+	if v, _ := s.SchemaVersion(); v != len(migrations) {
+		t.Fatalf("SchemaVersion = %d, want %d", v, len(migrations))
 	}
 	rows := map[string]int64{}
 	for _, srv := range []string{"a", "b", "c"} {

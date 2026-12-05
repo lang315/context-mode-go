@@ -9,7 +9,8 @@ import (
 	"strings"
 )
 
-// CheckReadPath ports the ctx_execute_file path checks (server.ts:2118-2123):
+// CheckReadPath ports the ctx_execute_file path checks (server.ts:2118-2123),
+// now made for ctx_execute's file argument:
 // first the project boundary with its Read() allow exception
 // (checkProjectBoundary, server.ts:1184-1209), then the Read() deny rules
 // (checkFilePathDenyPolicy, server.ts:1215-1241). The error text is the TS

@@ -1,6 +1,8 @@
 package store
 
 import (
+	"fmt"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -469,5 +471,86 @@ func TestStatsRawIncludesBashCompact(t *testing.T) {
 	}
 	if got.Raw != before.Raw+17000 {
 		t.Fatalf("Raw = %d, want %d", got.Raw, before.Raw+17000)
+	}
+}
+
+// Migration 6 renames the old tool rows to the v2 names, summing a row that
+// collides (upstream surface spec §2.7, Q35).
+func TestMigrationRenamesToolStats(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cmgo.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`INSERT INTO tool_stats(server_id, cc_pid, project, tool, calls, bytes_returned, bytes_kept, started_at, window, updated_at, unmeasured_calls) VALUES
+		 ('s1', 1, '/p', 'ctx_execute', 2, 20, 200, '2026-10-22 05:39:40', 'w', '2026-10-22 06:00:00', 1),
+		 ('s1', 1, '/p', 'ctx_execute_file', 3, 30, 300, '2026-10-22 05:39:40', 'w', '2026-10-22 07:00:00', 2),
+		 ('s1', 1, '/p', 'ctx_batch_execute', 4, 40, 400, '2026-10-22 05:39:40', 'w', '2026-10-22 06:00:00', 0),
+		 ('s2', 1, '/p', 'ctx_fetch_and_index', 1, 10, 100, '2026-10-22 05:39:40', '', '2026-10-22 06:00:00', 0)`,
+		"PRAGMA user_version = 5",
+	} {
+		if _, err := s.db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.Close()
+	if s, err = Open(path); err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if v, _ := s.SchemaVersion(); v != 6 {
+		t.Fatalf("SchemaVersion = %d, want 6", v)
+	}
+	rows, err := s.db.Query("SELECT server_id, tool, window, calls, bytes_returned, bytes_kept, unmeasured_calls, updated_at FROM tool_stats ORDER BY server_id, tool")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var got []string
+	for rows.Next() {
+		var srv, tool, win, upd string
+		var c, r, k, u int64
+		if err := rows.Scan(&srv, &tool, &win, &c, &r, &k, &u, &upd); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, fmt.Sprintf("%s|%s|%s|%d|%d|%d|%d|%s", srv, tool, win, c, r, k, u, upd))
+	}
+	want := []string{
+		"s1|ctx_batch|w|4|40|400|0|2026-10-22 06:00:00",
+		"s1|ctx_execute|w|5|50|500|3|2026-10-22 07:00:00",
+		"s2|ctx_index||1|10|100|0|2026-10-22 06:00:00",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("rows:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// An old serve still running after the migration writes old names; reads map
+// them to the new ones (upstream surface spec §2.7).
+func TestToolStatsAliasOnRead(t *testing.T) {
+	s := openTest(t)
+	for _, c := range []struct {
+		tool     string
+		ret, kpt int64
+	}{{"ctx_batch", 10, 100}, {"ctx_batch_execute", 5, 50}, {"ctx_execute_file", 1, 2}, {"ctx_fetch_and_index", 3, 4}} {
+		if err := s.AddToolStat("srv", 1, "/p", "2026-10-22 05:39:40", c.tool, c.ret, c.kpt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	snap, err := s.Stats(StatsQuery{ServerID: "srv", Project: "/p"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []ToolStat{
+		{Tool: "ctx_batch", Calls: 2, BytesReturned: 15, BytesKept: 150},
+		{Tool: "ctx_execute", Calls: 1, BytesReturned: 1, BytesKept: 2},
+		{Tool: "ctx_index", Calls: 1, BytesReturned: 3, BytesKept: 4},
+	}
+	if !reflect.DeepEqual(snap.Tools, want) {
+		t.Errorf("tools = %+v, want %+v", snap.Tools, want)
+	}
+	if snap.Raw != 15+150+1+2+3+4 {
+		t.Errorf("Raw = %d", snap.Raw)
 	}
 }

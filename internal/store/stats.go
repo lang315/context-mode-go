@@ -3,6 +3,8 @@ package store
 import (
 	"database/sql"
 	"errors"
+	"slices"
+	"strings"
 	"time"
 )
 
@@ -153,7 +155,20 @@ type StatsSnapshot struct {
 
 // rawTools are the tools whose calls have a raw size (stats spec §1.3), plus bash-compact; the
 // others (ctx_search, ctx_purge, ctx_stats) only return bytes.
-var rawTools = map[string]bool{"ctx_execute": true, "ctx_execute_file": true, "ctx_batch_execute": true, "ctx_fetch_and_index": true, BashCompactTool: true}
+var rawTools = map[string]bool{"ctx_execute": true, "ctx_batch": true, "ctx_index": true, BashCompactTool: true}
+
+// oldToolNames maps the pre-v2 tool names to the v2 ones. Migration 6 renames
+// stored rows; an old serve still running keeps writing the old names, so
+// reads map them too (upstream surface spec §2.7).
+var oldToolNames = map[string]string{"ctx_batch_execute": "ctx_batch", "ctx_fetch_and_index": "ctx_index", "ctx_execute_file": "ctx_execute"}
+
+// canonicalTool is name under its v2 name.
+func canonicalTool(name string) string {
+	if n, ok := oldToolNames[name]; ok {
+		return n
+	}
+	return name
+}
 
 // rawBytes is the bytes processed by tools: what they kept plus what they returned.
 func rawBytes(tools []ToolStat) int64 {
@@ -237,8 +252,17 @@ func (s *Store) toolStats(where string, args ...any) ([]ToolStat, error) {
 		if err := rows.Scan(&t.Tool, &t.Calls, &t.BytesReturned, &t.BytesKept, &t.Unmeasured); err != nil {
 			return nil, err
 		}
+		t.Tool = canonicalTool(t.Tool)
+		if i := slices.IndexFunc(out, func(o ToolStat) bool { return o.Tool == t.Tool }); i >= 0 {
+			out[i].Calls += t.Calls
+			out[i].BytesReturned += t.BytesReturned
+			out[i].BytesKept += t.BytesKept
+			out[i].Unmeasured += t.Unmeasured
+			continue
+		}
 		out = append(out, t)
 	}
+	slices.SortFunc(out, func(a, b ToolStat) int { return strings.Compare(a.Tool, b.Tool) })
 	return out, rows.Err()
 }
 
