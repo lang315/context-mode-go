@@ -264,9 +264,14 @@ func compactBash(h *hookCtx, tool string, input *hookio.Object) error {
 	if id == "" || strings.Contains(command, compact.FullMarker) || routing.ReadsFiles(command) || !routing.MCPReady(h.runDir) {
 		return nil
 	}
-	label := "bash:" + id
-	text := compact.Text(output, label)
-	if len(text) >= len(output) {
+	intent, _ := input.String("description")
+	if intent = hookio.JSTrim(intent); intent == "" {
+		intent, _, _ = strings.Cut(command, "\n")
+	}
+	// The size check and the stats use the longest handle, so the stats write
+	// stays in the index transaction; the printed text names the real one.
+	worst := compact.Text(output, compact.Pointer(intent, "s"+strings.Repeat("z", 10), len(output)))
+	if len(worst) >= len(output) {
 		return nil
 	}
 	st, err := h.openStore()
@@ -274,11 +279,13 @@ func compactBash(h *hookCtx, tool string, input *hookio.Object) error {
 		return err
 	}
 	defer st.Close()
-	kept := min(int64(len(output)-len(text)), compact.MaxBytes)
+	kept := min(int64(len(output)-len(worst)), compact.MaxBytes)
 	k := store.Key{Project: h.cfg.ProjectKey, Worktree: h.cfg.Worktree, Session: h.sid}
-	if _, err := st.IndexBashOutput(k, label, output, store.ChunkPlainText(output, 20), int64(len(text)), kept); err != nil {
+	sid, err := st.IndexBashOutput(k, "bash:"+id, output, store.ChunkPlainText(output, 20), int64(len(worst)), kept)
+	if err != nil {
 		return err
 	}
+	text := compact.Text(output, compact.Pointer(intent, store.SourceHandle(sid), len(output)))
 	interrupted, _ := resp.Bool("interrupted")
 	_, err = io.WriteString(h.out, `{"hookSpecificOutput":{"hookEventName":"PostToolUse","updatedToolOutput":{"stdout":`+
 		string(hookio.QuoteString(text))+`,"stderr":"","interrupted":`+strconv.FormatBool(interrupted)+`,"isImage":false}}}`+"\n")
