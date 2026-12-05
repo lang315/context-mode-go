@@ -95,6 +95,7 @@ Each installed `SKILL.md` ends with a `cmgo-skill` line that holds the sha256 of
 | `ctx_batch` | Run several shell commands, index their output, answer search queries in one call |
 | `ctx_index` | Fetch a URL (SSRF-guarded), convert HTML to Markdown, index it |
 | `ctx_search` | BM25 + trigram search over indexed content; `sort: "timeline"` adds session memory and auto-memory |
+| `ctx_resume` | This session's state block (≤ 2 KB) after a compaction, or one earlier event in full |
 | `ctx_stats` | Bytes kept out of context, per tool, for this session and lifetime |
 | `ctx_doctor`, `ctx_upgrade`, `ctx_purge` | Diagnostics, upgrade instructions, delete a session's or project's data |
 
