@@ -1,18 +1,25 @@
 package mcpserver
 
-// Golden parity test for ctx_batch_execute and ctx_search output (spec
-// §5.2). tools.json is written by tools/golden-gen/gen.mjs from the TS
-// server; this test replays the same calls, in order, against one harness
-// per session and compares the masked text. Differences are listed by step
-// ID in testdata/golden/KNOWN-DIFFS.md and in goldenToolKnown below.
+// Golden parity test for ctx_search output (spec §5.2). tools.json is
+// written by tools/golden-gen/gen.mjs from the TS server; this test replays
+// the same calls, in order, against one harness per session and compares the
+// masked text. Differences are listed by step ID in
+// testdata/golden/KNOWN-DIFFS.md and in goldenToolKnown below. The TS
+// ctx_batch_execute steps are gone from the tool surface (upstream surface
+// spec §2.1): they only seed the index, as the old handler did, so the search
+// steps after them still see the same sources.
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/lang315/context-mode-go/internal/executor"
+	"github.com/lang315/context-mode-go/internal/store"
 )
 
 type goldenToolStep struct {
@@ -76,6 +83,10 @@ func TestGoldenTools(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+		if st.Tool == "ctx_batch_execute" {
+			seedOldBatch(t, h, st.Args)
+			continue
+		}
 		text, isErr := h.call(st.Tool, string(st.Args))
 		text = mask(text)
 		wantText, wantErr := st.Text, st.IsError
@@ -121,4 +132,59 @@ func quoteClip(s string) string {
 func itoa(n int) string {
 	b, _ := json.Marshal(n)
 	return string(b)
+}
+
+// seedOldBatch indexes a TS ctx_batch_execute step as the old handler did
+// (S:3778-3892): each command's section, joined, chunked as Markdown, under
+// the label "batch:<labels>".
+func seedOldBatch(t *testing.T, h *harness, raw json.RawMessage) {
+	t.Helper()
+	a, err := ParseArgs(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmds, _, err := a.Commands("commands")
+	if err != nil {
+		t.Fatal(err)
+	}
+	outputs := make([]string, len(cmds))
+	labels := make([]string, len(cmds))
+	for i, c := range cmds {
+		r, err := h.Deps.Exec.Run(context.Background(), executor.Request{Language: executor.Shell, Code: c.Command})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := r.Stdout
+		if r.Stderr != "" {
+			sep := "\n"
+			if out == "" || strings.HasSuffix(out, "\n") {
+				sep = ""
+			}
+			out += sep + r.Stderr
+		}
+		if out == "" {
+			out = "(no output)"
+		}
+		echo := strings.Join(strings.Fields(c.Command), " ")
+		if jsLen(echo) > 500 {
+			echo = oldJSPrefix(echo, 500) + "…"
+		}
+		outputs[i] = "# " + c.Label + "\n\n$ " + echo + "\n\n" + out + "\n"
+		labels[i] = c.Label
+	}
+	source := "batch:" + oldJSPrefix(strings.Join(labels, ","), 80)
+	if _, err := h.Deps.Store.Index(h.Deps.Cfg.ProjectKey, source, store.ChunkMarkdown(strings.Join(outputs, "\n"), store.ChunkMaxBytes)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// oldJSPrefix is JS s.slice(0, n) in UTF-16 code units.
+func oldJSPrefix(s string, n int) string {
+	units := 0
+	for i, r := range s {
+		if units += jsLen(string(r)); units > n {
+			return s[:i]
+		}
+	}
+	return s
 }

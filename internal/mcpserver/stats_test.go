@@ -121,22 +121,17 @@ func TestStatsExecuteFileKept(t *testing.T) {
 	}
 }
 
-// ctx_batch_execute: raw is the sum of every command's stdout + stderr
-// bytes, in serial and in parallel mode.
+// ctx_batch: raw is the sum of every command's stdout, plus its stderr when
+// it exited non-zero (U:batch.ts).
 func TestStatsBatchKept(t *testing.T) {
-	for _, concurrency := range []int{1, 2} {
-		h := newHarness(t, nil)
-		row := h.recordStats()
-		text, isErr := h.call("ctx_batch_execute", args(
-			"commands", []map[string]string{
-				{"label": "letters", "command": `head -c 50000 /dev/zero | tr '\0' b`},
-				{"label": "errs", "command": "printf xy >&2"},
-			},
-			"queries", []string{"letters"}, "concurrency", concurrency))
-		want := store.ToolStat{Tool: "ctx_batch_execute", Calls: 1, BytesReturned: int64(len(text)), BytesKept: min(int64(50000+2-len(text)), MaxKeptPerCall)}
-		if got := row("ctx_batch_execute"); isErr || got != want || len(text) > 20000 {
-			t.Fatalf("concurrency %d: %+v, want %+v (isErr %v, returned %d)", concurrency, got, want, isErr, len(text))
-		}
+	h := newHarness(t, nil)
+	row := h.recordStats()
+	text, isErr := h.call("ctx_batch", args(
+		"commands", []string{`head -c 50000 /dev/zero | tr '\0' b`, "printf zw >&2; exit 1"},
+		"queries", []string{"letters"}))
+	want := store.ToolStat{Tool: "ctx_batch", Calls: 1, BytesReturned: int64(len(text)), BytesKept: min(int64(50000+2-len(text)), MaxKeptPerCall)}
+	if got := row("ctx_batch"); isErr || got != want || len(text) > 20000 {
+		t.Fatalf("%+v, want %+v (isErr %v, returned %d)", got, want, isErr, len(text))
 	}
 }
 
