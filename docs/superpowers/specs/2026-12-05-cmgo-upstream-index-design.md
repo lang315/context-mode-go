@@ -11,8 +11,11 @@ Inputs: gap reports `docs/superpowers/research/2026-12-04-upstream-v2/gap-tools.
 Refs: `U:` is upstream v2.2.7 `src/core/` (`593777a`). `G:` is cmgo. The parity rule of the PR 2 spec (§0) holds: v2 is the reference for what this PR ports, ranking and chunking stay cmgo's until PR 6, and replies chosen by ranking or chunking are not compared with v2.
 
 Facts checked for this spec:
-- Claude Code 2.1.337, the installed version, declares the client capability `roots: {listChanged: true}` and sends `notifications/roots/list_changed`. Community reports say its `roots/list` lists the launch dir plus `/add-dir`, `--add-dir` and `permissions.additionalDirectories`. The official docs do not cover `roots`. The plan's first task confirms the list with a real call.
-- go-sdk v1.8.0 has `ServerSession.ListRoots` and `ServerOptions.RootsListChangedHandler`.
+- Claude Code 2.1.337, the installed version, declares the client capability `roots: {listChanged: true}` and negotiates protocol `2026-07-28`. A spike in a real session (`research/2026-12-04-upstream-v2/pr3-roots-spike.md`) proved:
+  - A plain `roots/list` sent from a tool handler is refused by go-sdk v1.8.0 on that protocol.
+  - A tool result with `InputRequests{"roots": ListRootsParams{}}` (multi round-trip, SEP-2322) works. Claude Code calls the tool again, 2 ms later, with `inputResponses.roots`. The model sees only the final reply.
+  - The list holds the launch dir, then `--add-dir` folders, then `permissions.additionalDirectories`, as `file://` URIs.
+- go-sdk v1.8.0 has `CallToolResult.InputRequests`/`RequestState` and `CallToolParams.InputResponses`/`RequestState`. On an older protocol, its server middleware fulfils the same `InputRequests` with a plain `roots/list`, so a handler needs one form only.
 - Joining `ChunkMarkdown` chunks loses a few dozen bytes per document (blank lines between sections). Joining `ChunkSpans` chunks gives the text back byte for byte. Measured on README.md, CLAUDE.md and the PR 2 spec.
 - The session scratchpad is documented in `code.claude.com/docs/en/claude-directory.md` ("Session scratchpad directory"): `/private/tmp/claude-<uid>/<project>/<session id>/scratchpad/`, moved by `CLAUDE_CODE_TMPDIR`. It needs no permission prompt and is not in `roots/list`.
 
@@ -112,10 +115,12 @@ Allowed roots, in this order:
    - The entry is used only when git's back-pointer agrees: `<worktree>/.git` is a file whose `gitdir:` line resolves to that same `<commondir>/worktrees/<name>`. A planted `gitdir` file alone grants nothing.
    - Every file is read with the 2b `firstLine` guard: a regular file of at most 4096 B.
    - This replaces v2's containment root (the repo's parent dir), which would admit sibling repos (Q45).
-3. **Host roots.** `roots/list` is asked only when a path falls outside 1 and 2, and only if the client declared `roots`.
-   - The call has a 2 s timeout. Only `file://` URIs are used, converted to paths.
-   - The answer is kept for the life of `serve` and dropped on `notifications/roots/list_changed`.
-   - A failure or timeout counts as no host roots and is logged once to stderr.
+3. **Host roots**, asked through a multi round-trip tool result (spike, §0).
+   - When: a path falls outside roots 1, 2 and 4 and outside the `Read()` allow exception, the call carries no `inputResponses.roots`, and the client declared `roots` (`req.Session.InitializeParams().Capabilities.Roots != nil`).
+   - Then the handler returns `CallToolResult{InputRequests: {"roots": &ListRootsParams{}}, RequestState: "roots"}` and nothing else. The client calls the tool again with the answer.
+   - On that second call, the handler runs from the start, with `inputResponses.roots` as the host roots. Only `file://` URIs are used, converted to paths. A missing or malformed answer counts as no host roots. The handler never asks a second time in one call.
+   - Nothing runs before the roots decision: no fetch, no index, no exec. The first round is not recorded in `tool_stats`, so one tool call counts once.
+   - No cache. An outside path costs one extra round trip (2 ms in the spike), and `list_changed` was not seen on protocol `2026-07-28`.
    - The lookup lives in `internal/mcpserver`. The security check takes the extra roots as a parameter, so `cmgo-hook` links nothing new.
 4. **The session scratchpad.**
    - Base dir: `$CLAUDE_CODE_TMPDIR`, else `/tmp`. Look under `claude-<uid>` for one `<slug>` that holds `<session id>/scratchpad`.
@@ -131,9 +136,7 @@ Then the `Read(...)` allow exception, then the deny rules, unchanged.
 - Outside every allowed root (and with no `Read()` allow match), the reply is the `OUTSIDE_ROOT` line with `<p>` = `file` as given and `<root>` = `WorktreeDir`, with `isError`.
 - Deny rules and their text are unchanged from PR 1.
 
-**The host-roots fact is still to be proven.** Claude Code declares `roots`, but v2 asks Claude Code for its roots through the newer input-request envelope. It sends a plain `roots/list` only to VS Code, so a plain call may go unanswered. A spike makes one real `roots/list` call from a scratch MCP server in a real `claude` session, with the owner's OK, before the plan is written.
-- If it answers with the `/add-dir` and `additionalDirectories` folders, root 3 is as written.
-- If it does not, root 3 is not built on it. The choice goes back to the owner (Q44 (b): read `permissions.additionalDirectories` from the settings files, or drop root 3). It must not ship as a silent no-op.
+**The host-roots fact is proven** by the 2026-12-05 spike (§0): Claude Code answers the input-request form with the launch dir, `--add-dir` and `additionalDirectories`. A plain `roots/list` is refused on its protocol, so root 3 uses the input-request form only.
 
 ## 5. Chunking and stored text (Q46, Q48)
 
@@ -183,7 +186,9 @@ The `V2-KNOWN-DIFFS.md` row `unknown-no-sources` is removed, and `q-unknown-empt
   - A `gitdir` entry whose worktree `.git` does not point back (ignored).
   - A `gitdir` file that is a FIFO or over 4096 B (ignored).
   - A project dir spelled in mixed case gives labels and `<root>` in that spelling.
-  - Host roots from a fake client answering `roots/list`, then a `list_changed` that drops the cache, then a client without `roots` (no call made).
+  - Host roots, with an in-memory go-sdk client that has a roots handler: an outside path in a host root is indexed (the client retries once); an outside path not in any host root gives `OUTSIDE_ROOT` with no second ask; a path inside root 1 asks nothing.
+  - A client without `roots` gets `OUTSIDE_ROOT` and no `InputRequests`.
+  - `tool_stats` counts one call for a two-round call.
   - Scratchpad found for the current session, and refused when a step is a symlink, not owned by this uid, or belongs to another session.
 - `ctx_execute` `file` gives the same results through the shared check.
 - Ordered read of an indexed `.md` file and of a `.txt` file joins back to the file byte for byte.
@@ -200,7 +205,7 @@ The `V2-KNOWN-DIFFS.md` row `unknown-no-sources` is removed, and `q-unknown-empt
 
 - Containment: worktree plus sibling worktrees, not the repo's parent dir (Q45).
 - Relative paths join to the project dir, not the worktree (Q50).
-- Host roots come from a plain `roots/list` call. v2 asks through the newer input-request envelope.
+- Host roots: the same input-request form as v2, but asked only for a path outside the other roots, and not cached.
 - HTML files: cmgo's converter and no raw copy (Q48).
 - The `url` branch: cmgo's fetcher, and `source` honoured as the label (2a).
 - Chunking: cmgo's chunkers, plus `source_text` for Markdown and HTML (Q46), until PR 6.
@@ -208,7 +213,7 @@ The `V2-KNOWN-DIFFS.md` row `unknown-no-sources` is removed, and `q-unknown-empt
 
 ## 10. Owner decisions (2026-12-05)
 
-- **Q44.** The extra roots are MCP `roots/list` (lazy, 2 s, cached until `list_changed`) plus the session scratchpad. The `Read()` allow exception is kept. They apply to `ctx_index` `path` and `ctx_execute` `file`.
+- **Q44.** The extra roots are the host's MCP roots plus the session scratchpad. (Approved as lazy, 2 s, cached until `list_changed`. The spike then showed a plain `roots/list` fails on Claude Code's protocol, so §4 root 3 uses the input-request form, uncached.) The `Read()` allow exception is kept. They apply to `ctx_index` `path` and `ctx_execute` `file`.
 - **Q45.** The base root is the worktree plus the repo's sibling worktrees, read from files with no git process. v2's repo-parent root is not used.
 - **Q46.** Markdown and HTML use `ChunkMarkdown` plus `source_text`. Other text uses `ChunkSpans`.
 - **Q47.** No folder count or size cap, as in v2.
