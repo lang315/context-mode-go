@@ -127,8 +127,10 @@ func callRootsOf(req *mcp.CallToolRequest) callRoots {
 	if ip == nil || ip.Capabilities == nil || ip.Capabilities.RootsV2 == nil {
 		return callRoots{}
 	}
+	// A retry of our ask (requestState "roots") is answered even with no roots
+	// key, so one call never asks twice.
 	resp, ok := req.Params.InputResponses["roots"]
-	if !ok {
+	if !ok && req.Params.RequestState != "roots" {
 		return callRoots{canAsk: true}
 	}
 	cr := callRoots{answered: true}

@@ -254,3 +254,22 @@ func TestScratchpadCacheRechecked(t *testing.T) {
 		t.Fatalf("scratchpad after swap: %q", got)
 	}
 }
+
+// A retry that carries requestState "roots" counts as answered even when the
+// client sent no roots key, so the server never asks twice in one call
+// (whole-branch review finding 6).
+func TestCallRootsRequestStateAnswered(t *testing.T) {
+	_, srv := newHarnessWith(t, nil)
+	var ss *mcp.ServerSession
+	for s := range srv.Sessions() {
+		ss = s
+	}
+	first := callRootsOf(&mcp.CallToolRequest{Session: ss, Params: &mcp.CallToolParamsRaw{Name: "ctx_index"}})
+	if !first.canAsk || first.answered {
+		t.Fatalf("first round: %+v", first)
+	}
+	retry := callRootsOf(&mcp.CallToolRequest{Session: ss, Params: &mcp.CallToolParamsRaw{Name: "ctx_index", RequestState: "roots", InputResponses: mcp.InputResponseMap{}}})
+	if retry.canAsk || !retry.answered || retry.host != nil {
+		t.Fatalf("retry without a roots key: %+v", retry)
+	}
+}
