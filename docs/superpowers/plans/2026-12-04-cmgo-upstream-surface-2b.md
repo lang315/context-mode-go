@@ -63,7 +63,7 @@ Decisions 2, 5, 6 and 9 were approved by the owner as Q40-Q43 on 2026-12-05, and
 4. **Serve's current session** is `store.CurrentSession(ccPID, ProjectKey)`, the same link the stats window uses. An unknown session (cc_pid 0, or no link yet) is `""`.
    - Scope `session` then matches nothing.
    - `ctx_batch`'s fallback search uses `worktree` instead of `session`.
-5. **Key remap collisions** are settled on the new unique key `(project, worktree, label)`: the newest `indexed_at` wins. Two worktrees that keep the same label both keep their source. The spec's "same new key and label" predates the unique change, and deleting one worktree's source would lose data for no reason.
+5. **Key remap collisions** are settled on the new unique key `(project, worktree, label)`: the newest `indexed_at` wins. Two worktrees that keep the same label both keep their source. The spec's "same new key and label" predates the unique change, and deleting one worktree's source would lose data for no reason. Erratum (final review): a `ctx_batch:<n>` label is a per-project serial, so a clash means two different outputs. The moved source is renumbered to the next free serial under the new key (`nextLabelSerial`) instead of either row being deleted, and `cmgo install` prints the dropped count.
 6. **Backup** uses `VACUUM INTO '<path>'`. It writes a consistent copy while the DB is open, so no separate checkpoint-and-copy step is needed.
 7. **`source:"session-events"`** lists up to 5 matching events per query, newest first, as `<category> #<event id>: <data cut to 800 B>`, with the same `offset` and `More:` paging as relevance.
 8. **Purge row count:** `chunks` rows deleted plus `sources` rows deleted. Trigram rows are not counted.

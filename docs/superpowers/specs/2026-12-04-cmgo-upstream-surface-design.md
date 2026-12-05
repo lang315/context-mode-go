@@ -198,6 +198,7 @@ New resolver in `internal/config`. It reads files only and never spawns `git`, s
 3. Rewrite every row from the old key to the new key. Set `sources.worktree` to the resolved worktree.
 4. Settle collisions:
    - `sources` with the same new key, worktree and label (the unique key, Q41): keep the newest `indexed_at`, and delete the others with their chunks. Two worktrees keep their own sources.
+   - Exception: a serial label (`ctx_batch:<n>`, numbered per project) names a different output in each old key, so a clash is not a duplicate. The moved source takes the next free serial under the new key, and nothing is deleted. The install line reports how many older duplicates were deleted.
    - `stats_totals` and `tool_stats`: sum every counter.
    - Event tables: no collision is possible.
 5. Leave keys whose path no longer exists as they are, and report how many.
