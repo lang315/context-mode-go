@@ -90,7 +90,9 @@ func executeTool(ctx context.Context, d *Deps, rawArgs []byte, raw *int64, unmea
 	// Deny checks run before anything (PR 1, H10): the path, then the code.
 	ctxFile := ""
 	if strings.TrimSpace(file) != "" { // a blank file is absent, as a blank search source is
-		if err := d.Policy.CheckReadPath(file); err != nil {
+		if _, err := d.Policy.CheckReadPath(file, []string{d.Cfg.ProjectDir}); errors.Is(err, security.ErrOutside) {
+			return reply(outsideRootLine(file, d.Cfg.ProjectDir), true)
+		} else if err != nil {
 			return reply(err.Error(), true)
 		}
 		ctxFile = file
@@ -124,6 +126,13 @@ func executeTool(ctx context.Context, d *Deps, rawArgs []byte, raw *int64, unmea
 		return reply("Timed out after "+strconv.FormatInt(timeoutMS, 10)+timeoutFix, true)
 	}
 	return finishExecute(d, lang, code, intent, summary, r)
+}
+
+// outsideRootLine is v2's OUTSIDE_ROOT line for a path outside every allowed
+// root (upstream index spec §2.3, Q49). p is the path as given.
+func outsideRootLine(p, root string) string {
+	return "Path " + p + " is outside the project and the folders added to this session. Fix: use a path inside " + root +
+		", or add its folder to the session (Claude Code /add-dir, Codex --add-dir)."
 }
 
 // denyCode is the deny-only firewall check on code (S:1745-1751). It returns

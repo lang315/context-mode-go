@@ -85,7 +85,7 @@ func TestExecuteFileOutside(t *testing.T) {
 	}
 	for _, file := range []string{"../x", "link/x", "/etc/hosts"} {
 		got, isErr := h.call("ctx_execute", args("language", "shell", "file", file, "code", "touch marker"))
-		if !strings.HasPrefix(got, `File access blocked: "`) || !isErr {
+		if got != outsideRootLine(file, h.Project) || !isErr {
 			t.Errorf("%s: got %q (isError %v)", file, got, isErr)
 		}
 	}
