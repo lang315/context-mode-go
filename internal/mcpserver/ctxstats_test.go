@@ -29,8 +29,8 @@ func TestCtxStatsReport(t *testing.T) {
 	}
 	h.index("notes", store.Chunk{Title: "N", Content: "héllo wörld"})
 	h.writeProjectFile("data.txt", strings.Repeat("x", 1000))
-	// raw 1000 + 2 stdout; returned is the 38-byte code echo plus "ok".
-	if out, isErr := h.call("ctx_execute_file", args("path", "data.txt", "language", "shell", "code", "printf ok")); isErr || len(out) != 40 {
+	// raw 1000 + 2 stdout; returned is "ok".
+	if out, isErr := h.call("ctx_execute", args("file", "data.txt", "language", "shell", "code", "printf ok")); isErr || out != "ok" {
 		t.Fatalf("execute_file: %v %d %q", isErr, len(out), out)
 	}
 
@@ -38,10 +38,10 @@ func TestCtxStatsReport(t *testing.T) {
 	want := `cmgo stats
 
 This session  ·  2h  ·  1 calls
-  Kept out of context    962 B   (96% of 1002 B processed)
-  Returned to context    40 B
+  Kept out of context    1000 B   (100% of 1002 B processed)
+  Returned to context    2 B
   Redirected by hooks    1 calls  ·  ~8.0 KB (estimated)
-  ctx_execute_file          1 calls      962 B kept       40 B returned
+  ctx_execute               1 calls     1000 B kept        2 B returned  ·  1 not measured
 
 Session memory  ·  2 events  ·  0 compactions
   file                       1
@@ -49,7 +49,7 @@ Session memory  ·  2 events  ·  0 compactions
 
 This project  ·  1 sources indexed (13 B)  ·  1 sessions  ·  2 events
 
-All projects  ·  5.8 KB kept out  ·  1 sessions  ·  since 2026-10-20
+All projects  ·  5.9 KB kept out  ·  1 ctx_execute call not measured  ·  1 sessions  ·  since 2026-10-20
 
 cmgo test`
 	if isErr || got != want {
@@ -57,7 +57,7 @@ cmgo test`
 	}
 	// The ctx_stats call itself is recorded, with no raw size.
 	if again, _ := h.call("ctx_stats", `{}`); !strings.Contains(again, "  ctx_stats                 1 calls        0 B kept") ||
-		!strings.Contains(again, "(96% of 1002 B processed)") {
+		!strings.Contains(again, "(100% of 1002 B processed)") {
 		t.Fatalf("second report:\n%s", again)
 	}
 }

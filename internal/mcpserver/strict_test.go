@@ -11,29 +11,6 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// testExecSpec has the field list of Task 4's executeSpec.
-var testExecSpec = toolSpec{
-	Name: "ctx_execute",
-	Desc: "Example: `ctx_execute({language:\"shell\",code:\"git log --oneline -5\"})`. Required: language, code.\nRuns code.",
-	Fields: []field{
-		{Name: "language", Kind: kindString, Required: true, Enum: languageNames()},
-		{Name: "code", Kind: kindString, Required: true, MinLen: 1},
-		{Name: "file", Kind: kindString},
-		{Name: "intent", Kind: kindString},
-		{Name: "timeoutMs", Kind: kindInt, Gt0: true, Max: 600000},
-		{Name: "background", Kind: kindBool},
-		{Name: "summary", Kind: kindBool},
-	},
-}
-
-func languageNames() []string {
-	out := make([]string, len(executor.Languages))
-	for i, l := range executor.Languages {
-		out[i] = string(l)
-	}
-	return out
-}
-
 const execExample = `ctx_execute({language:"shell",code:"git log --oneline -5"})`
 
 func TestCheckLines(t *testing.T) {
@@ -51,14 +28,14 @@ func TestCheckLines(t *testing.T) {
 		{`{"language":"shell","code":"x","background":"yes"}`, `ctx_execute: background: Invalid input: expected boolean, received string. Correct call: ` + E},
 		{`{"language":"bash","code":"x"}`, `ctx_execute: language: Invalid option: expected one of "javascript"|"typescript"|"python"|"shell"|"ruby"|"go"|"rust"|"php"|"perl"|"r"|"elixir"|"csharp". Correct call: ` + E},
 	} {
-		if _, got := testExecSpec.check(json.RawMessage(c.raw)); got != c.want {
+		if _, got := executeSpec.check(json.RawMessage(c.raw)); got != c.want {
 			t.Errorf("check(%s)\n got %q\nwant %q", c.raw, got, c.want)
 		}
 	}
 }
 
 func TestCheckNull(t *testing.T) {
-	_, got := testExecSpec.check(json.RawMessage(`{"language":"shell","code":"x","intent":null}`))
+	_, got := executeSpec.check(json.RawMessage(`{"language":"shell","code":"x","intent":null}`))
 	want := `ctx_execute: intent: Invalid input: expected string, received null. Correct call: ` + execExample
 	if got != want {
 		t.Errorf("got %q\nwant %q", got, want)
@@ -87,7 +64,7 @@ func TestCheckEnumAndList(t *testing.T) {
 }
 
 func TestCheckValid(t *testing.T) {
-	a, line := testExecSpec.check(json.RawMessage(`{"language":"shell","code":"echo","intent":"i","timeoutMs":5,"background":true}`))
+	a, line := executeSpec.check(json.RawMessage(`{"language":"shell","code":"echo","intent":"i","timeoutMs":5,"background":true}`))
 	if line != "" {
 		t.Fatalf("line = %q", line)
 	}
@@ -95,14 +72,14 @@ func TestCheckValid(t *testing.T) {
 	if !reflect.DeepEqual(a, want) {
 		t.Errorf("args = %#v, want %#v", a, want)
 	}
-	if _, line := testExecSpec.check(nil); line != `ctx_execute: language: missing; code: missing. Correct call: `+execExample {
+	if _, line := executeSpec.check(nil); line != `ctx_execute: language: missing; code: missing. Correct call: `+execExample {
 		t.Errorf("empty raw: %q", line)
 	}
 }
 
 func TestCorrectedCallCap(t *testing.T) {
 	raw, _ := json.Marshal(map[string]string{"code": strings.Repeat("x", 400)})
-	_, got := testExecSpec.check(raw)
+	_, got := executeSpec.check(raw)
 	if want := `ctx_execute: language: missing. Correct call: ` + execExample; got != want {
 		t.Errorf("got %q", got)
 	}
@@ -127,7 +104,7 @@ func TestReplyCap(t *testing.T) {
 
 func TestInputSchema(t *testing.T) {
 	var s map[string]any
-	if err := json.Unmarshal(testExecSpec.inputSchema(), &s); err != nil {
+	if err := json.Unmarshal(executeSpec.inputSchema(), &s); err != nil {
 		t.Fatal(err)
 	}
 	if s["type"] != "object" || s["additionalProperties"] != false {

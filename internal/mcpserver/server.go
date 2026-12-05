@@ -31,7 +31,6 @@ func New(d *Deps, version string) *mcp.Server {
 	}
 	s := mcp.NewServer(&mcp.Implementation{Name: "cmgo", Version: version}, nil)
 	registerExecute(s, d)
-	registerExecuteFile(s, d)
 	registerBatch(s, d)
 	registerSearch(s, d)
 	registerFetchAndIndex(s, d)

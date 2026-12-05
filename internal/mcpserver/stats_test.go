@@ -63,15 +63,15 @@ func TestStatsExecuteKept(t *testing.T) {
 	row := h.recordStats()
 
 	small, _ := h.call("ctx_execute", args("language", "shell", "code", "printf abc; printf de >&2"))
-	// 5 raw bytes, more returned (the code echo): nothing kept.
-	if got, want := row("ctx_execute"), (store.ToolStat{Tool: "ctx_execute", Calls: 1, BytesReturned: int64(len(small)), Unmeasured: 1}); got != want {
+	// 5 raw bytes, the 3 stdout bytes returned: 2 kept.
+	if got, want := row("ctx_execute"), (store.ToolStat{Tool: "ctx_execute", Calls: 1, BytesReturned: int64(len(small)), BytesKept: 2, Unmeasured: 1}); got != want {
 		t.Fatalf("small run: %+v, want %+v", got, want)
 	}
 
 	// Over 5 KB with an intent: indexed, and only matching sections come back.
 	big, _ := h.call("ctx_execute", args("language", "shell", "code", `head -c 100000 /dev/zero | tr '\0' a`, "intent", "letters"))
 	got := row("ctx_execute")
-	want := store.ToolStat{Tool: "ctx_execute", Calls: 2, BytesReturned: int64(len(small) + len(big)), BytesKept: min(int64(100000-len(big)), MaxKeptPerCall), Unmeasured: 2}
+	want := store.ToolStat{Tool: "ctx_execute", Calls: 2, BytesReturned: int64(len(small) + len(big)), BytesKept: 2 + min(int64(100000-len(big)), MaxKeptPerCall), Unmeasured: 2}
 	if got != want || len(big) > 10000 {
 		t.Fatalf("indexed run: %+v, want %+v (returned %d bytes)", got, want, len(big))
 	}
@@ -95,8 +95,8 @@ func TestStatsExecuteKeptSandboxReads(t *testing.T) {
 	h.writeProjectFile("data.txt", strings.Repeat("x", 10240))
 	code := `console.log(require("fs").readFileSync("data.txt", "utf8").length)`
 	text, isErr := h.call("ctx_execute", args("language", "javascript", "code", code))
-	stdout, ok := strings.CutPrefix(text, buildExecuteEcho("javascript", code, ""))
-	if isErr || !ok || stdout != "10240\n" {
+	stdout := text
+	if isErr || stdout != "10240\n" {
 		t.Fatalf("run: %v %q", isErr, text)
 	}
 	want := store.ToolStat{Tool: "ctx_execute", Calls: 1, BytesReturned: int64(len(text)), BytesKept: int64(10240 + len(stdout) - len(text))}
@@ -105,19 +105,18 @@ func TestStatsExecuteKeptSandboxReads(t *testing.T) {
 	}
 }
 
-// ctx_execute_file: raw is the file size + stdout + stderr bytes.
+// ctx_execute with file: raw is the file size + stdout + stderr bytes.
 func TestStatsExecuteFileKept(t *testing.T) {
 	h := newHarness(t, nil)
 	row := h.recordStats()
 	h.writeProjectFile("data.txt", strings.Repeat("x", 3000))
-	code := `printf %s "${#FILE_CONTENT}"`
-	text, isErr := h.call("ctx_execute_file", args("path", "data.txt", "language", "shell", "code", code))
-	stdout, ok := strings.CutPrefix(text, buildExecuteEcho("shell", code, "data.txt"))
-	if isErr || !ok || stdout != "3000" {
+	code := `printf %s "$(wc -c < "$CTX_FILE" | tr -d ' ')"`
+	text, isErr := h.call("ctx_execute", args("file", "data.txt", "language", "shell", "code", code))
+	if isErr || text != "3000" {
 		t.Fatalf("run: %v %q", isErr, text)
 	}
-	want := store.ToolStat{Tool: "ctx_execute_file", Calls: 1, BytesReturned: int64(len(text)), BytesKept: int64(3000 + len(stdout) - len(text))}
-	if got := row("ctx_execute_file"); got != want {
+	want := store.ToolStat{Tool: "ctx_execute", Calls: 1, BytesReturned: 4, BytesKept: 3000, Unmeasured: 1}
+	if got := row("ctx_execute"); got != want {
 		t.Fatalf("%+v, want %+v", got, want)
 	}
 }

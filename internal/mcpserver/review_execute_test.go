@@ -19,7 +19,7 @@ func TestExecuteBinaryOutputIsValidUTF8(t *testing.T) {
 	if !utf8.ValidString(out) {
 		t.Fatal("result text is not valid UTF-8")
 	}
-	if !strings.Contains(out, "Indexed") {
+	if !strings.HasPrefix(out, "exit 0 · ") || !strings.Contains(out, "\nctx_search({queries:[") {
 		t.Fatalf("output over 100KB should be indexed:\n%.300s", out)
 	}
 	res, err := h.Deps.Store.SearchWithFallback("zebra", store.SearchOpts{Project: h.Deps.Cfg.ProjectKey, Limit: 3})
