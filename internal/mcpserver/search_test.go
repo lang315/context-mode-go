@@ -341,3 +341,13 @@ func TestSearchStrict2b(t *testing.T) {
 	h := searchHarness(t)
 	wantReply(t, h, `{"queries":["a"],"limit":3}`, `ctx_search: Unknown field "limit". Fix: use "queries". Correct call: ctx_search({queries:["auth middleware"]})`, true)
 }
+
+// v2 names a hit by source and ord, so two chunks with one title never fold.
+func TestSearchSameTitleChunks(t *testing.T) {
+	h := searchHarness(t)
+	h.index("docs", store.Chunk{Title: "Output", Content: "alpha one"}, store.Chunk{Title: "Output", Content: "alpha two"})
+	out, _ := h.call("ctx_search", `{"queries":["alpha"]}`)
+	if !strings.Contains(out, "\ndocs #0: alpha one") || !strings.Contains(out, "\ndocs #1: alpha two") {
+		t.Fatalf("%s", out)
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -200,7 +201,9 @@ func (s *Store) ftsSearch(table, match string, limit int, o SearchOpts) ([]Searc
 }
 
 // rrfSearch fuses porter and trigram hits by reciprocal rank, keyed by
-// source::title; Rank = -score (ST:1297-1337).
+// source::title; Rank = -score (ST:1297-1337). A scoped or paged search keys
+// by chunk instead, as v2 names a hit by source and ord: two chunks with one
+// title never fold there.
 func (s *Store) rrfSearch(query string, limit int, o SearchOpts) ([]SearchResult, error) {
 	fetch := max(limit*2, 10)
 	porter, err := s.ftsSearch("chunks", SanitizeQuery(query), fetch, o)
@@ -222,6 +225,9 @@ func (s *Store) rrfSearch(query string, limit int, o SearchOpts) ([]SearchResult
 	for _, list := range [][]SearchResult{porter, trigram} {
 		for i, r := range list {
 			k := r.Source + "::" + r.Title
+			if o.Scope != "" || o.Offset > 0 {
+				k = strconv.FormatInt(r.ChunkID, 10)
+			}
 			if e := byKey[k]; e != nil {
 				e.score += 1 / float64(rrfK+i+1)
 				continue
