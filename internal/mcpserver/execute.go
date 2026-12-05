@@ -115,7 +115,7 @@ func executeTool(ctx context.Context, d *Deps, rawArgs []byte, raw *int64, unmea
 	}
 	*raw = int64(len(r.Stdout)+len(r.Stderr)) + r.SandboxBytes
 	*unmeasured = !r.Measured
-	if ctxFile != "" {
+	if ctxFile != "" && !r.Measured { // a measured run's counters already count what it read of the file
 		if fi, err := os.Stat(ctxFile); err == nil {
 			*raw += fi.Size()
 		}

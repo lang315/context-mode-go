@@ -121,6 +121,25 @@ func TestStatsExecuteFileKept(t *testing.T) {
 	}
 }
 
+// ctx_execute with file in Python: the counters already count what the code
+// read from $CTX_FILE, so the file size is not added again.
+func TestStatsExecuteFileMeasured(t *testing.T) {
+	h := newHarness(t, nil)
+	if !slices.Contains(h.Deps.Exec.Available(), executor.Python) {
+		t.Skip("no Python runtime")
+	}
+	row := h.recordStats()
+	h.writeProjectFile("data.txt", strings.Repeat("x", 3000))
+	text, isErr := h.call("ctx_execute", args("file", "data.txt", "language", "python", "code", `import os; print(len(open(os.environ["CTX_FILE"]).read()))`))
+	if isErr || text != "3000\n" {
+		t.Fatalf("run: %v %q", isErr, text)
+	}
+	want := store.ToolStat{Tool: "ctx_execute", Calls: 1, BytesReturned: 5, BytesKept: 3000}
+	if got := row("ctx_execute"); got != want {
+		t.Fatalf("%+v, want %+v", got, want)
+	}
+}
+
 // ctx_batch: raw is the sum of every command's stdout, plus its stderr when
 // it exited non-zero (U:batch.ts).
 func TestStatsBatchKept(t *testing.T) {
