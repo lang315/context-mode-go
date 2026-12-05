@@ -179,7 +179,7 @@ Schema (`U:tools/search.ts:23-30`): `queries: string[]` (may be empty), `scope?:
 
 New resolver in `internal/config`. It reads files only and never spawns `git`, so the hook keeps its latency budget.
 1. `dir` = `CMGO_PROJECT_DIR`, then `CLAUDE_PROJECT_DIR`, then cwd, made absolute (as today).
-2. `start` = `EvalSymlinks(dir)`. When `dir` does not exist, walk up to the nearest existing parent first and resolve that.
+2. `start` = `EvalSymlinks(dir)`. When `dir` does not exist, walk up to the nearest existing parent first and resolve that. The walk-up is for the `.git` search only: when no git is found, `start` keeps the missing tail (realpath of the nearest existing parent joined with the rest of `dir`), so a deleted non-git project does not take its parent's key.
 3. Walk up from `start` looking for `.git`:
    - A directory is the gitdir.
    - A file holds `gitdir: <path>`, resolved against its own dir.
