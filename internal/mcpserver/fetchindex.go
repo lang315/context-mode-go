@@ -68,8 +68,9 @@ func indexTool(ctx context.Context, d *Deps, rawArgs []byte) (*mcp.CallToolResul
 	if err != nil {
 		return reply("Fetch error: "+err.Error(), true), int64(len(res.Body))
 	}
-	// v2's line for a source with no id (U:tools/index.ts:181-185); 2b names the handle.
-	return reply("Indexed 1 source(s), "+strconv.Itoa(ir.TotalChunks)+" chunk(s) from "+label+".", false), int64(len(res.Body))
+	// One source: its handle first, then its label (U:tools/index.ts:173-176).
+	return reply("Indexed 1 source(s), "+strconv.Itoa(ir.TotalChunks)+" chunk(s) from "+store.SourceHandle(ir.SourceID)+". "+
+		indexedLabelLine(label, ir.SourceID), false), int64(len(res.Body))
 }
 
 // fetchErrorText keeps cmgo's fetch error texts (S:3606-3616, PR 1 §4.C6).

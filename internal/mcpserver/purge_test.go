@@ -14,19 +14,55 @@ func purgeSummary(rows int64, scope string) string {
 	return "ctx_purge: deleted " + strconv.FormatInt(rows, 10) + " rows (scope: " + scope + "). This cannot be undone."
 }
 
-func TestPurgeNoScope(t *testing.T) {
+func TestPurgeScopes2b(t *testing.T) {
 	h := newHarness(t, nil)
 	for _, raw := range []string{`{"confirm":true}`, `{"confirm":true,"project":false}`, `{}`} {
-		if out, isErr := h.call("ctx_purge", raw); !isErr || out != "ctx_purge: pick one scope — session or project." {
+		if out, isErr := h.call("ctx_purge", raw); !isErr || out != "ctx_purge: pick one scope — session, source, or project." {
+			t.Errorf("%s: isErr=%v %q", raw, isErr, out)
+		}
+	}
+	for _, raw := range []string{`{"confirm":true,"session":"a","source":"b"}`, `{"confirm":true,"session":"s","project":true}`, `{"confirm":true,"source":"b","project":true}`} {
+		if out, isErr := h.call("ctx_purge", raw); !isErr || out != "ctx_purge: pick only one scope — session, source, or project." {
 			t.Errorf("%s: isErr=%v %q", raw, isErr, out)
 		}
 	}
 }
 
-func TestPurgeManyScopes(t *testing.T) {
+func TestPurgeSource(t *testing.T) {
 	h := newHarness(t, nil)
-	if out, isErr := h.call("ctx_purge", `{"confirm":true,"session":"s","project":true}`); !isErr || out != "ctx_purge: pick only one scope — session or project." {
+	h.index("docs", store.Chunk{Title: "A", Content: "alpha"}, store.Chunk{Title: "B", Content: "beta"})
+	h.index("other", store.Chunk{Title: "A", Content: "gamma"})
+	if out, isErr := h.call("ctx_purge", `{"source":"docs","confirm":true}`); isErr || out != purgeSummary(3, "source") {
 		t.Fatalf("isErr=%v %q", isErr, out)
+	}
+	if n, _ := h.Deps.Store.CountSources(h.Deps.key(), "project", ""); n != 1 {
+		t.Fatalf("%d sources left, want 1", n)
+	}
+}
+
+func TestPurgeSourceLabelWins(t *testing.T) {
+	h := newHarness(t, nil)
+	h.index("s2", store.Chunk{Title: "A", Content: "one"})
+	h.index("docs", store.Chunk{Title: "A", Content: "two"})
+	if out, isErr := h.call("ctx_purge", `{"source":"s2","confirm":true}`); isErr || out != purgeSummary(2, "source") {
+		t.Fatalf("isErr=%v %q", isErr, out)
+	}
+	if n, _ := h.Deps.Store.CountSources(h.Deps.key(), "project", "docs"); n != 1 {
+		t.Fatal("docs deleted")
+	}
+	if n, _ := h.Deps.Store.CountSources(h.Deps.key(), "project", "s2"); n != 0 {
+		t.Fatal("s2 kept")
+	}
+}
+
+func TestPurgeSourceCancel(t *testing.T) {
+	h := newHarness(t, nil)
+	h.index("docs", store.Chunk{Title: "A", Content: "alpha"})
+	if out, isErr := h.call("ctx_purge", `{"source":"docs"}`); isErr || out != purgeCancelled {
+		t.Fatalf("isErr=%v %q", isErr, out)
+	}
+	if n, _ := h.Deps.Store.CountSources(h.Deps.key(), "project", "docs"); n != 1 {
+		t.Fatal("docs deleted")
 	}
 }
 

@@ -490,6 +490,16 @@ func shownLabel(label string, id int64) string {
 	return h + "[label (" + groupDigits(int64(len(label))) + " B): " + capBytes(label, labelPreviewBytes) + "…]"
 }
 
+// indexedLabelLine is the second part of a ctx_index reply: the label, or a
+// long label's size and head (U:fts.ts:805-809).
+func indexedLabelLine(label string, id int64) string {
+	if !isLongLabel(label) {
+		return "Label: " + label
+	}
+	return "Its label (" + groupDigits(int64(len(label))) + " B): " + capBytes(label, labelPreviewBytes) +
+		"…; ctx_search({queries:[], source:" + string(hookio.QuoteString(store.SourceHandle(id))) + "}) reads it whole."
+}
+
 // groupDigits: 17006 -> "17,006" (U:fts.ts:766-774).
 func groupDigits(n int64) string {
 	s := strconv.FormatInt(n, 10)
