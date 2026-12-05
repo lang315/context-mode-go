@@ -56,8 +56,10 @@ The compact text (at most about 2.5 KB):
 ...
 <the last 1024 bytes, cut forward to the first newline>
 
-[cmgo: the full output is indexed as "bash:<tool_use_id>". Search it: ctx_search(queries: ["..."], source: "bash:<tool_use_id>"). Need it verbatim? Re-run the command with "# cmgo:full" at the end.]
+ctx_search({queries:["<intent>"], source:"s<id>"}) (<bytes> B); queries:[""] is in order. Verbatim: re-run the command with "# cmgo:full" at the end.
 ```
+
+- The last line is the 2b pointer (upstream surface spec §3.5; it replaced the earlier `[cmgo: the full output is indexed as "bash:<tool_use_id>" ...]` line). The source keeps the label `bash:<tool_use_id>`; the pointer names it by its handle. `<intent>` is the tool call's description, else the command's first line, and `...` when over 256 B.
 
 - The output is stdout, then stderr after a newline when both are non-empty (what the model would have seen).
 - Matching is case-insensitive on `error|fail|panic|warn`, only in the middle part (head and tail are shown anyway). When no line matches, the bracket line ends at "kept out of context." and no lines follow.
