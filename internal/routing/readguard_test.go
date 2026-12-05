@@ -135,7 +135,7 @@ func TestRouteBashReadGuidance(t *testing.T) {
 	if dec.Action != "context" || dec.Redirect != nil {
 		t.Fatalf("first: %+v", dec)
 	}
-	for _, want := range []string{"about 20 KB (a.txt)", "Reading to Edit the file? Use Read", "Edit needs a prior Read", "mcp__cmgo__ctx_execute_file", "mcp__cmgo__ctx_batch_execute", "head or tail"} {
+	for _, want := range []string{"about 20 KB (a.txt)", "Reading to Edit the file? Use Read", "Edit needs a prior Read", "mcp__cmgo__ctx_execute(language, code, file)", "mcp__cmgo__ctx_batch(commands, queries)", "head or tail"} {
 		if !strings.Contains(dec.AdditionalContext, want) {
 			t.Errorf("long text lacks %q:\n%s", want, dec.AdditionalContext)
 		}
@@ -181,10 +181,10 @@ func TestRouteBashReadGuidanceThreshold(t *testing.T) {
 }
 
 func TestRouteBashReadGuidanceFallThrough(t *testing.T) {
-	// MCP down: only today's generic guidance.
+	// MCP down: no guidance (the generic Bash tip is dropped, upstream surface spec §2.6).
 	d, _ := readDeps(t, nil)
 	d.MCPReady = func() bool { return false }
-	if dec := Route("Bash", bash("cat a.txt"), false, d); dec.AdditionalContext != bashGuidance {
+	if dec := Route("Bash", bash("cat a.txt"), false, d); dec != (Decision{}) {
 		t.Errorf("MCP down: %q", dec.AdditionalContext)
 	}
 	// Commands the guard ignores get exactly the decision they got before.
@@ -204,10 +204,5 @@ func TestRouteBashReadGuidanceFallThrough(t *testing.T) {
 	}
 	if dec := Route("Bash", bash("curl https://example.com | cat a.txt"), false, d); dec.Action != "modify" {
 		t.Errorf("curl redirect: %+v", dec)
-	}
-	// The guard runs before the length nudge.
-	d, _ = readDeps(t, map[string]string{"CMGO_BASH_NUDGE_MIN_COMMAND_BYTES": "100"})
-	if dec := Route("Bash", bash("cat a.txt"), false, d); !strings.Contains(dec.AdditionalContext, "about 20 KB") {
-		t.Errorf("nudge threshold hid the hint: %+v", dec)
 	}
 }
