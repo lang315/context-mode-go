@@ -15,7 +15,7 @@ Facts checked for this spec:
   - A plain `roots/list` sent from a tool handler is refused by go-sdk v1.8.0 on that protocol.
   - A tool result with `InputRequests{"roots": ListRootsParams{}}` (multi round-trip, SEP-2322) works. Claude Code calls the tool again, 2 ms later, with `inputResponses.roots`. The model sees only the final reply.
   - The list holds the launch dir, then `--add-dir` folders, then `permissions.additionalDirectories`, as `file://` URIs.
-- go-sdk v1.8.0 has `CallToolResult.InputRequests`/`RequestState` and `CallToolParams.InputResponses`/`RequestState`. On an older protocol, its server middleware fulfils the same `InputRequests` with a plain `roots/list`, so a handler needs one form only.
+- go-sdk v1.8.0 has `CallToolResult.InputRequests`/`RequestState` and `CallToolParams.InputResponses`/`RequestState`. `NewServer` always installs `serverMultiRoundTripMiddleware` (`server.go:273`). On a protocol older than `2026-07-28`, it fulfils the same `InputRequests` with a plain `roots/list` and calls the handler again, so a handler needs one form only. On that path the call has no cmgo timeout, and a client error fails the tool call. This is accepted: Claude Code uses `2026-07-28`.
 - Joining `ChunkMarkdown` chunks loses a few dozen bytes per document (blank lines between sections). Joining `ChunkSpans` chunks gives the text back byte for byte. Measured on README.md, CLAUDE.md and the PR 2 spec.
 - The session scratchpad is documented in `code.claude.com/docs/en/claude-directory.md` ("Session scratchpad directory"): `/private/tmp/claude-<uid>/<project>/<session id>/scratchpad/`, moved by `CLAUDE_CODE_TMPDIR`. It needs no permission prompt and is not in `roots/list`.
 
@@ -97,6 +97,7 @@ Title: v2's, from the 2a facts file.
 - **Symlinks.**
   - A dangling link is skipped.
   - A link whose target is outside the walk's containment root is skipped.
+  - Host roots are never asked during a walk. A link in a folder under root 1 whose target sits in a host root is skipped.
   - A directory already on the walk (by realpath) is not entered twice.
 - **Order.** Directory segments first, compared segment by segment; then the file name; plain byte order (`compareFound`).
 
@@ -104,7 +105,7 @@ Title: v2's, from the 2a facts file.
 
 One check serves `ctx_index` `path` and `ctx_execute` `file`. A path is inside when its realpath has every component of an allowed root's realpath, in order. The comparison folds case on darwin, as `isPathInsideProject` does today. It is never a string-prefix check.
 
-Allowed roots, in this order:
+Allowed roots, numbered below. They are checked in the order 1, 2, 4, then the `Read()` allow exception. Root 3 is asked last, only when all of those miss:
 1. **The worktree.** This is the dir holding `.git`, else the project dir.
    - `config.Identity.Worktree` is lowercased on darwin (it is a store key), so it is not used as a path.
    - `Config` gains `WorktreeDir`: the same dir in its on-disk spelling. It is the nearest ancestor of `ProjectDir`, as given, whose `NormalizeProject` form equals `Worktree`, else `ProjectDir`.
@@ -120,7 +121,7 @@ Allowed roots, in this order:
    - Then the handler returns `CallToolResult{InputRequests: {"roots": &ListRootsParams{}}, RequestState: "roots"}` and nothing else. The client calls the tool again with the answer.
    - On that second call, the handler runs from the start, with `inputResponses.roots` as the host roots. Only `file://` URIs are used, converted to paths. A missing or malformed answer counts as no host roots. The handler never asks a second time in one call.
    - Nothing runs before the roots decision: no fetch, no index, no exec. The first round is not recorded in `tool_stats`, so one tool call counts once.
-   - No cache. An outside path costs one extra round trip (2 ms in the spike), and `list_changed` was not seen on protocol `2026-07-28`.
+   - No cache. An outside path costs one extra round trip, 2 ms in the spike, so a cache and its `list_changed` handling buy nothing.
    - The lookup lives in `internal/mcpserver`. The security check takes the extra roots as a parameter, so `cmgo-hook` links nothing new.
 4. **The session scratchpad.**
    - Base dir: `$CLAUDE_CODE_TMPDIR`, else `/tmp`. Look under `claude-<uid>` for one `<slug>` that holds `<session id>/scratchpad`.
@@ -128,7 +129,7 @@ Allowed roots, in this order:
    - The session id comes from `Deps` (the 2b session lookup). It must be non-empty, not `.` or `..`, and contain no `/`.
    - A found dir is kept per session id. Other sessions' scratchpads stay outside.
 
-Then the `Read(...)` allow exception, then the deny rules, unchanged.
+The `Read(...)` allow exception sits between root 4 and root 3, as above. The deny rules then apply, unchanged.
 
 **`ctx_execute` `file` through this check** (`U:execute.ts:88-97, 178-184`):
 - A relative `file` joins to the project dir (Q50).
@@ -199,7 +200,7 @@ The `V2-KNOWN-DIFFS.md` row `unknown-no-sources` is removed, and `q-unknown-empt
 ## 8. Rollout
 
 - No migration, so no backup step beyond the one the 2a+2b install already needs. PR 3 can be installed with 2a and 2b or after them.
-- After `go install` and `cmgo install`, reconnect `/mcp`, so `serve` registers the new `ctx_index` schema and the roots handler.
+- After `go install` and `cmgo install`, reconnect `/mcp`, so `serve` registers the new `ctx_index` schema.
 
 ## 9. Deliberate differences from v2
 
