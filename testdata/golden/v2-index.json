@@ -1,0 +1,253 @@
+{
+  "upstream": "v2.2.7",
+  "fixtures": [
+    {
+      "path": "ix/one.txt",
+      "text": "alpha one\n"
+    },
+    {
+      "path": "ix/doc.md",
+      "text": "# Title\nbody\n"
+    },
+    {
+      "path": "ix/empty.txt",
+      "text": ""
+    },
+    {
+      "path": "ix/single/only.txt",
+      "text": "only\n"
+    },
+    {
+      "path": "ix/mixed/good.txt",
+      "text": "good\n"
+    },
+    {
+      "path": "ix/mixed/bad.bin",
+      "b64": "//4A"
+    },
+    {
+      "path": "ix/emptydir",
+      "dir": true
+    },
+    {
+      "path": "ix/tree/.gitignore",
+      "text": "*.log\nbuild/**\n!build/keep.txt\ncache/\n"
+    },
+    {
+      "path": "ix/tree/a.txt",
+      "text": "a\n"
+    },
+    {
+      "path": "ix/tree/x.log",
+      "text": "x\n"
+    },
+    {
+      "path": "ix/tree/build/keep.txt",
+      "text": "keep\n"
+    },
+    {
+      "path": "ix/tree/build/drop.txt",
+      "text": "drop\n"
+    },
+    {
+      "path": "ix/tree/cache/c.txt",
+      "text": "c\n"
+    },
+    {
+      "path": "ix/tree/sub/.gitignore",
+      "text": "!x.log\n"
+    },
+    {
+      "path": "ix/tree/sub/x.log",
+      "text": "sub\n"
+    },
+    {
+      "path": "ix/tree/bin.dat",
+      "b64": "//4A"
+    },
+    {
+      "path": "ix/tree/out",
+      "link": "/etc"
+    }
+  ],
+  "cases": [
+    {
+      "id": "c-plain",
+      "tool": "ctx_index",
+      "input": {
+        "content": "alpha beta"
+      },
+      "text": "Indexed 1 source(s), 1 chunk(s) from s1. Label: content",
+      "isError": false
+    },
+    {
+      "id": "c-source",
+      "tool": "ctx_index",
+      "input": {
+        "content": "alpha beta",
+        "source": "notes"
+      },
+      "text": "Indexed 1 source(s), 1 chunk(s) from s1. Label: notes",
+      "isError": false
+    },
+    {
+      "id": "c-md",
+      "tool": "ctx_index",
+      "input": {
+        "content": "# Title\nbody",
+        "source": "md"
+      },
+      "text": "Indexed 1 source(s), 1 chunk(s) from s1. Label: md",
+      "isError": false
+    },
+    {
+      "id": "c-empty",
+      "tool": "ctx_index",
+      "input": {
+        "content": ""
+      },
+      "text": "Indexed 1 source(s), 0 chunk(s) from s1. Label: content",
+      "isError": false
+    },
+    {
+      "id": "one-none",
+      "tool": "ctx_index",
+      "input": {},
+      "text": "Pass exactly one of path, content, url. Fix: drop the extra field.",
+      "isError": true
+    },
+    {
+      "id": "one-two",
+      "tool": "ctx_index",
+      "input": {
+        "path": "ix/one.txt",
+        "content": "x"
+      },
+      "text": "Pass exactly one of path, content, url. Fix: drop the extra field.",
+      "isError": true
+    },
+    {
+      "id": "unknown-field",
+      "tool": "ctx_index",
+      "input": {
+        "content": "x",
+        "nope": 1
+      },
+      "text": "ctx_index: Unknown field \"nope\". Fix: use \"queries\". Correct call: ctx_index({path:\"docs/api.md\"})",
+      "isError": true
+    },
+    {
+      "id": "p-file",
+      "tool": "ctx_index",
+      "input": {
+        "path": "ix/one.txt"
+      },
+      "text": "Indexed 1 source(s), 1 chunk(s) from s1. Label: ix/one.txt",
+      "isError": false
+    },
+    {
+      "id": "p-file-source",
+      "tool": "ctx_index",
+      "input": {
+        "path": "ix/one.txt",
+        "source": "mine"
+      },
+      "text": "Indexed 1 source(s), 1 chunk(s) from s1. Label: mine (file: ix/one.txt)",
+      "isError": false
+    },
+    {
+      "id": "p-md",
+      "tool": "ctx_index",
+      "input": {
+        "path": "ix/doc.md"
+      },
+      "text": "Indexed 1 source(s), 1 chunk(s) from s1. Label: ix/doc.md",
+      "isError": false
+    },
+    {
+      "id": "p-empty-file",
+      "tool": "ctx_index",
+      "input": {
+        "path": "ix/empty.txt"
+      },
+      "text": "Indexed 1 source(s), 0 chunk(s) from s1. Label: ix/empty.txt",
+      "isError": false
+    },
+    {
+      "id": "p-missing",
+      "tool": "ctx_index",
+      "input": {
+        "path": "ix/nope.txt"
+      },
+      "text": "Invalid argument path. Fix: pass an existing file or folder.",
+      "isError": true
+    },
+    {
+      "id": "p-outside",
+      "tool": "ctx_index",
+      "input": {
+        "path": "/etc/hosts"
+      },
+      "text": "Path /etc/hosts is outside the project and the folders added to this session. Fix: use a path inside <PROJ>, or add its folder to the session (Claude Code /add-dir, Codex --add-dir).",
+      "isError": true
+    },
+    {
+      "id": "p-single",
+      "tool": "ctx_index",
+      "input": {
+        "path": "ix/single"
+      },
+      "text": "Indexed 1 source(s), 1 chunk(s) from s1. Label: ix/single/only.txt",
+      "isError": false
+    },
+    {
+      "id": "p-mixed",
+      "tool": "ctx_index",
+      "input": {
+        "path": "ix/mixed"
+      },
+      "text": "Indexed 1 source(s), 1 chunk(s) from s1. Label: ix/mixed",
+      "isError": false
+    },
+    {
+      "id": "p-tree",
+      "tool": "ctx_index",
+      "input": {
+        "path": "ix/tree"
+      },
+      "text": "Indexed 5 source(s), 5 chunk(s) from ix/tree.",
+      "isError": false
+    },
+    {
+      "id": "p-emptydir",
+      "tool": "ctx_index",
+      "input": {
+        "path": "ix/emptydir"
+      },
+      "text": "Indexed 0 source(s), 0 chunk(s) from ix/emptydir.",
+      "isError": false
+    },
+    {
+      "id": "x-file-outside",
+      "tool": "ctx_execute",
+      "input": {
+        "language": "shell",
+        "code": "echo ok",
+        "file": "/etc/hosts"
+      },
+      "text": "Path /etc/hosts is outside the project and the folders added to this session. Fix: use a path inside <PROJ>, or add its folder to the session (Claude Code /add-dir, Codex --add-dir).",
+      "isError": true
+    },
+    {
+      "id": "x-file-missing",
+      "tool": "ctx_execute",
+      "input": {
+        "language": "shell",
+        "code": "echo ok",
+        "file": "ix/nope.txt"
+      },
+      "text": "ok\n",
+      "isError": false
+    }
+  ]
+}

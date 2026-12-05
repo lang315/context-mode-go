@@ -298,3 +298,42 @@ func TestIndexWritesKey(t *testing.T) {
 		t.Fatalf("%q %q %v", wt, sid, err)
 	}
 }
+
+func TestIndexTextStoresText(t *testing.T) {
+	s := openTest(t)
+	k := tk("/p")
+	r, err := s.IndexText(k, "a.md", []Chunk{{Title: "t", Content: "# t\nbody"}}, "# t\nbody\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body, err := s.SourceText(r.SourceID); err != nil || body != "# t\nbody\n" {
+		t.Fatalf("text %q, %v", body, err)
+	}
+	r2, err := s.IndexText(k, "a.md", []Chunk{{Title: "n", Content: "new"}}, "new\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body, err := s.SourceText(r2.SourceID); err != nil || body != "new\n" {
+		t.Fatalf("replaced text %q, %v", body, err)
+	}
+	if n := count(t, s, "SELECT count(*) FROM sources WHERE label = 'a.md'"); n != 1 {
+		t.Fatalf("%d a.md sources", n)
+	}
+	if n := count(t, s, "SELECT count(*) FROM source_text WHERE source_id = ?", r.SourceID); n != 0 {
+		t.Fatal("old text kept")
+	}
+	if n := count(t, s, "SELECT count(*) FROM chunks WHERE source_id = ?", r.SourceID); n != 0 {
+		t.Fatal("old chunks kept")
+	}
+	// An empty text with no chunks still stores the source row (v2 golden c-empty).
+	r3, err := s.IndexText(k, "e", nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, s, "SELECT count(*) FROM sources WHERE id = ? AND chunk_count = 0", r3.SourceID); n != 1 {
+		t.Fatal("no source row for empty text")
+	}
+	if n := count(t, s, "SELECT count(*) FROM source_text WHERE source_id = ?", r3.SourceID); n != 0 {
+		t.Fatal("empty text wrote a source_text row")
+	}
+}
