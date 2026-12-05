@@ -44,7 +44,9 @@ Not in scope: v2's per-prompt recall (H4, not ported), v2's line units in `ctx_r
 
 ## 2. Event model (Q55)
 
-The block is rendered from the existing `session_events` rows of the session (`Store.SessionEvents`, id order) and its `sources` rows. No migration. The event `id` plays v2's `seq`.
+The block is rendered from the existing `session_events` rows of the session and its `sources` rows. No migration. The event `id` plays v2's `seq`.
+
+Every read filters on both the session id and the project key. cmgo keeps one DB for every project, while v2 opens one DB per project. Without the project filter, a `session` input naming another project's session would return that project's prompts and file text. `Store.SessionEvents(sid)` filters on the session only, so the block uses a new read with `project = <ProjectKey> AND session_id = ?`, in id order.
 
 Each line kind comes from these rows:
 
@@ -61,6 +63,7 @@ Each line kind comes from these rows:
 - A `decision` event (the prompt-shape heuristic in `capture/user.go`) is not a decision line: its text is the user's prompt, which is already an `asked` or `now` line. Spec decision S1.
 - Every `error_tool` row counts as open (Q66). cmgo has no success row to match, and v2 never resolves a Claude Code Bash error either.
 - Rows with empty `data` give no line.
+- Counts run lower than v2's in real use. The store drops an event that repeats one of the session's last 5 rows with the same type and data, so `xN` and the error repeat bonus undercount. At the 1,000-event cap, eviction drops priority-2 rows (errors, decisions) before priority-1 rows (prompts, file events). Tests of counts call the renderer with event slices; hook-level tests do not assert v2 counts.
 
 ## 3. State block (Q56, Q57, Q59, Q68, Q69)
 
@@ -77,7 +80,7 @@ All sizes are UTF-8 bytes. `firstLine(s)` is the first line of `s` that has text
 - `decided #<id>: ` + firstLine(data).
 - `asked #<id>: ` + firstLine(prompt).
 - `source s<base36 id>: <label>`. v2's hook path writes `indexed <key>`; cmgo has no `index` journal rows, and a handle is directly callable.
-- `more: <P>ctx_search(queries:<JSON array>, source:"session-events", scope:"session")`. v2 has no `source` here; cmgo's session events are a reserved source.
+- `more: <P>ctx_search(queries:<JSON array><M>)`. `<M>` is `, source:"session-events", scope:"session"` in cmgo. v2 has `, scope:"session"` only; cmgo's session events are a reserved source. The renderer takes `<M>` as an input, so the golden test (§9) can run v2's form: the `more:` line length enters the budget, and a different form would change which lines are chosen.
 - Close tag `</context_mode_state>`.
 - Lines are joined with `\n`, with no trailing newline.
 
@@ -89,7 +92,7 @@ Section order: open tag, `now`, then errors, edited, decided, asked, source (eac
 
 - Per-section cap of 85 newest candidates (`MAX_CANDIDATES`). Then a total cap of 340: drop the lowest ids among the non-pinned candidates.
 - Score = weight × bonus. Weights: error 900, decision 700, prompt (`now` and `asked`) 500, edit 400, source 200. `bonus = 1 + floor(log2(max(1, count)))`. No age decay (Q59: v2 on Claude Code has every turn at 0).
-- A line whose text is over `POINTER_MIN` = 640 B is rendered as a pointer. Its `(<N> B)` is the byte length of the full line text, prefix included. No line is ever cut.
+- A line whose text is over `POINTER_MIN` = 640 B is rendered as a pointer. Its `(<N> B)` is the byte length of the full line text, including the line's own lead (`now: `, `error #<id>: `, …). `<P>` is not part of that text. No line is ever cut.
 
 ### 3.3 Selection under budget (`U:render.ts:45-118`)
 
@@ -118,6 +121,7 @@ The 10,000-unit fitting loop (`hookContextMax`, `resumeContext`), `memory.Direct
   Returns a summary of up to 2 KB for this session: the last task and user request, files changed, open errors, and search terms for ctx_search. A large row is shown as a pointer line instead of its full text; call `ctx_resume(seq: N)` with that line's number to read the full row. Call it with no `seq` to get the state block on demand. Use it after the conversation was compacted or resumed, before you repeat earlier work.
   ```
 - Session: `session` when it is not blank, else `d.session()`.
+- Every read, the block and the `seq` lookup, filters on `project = d.Cfg.ProjectKey` as well as the session (§2). A `session` or `seq` from another project gets the same replies as a missing one. A test covers both.
 - Invalid arguments get the toolSpec checker's lines, as the other v2 tools do.
 - Replies (v2 texts, `U:contracts/constants.ts:456-460`):
   - No session id: `ctx_resume: no session id — pass session or call from an active session.`, isError.
@@ -153,7 +157,7 @@ In `compactBash`, when `tool_response.persistedOutputPath` is a non-empty string
    - The realpath of the file is inside the realpath of `projects`, compared by components.
    - A containment failure is logged to `hook-errors.log` as `persisted output path is outside this session's tool-results dir`, without the path. A size over the cap is not logged.
 2. **Read.** Open with `O_RDONLY|O_NONBLOCK`, fstat to require a regular file, and read at most 4 MiB + 1 bytes. Over 4 MiB, non-UTF-8 content, or a read error: no replacement.
-3. **Compact the text.** The text replaces `stdout`+`stderr` as the output. The other skips stay as they are: `isImage`, empty `tool_use_id`, `# cmgo:full`, `routing.ReadsFiles`, `!MCPReady`, and a compact text not smaller than the output. The 30,000-B `MaxBytes` skip does not apply to a persisted output.
+3. **Compact the text.** The output is `compact.Output(<file text>, stderr)`. The persisted file holds stdout only: in 12 persisted results with a non-empty `stderr` whose files still exist, each file starts with the payload's `stdout` and its size equals `persistedOutputSize`, and `stderr` is not in it. The other skips stay as they are: `isImage`, empty `tool_use_id`, `# cmgo:full`, `routing.ReadsFiles`, `!MCPReady`, and a compact text not smaller than the output. The 30,000-B `MaxBytes` skip does not apply to a persisted output.
 4. **Index.** Same pipeline as Bash compaction (Q70): label `bash:<tool_use_id>`, `ChunkPlainText(text, 20)`, raw text in `source_text`, 48 h retention, one `bash-compact` stats row.
 5. **Reply.** `compact.Text` over the whole text, ending in `HandleLine` + ` The whole output is also in <JS-quoted path>; Read it with offset and limit.` (`U:constants.ts:77-79`). There is no ` Verbatim: …` re-run line, because the file already is the verbatim output (spec decision S2). The `updatedToolOutput` keeps today's four fields (`stdout`, `stderr` `""`, `interrupted`, `isImage` `false`) and never echoes the persisted fields.
 
@@ -172,14 +176,17 @@ Removed:
 
 Added:
 - `testdata/golden/v2-state.json`, generated by hand by a new `gen-v2.mjs` phase in the scratch v2 copy (same rules as PR 2 and 3). Each case holds v2 journal rows and `renderState(rows, 0, undefined, P)` output for `P` = `""` and `mcp__cmgo__`. The cases follow `D:tests/0009-compaction-memory.test.mjs`: line formats and order, decisions, pinned oversize pointer, a 10,000-row journal within budget, `more:` queries.
-- `TestGoldenV2State` maps each v2 row to a cmgo event (`prompt` to `user_prompt`, `edit` to `file_edit`, `decision` to `decision_question`, `toolerr` to `error_tool`) and compares the rendered block. Expected differences go in `V2-KNOWN-DIFFS.md`: the error line form, `indexed` against `source`, and the `more:` `source` field. A case whose difference is not listed fails.
+- `TestGoldenV2State` maps each v2 row to a cmgo event (`prompt` to `user_prompt`, `edit` to `file_edit`, `decision` to `decision_question`) and renders with `<M>` = `, scope:"session"`, v2's `more:` form, so line lengths and the budget match v2 byte for byte.
+- Budget-bound cases (the 10,000-row journal, the `more:` query cases) hold only prompt, edit and decision rows, whose line forms are the same in both. Rows of kinds whose lines differ (`toolerr`, `index`) appear only in small cases with no budget pressure. Those cases are listed in `V2-KNOWN-DIFFS.md` (error line form, `indexed` against `source`) and compared after their differing lines are removed. A case whose difference is not listed fails.
 - Unit tests for §2 mapping, §3.3 selection (block ≤ 2,048 B at 1,000 events, a skipped line lets a smaller one in), §5 reply texts, §6 both rules, §7 every refusal (other session, outside dir, link, `..`, over 4 MiB, FIFO, non-UTF-8) and the replacement text, and §8 scope.
 
 Updated:
 - `internal/hookcmd` SessionStart tests.
 - `cmd/cmgo/hook_memory_exec_test.go`.
 - `bench/hook-latency.py`: its sessionstart compact check looks for `<context_mode_state`.
-- `tools_list_test.go`: 9 tool names.
+- `tools_list_test.go`: 9 tool names. Descriptions total 3,248 B today (measured at `8df25c1`); with the 466-B description, about 3,714 B, under the test's 8,000-B cap.
+
+No `ctx_resume` reference exists in the tree today (grep of `internal`, `testdata`).
 
 ## 10. Rollout
 
@@ -210,3 +217,7 @@ Spec decisions, made while writing this spec, to be confirmed with the plan:
 - **S1.** Prompt-shape `decision` events are not decision lines.
 - **S2.** The persisted pointer has no ` Verbatim:` re-run line.
 - **S3.** With no event and no source, `compact` prints no block.
+
+Open, found after the advisor review (2026-12-05), to put to the owner:
+- Source labels: Bash sources are `bash:<tool_use_id>` and batch sources `ctx_batch:<n>`, so a `source` line does not say what the source holds. Proposed: a Bash label `bash:<intent, at most 80 chars>#<tool_use_id>`.
+- Rule 2 never fires on Claude Code. In 860 real `AskUserQuestion` results from local transcripts, no answer was empty, and the 13 failures are user declines or input errors. Claude Code also delivers none of them to a hook: the live DB has 580 `error_tool` rows, none from a decline. Proposed: drop rule 2.
