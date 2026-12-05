@@ -11,7 +11,7 @@ import (
 )
 
 // persistedMaxBytes caps a persisted Bash output cmgo reads (PR 4 spec §7, Q62).
-const persistedMaxBytes = 4 << 20
+const persistedMaxBytes = 2 << 20
 
 var errPersistedOutside = errors.New("persisted output path is outside this session's tool-results dir")
 

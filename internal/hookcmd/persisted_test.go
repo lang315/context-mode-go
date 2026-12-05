@@ -19,7 +19,7 @@ import (
 const (
 	persistedIntent = "Run the store tests"
 	persistedLabel  = "bash:" + persistedIntent + "#tu1"
-	persistedCap    = 4 << 20
+	persistedCap    = 2 << 20
 )
 
 // persistedEnv is compactEnv with a scratch CLAUDE_CONFIG_DIR.
@@ -197,7 +197,7 @@ func TestPersistedRefused(t *testing.T) {
 	}
 }
 
-// Review Focus 3: exactly 4 MiB is replaced; 4 MiB + 1 B is left alone, unlogged.
+// Review Focus 3: exactly 2 MiB is replaced; 2 MiB + 1 B is left alone, unlogged.
 func TestPersistedCapEdge(t *testing.T) {
 	for _, c := range []struct {
 		size     int
@@ -229,7 +229,7 @@ func TestPersistedMissing(t *testing.T) {
 	}
 }
 
-// Review Focus 1: a 4 MiB output with no newline.
+// Review Focus 1: a 2 MiB output with no newline.
 func TestPersistedSingleLine(t *testing.T) {
 	env := persistedEnv(t)
 	content := bytes.Repeat([]byte("x"), persistedCap)
@@ -291,18 +291,20 @@ func TestPersistedSkips(t *testing.T) {
 	}
 }
 
-// BenchmarkHookPersisted4MiB runs the posttooluse handler in-process on a
-// 4 MiB persisted `seq` output (PR 4 plan decision 5).
-func BenchmarkHookPersisted4MiB(b *testing.B) {
+// BenchmarkHookPersisted2MiB runs the posttooluse handler in-process on a
+// 2 MiB persisted `seq` output (PR 4 plan decision 5), with a fresh
+// tool_use_id each iteration, as every real Bash call has.
+func BenchmarkHookPersisted2MiB(b *testing.B) {
 	env := persistedEnv(b)
 	content := seqOutput(persistedCap)
 	path := writePersisted(b, env, "s1", "f.txt", content)
 	in := persistedInput("s1", "seq 1 999999", path, head30k(content), "", len(content), "")
 	getenv := func(k string) string { return env[k] }
 	b.ResetTimer()
-	for range b.N {
+	for i := range b.N {
 		var out bytes.Buffer
-		Run("posttooluse", IO{Getenv: getenv, Getwd: os.Getwd, Stdin: strings.NewReader(in), Stdout: &out, Now: time.Now})
+		stdin := strings.Replace(in, `"tool_use_id":"tu1"`, `"tool_use_id":`+string(hookio.QuoteString(fmt.Sprintf("tu%d", i))), 1)
+		Run("posttooluse", IO{Getenv: getenv, Getwd: os.Getwd, Stdin: strings.NewReader(stdin), Stdout: &out, Now: time.Now})
 		if !bytes.Contains(out.Bytes(), []byte("updatedToolOutput")) {
 			b.Fatalf("not replaced: %q", out.String())
 		}
