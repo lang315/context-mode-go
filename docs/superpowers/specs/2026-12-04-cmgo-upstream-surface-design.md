@@ -1,6 +1,6 @@
 # cmgo upstream sync PR 2a and 2b: v2 tool surface and search: design
 
-Date: 2026-12-04. Status: decisions approved by the owner in the grilling session (Q4, Q9, Q12, Q13, Q17-Q20, Q24, Q25, Q27, Q32-Q39). This spec covers PR 2 of the upstream v2 sync, split in two stacked PRs (Q32): **2a** tool surface and routing, **2b** search, project identity and the Bash handle.
+Date: 2026-12-04. Status: decisions approved by the owner in the grilling session (Q4, Q9, Q12, Q13, Q17-Q20, Q24, Q25, Q27, Q32-Q43). This spec covers PR 2 of the upstream v2 sync, split in two stacked PRs (Q32): **2a** tool surface and routing, **2b** search, project identity and the Bash handle.
 
 ## 0. Context
 
@@ -149,7 +149,7 @@ Schema (`U:tools/search.ts:23-30`): `queries: string[]` (may be empty), `scope?:
   - When more text remains: `More: ctx_search({queries:[""], scope:"<s>", source:"<arg>", offset:<e>})`.
   - Past the end: `No more text past offset <s> in source <name> (<total> B).`.
   - The text is the source's stored raw text (§3.3). A source with no raw text joins its chunk contents in rowid order instead.
-- **Timeline:** `sort:"timeline"` lists rows oldest first, from the current session's events, prior sessions' events, indexed sources and Claude auto-memory files (Q24: cmgo's memory data, v2 format).
+- **Timeline:** `sort:"timeline"` ignores `queries`, as v2 does (Q40), and lists rows oldest first, from the current session's events, prior sessions' events, indexed sources and Claude auto-memory files (Q24: cmgo's memory data, v2 format).
   - Line: `[<ISO ts>] <name>[ #<seq>] <first line>`. Events carry their category as name and their event id as seq. Sources have no seq. Memory files use the name `memory <path>`.
   - Page: 20 rows, extended to the end of the last timestamp group.
   - Next page: `more: ctx_search({queries:[...], scope:"<s>", sort:"timeline", after:<ts>})`, with a lowercase `more:`.
@@ -193,18 +193,18 @@ New resolver in `internal/config`. It reads files only and never spawns `git`, s
 `ProjectDir` (cwd for the executor, the security `Policy` boundary, `memory.ProjectSlug`, capture) does not change. Only the store key and the new `Worktree` do.
 
 **Key migration**, in `cmgo install` only (never in a hook):
-1. Checkpoint the WAL and copy `cmgo.db` to `cmgo.db.bak-c13-<UTC stamp>`. Print the path.
-2. For each distinct old key in `sources`, `session_meta`, `session_events`, `tool_stats` and `stats_totals` whose path exists, compute the new key and the worktree.
+1. Write a consistent copy with `VACUUM INTO` to `cmgo.db.bak-c13-<UTC stamp>` (Q42). Print the path.
+2. For each distinct old key in `sources`, `session_meta`, `session_events`, `tool_stats` and `stats_totals` whose path exists, compute the new key and the worktree. Skip a key whose dir directly holds a `HEAD` file (Q43): it is already a repo key (a submodule's git dir, a bare repo), and resolving it again would walk into the parent repo.
 3. Rewrite every row from the old key to the new key. Set `sources.worktree` to the resolved worktree.
 4. Settle collisions:
-   - `sources` with the same new key and label: keep the newest `indexed_at`, and delete the others with their chunks.
+   - `sources` with the same new key, worktree and label (the unique key, Q41): keep the newest `indexed_at`, and delete the others with their chunks. Two worktrees keep their own sources.
    - `stats_totals` and `tool_stats`: sum every counter.
    - Event tables: no collision is possible.
 5. Leave keys whose path no longer exists as they are, and report how many.
 
 The migration is idempotent: every `cmgo install` runs it, and a run with nothing to remap changes nothing and takes no backup. It does not record a done flag, because an old `serve` can still write old-style keys after it runs.
 
-`cmgo doctor` prints a WARN with the fix `run cmgo install` when any row's key is a path that exists and resolves to a different key.
+`cmgo doctor` prints a WARN with the fix `run cmgo install` when any row's key is a path that exists, holds no `HEAD` file, and resolves to a different key.
 
 `pr2-blast-radius.md` §8 says PR 2 does not touch project-key callers. That was written before C13 entered PR 2. This section supersedes it.
 
@@ -289,3 +289,7 @@ The migration is idempotent: every `cmgo install` runs it, and a run with nothin
 - **Install 2a with 2b (Q38, approved 2026-12-05).** See §5. The success check is measured after both are installed.
 - **Read and Grep leave the PreToolUse matcher (Q39, approved 2026-12-05).** With the tips dropped (D2) the hook does nothing for them. This saves one `cmgo-hook` process per Read or Grep call. Accepted cost: the statusline loses the `read-redirected` events, the "bytes avoided" of Reads over 50 KB.
 - **Agent PreToolUse matcher:** removed only when no other routing needs it. It is decided in the plan after a grep, and it needs no owner input.
+- **Timeline ignores queries (Q40, approved 2026-12-05).** As in v2's `ftsQueryTimeline`. The resume directive searches `source:"session-events"` in relevance order, which still filters by query.
+- **Remap collisions per worktree (Q41, approved 2026-12-05).** Settled on the unique key `(project, worktree, label)`, so linked worktrees keep their own sources.
+- **Backup with `VACUUM INTO` (Q42, approved 2026-12-05).** A consistent copy while the DB is open, with no separate checkpoint-and-copy step.
+- **Repo keys are never remapped (Q43, approved 2026-12-05).** A submodule's key is its git dir and a bare repo's key is its `.git`-less dir. Both hold `HEAD`, and resolving them again gives the parent repo's key, so remap and doctor skip such keys. A test pins that `Resolve` is stable on every other key.

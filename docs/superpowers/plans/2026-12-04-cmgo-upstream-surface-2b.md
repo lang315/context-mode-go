@@ -51,7 +51,7 @@
 
 ## Decisions this plan takes where the spec is silent
 
-Decisions 2, 5, 6 and 9 change approved spec text. They wait for the owner (Q40-Q43); the spec is updated once they are approved.
+Decisions 2, 5, 6 and 9 were approved by the owner as Q40-Q43 on 2026-12-05, and the spec (§3.1, §3.4, §8) now says the same.
 
 1. **Source card bytes and kind.** cmgo has no `bytes_total` or `kind` column, so both are computed when the card is read.
    - Bytes is the length of `source_text.body` when that row exists. Otherwise it is the sum of the chunk content byte lengths.
