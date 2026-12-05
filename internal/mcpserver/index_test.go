@@ -45,11 +45,13 @@ func indexArgs(kv ...string) string {
 	return string(b)
 }
 
-func (h *harness) wantIndex(argsJSON, want string, wantErr bool) {
+func (h *harness) wantIndex(argsJSON, want string, wantErr bool) string {
 	h.t.Helper()
-	if got, isErr := h.call("ctx_index", argsJSON); got != want || isErr != wantErr {
+	got, isErr := h.call("ctx_index", argsJSON)
+	if got != want || isErr != wantErr {
 		h.t.Errorf("%s: %q (isError %v), want %q (isError %v)", argsJSON, got, isErr, want, wantErr)
 	}
+	return got
 }
 
 func TestIndexOneOf(t *testing.T) {
@@ -195,6 +197,7 @@ func TestIndexOrderedReadExact(t *testing.T) {
 	}
 }
 
+// A file a deny rule skips in a walk is neither counted nor named (Q51).
 func TestIndexDeny(t *testing.T) {
 	h := newHarness(t, nil)
 	h.writeSettings("Read(secret.txt)")
@@ -202,9 +205,18 @@ func TestIndexDeny(t *testing.T) {
 	h.writeProjectFile("dd/secret.txt", "s\n")
 	h.writeProjectFile("dd/ok.txt", "ok\n")
 	h.wantIndex(indexArgs("path", "secret.txt"), "File access blocked by security policy: path matches Read deny pattern secret.txt", true)
-	h.wantIndex(indexArgs("path", "dd"), "Indexed 1 source(s), 1 chunk(s) from s1. Label: dd", false)
+	if got := h.wantIndex(indexArgs("path", "dd"), "Indexed 1 source(s), 1 chunk(s) from s1. Label: dd/ok.txt", false); strings.Contains(got, "secret") {
+		t.Errorf("reply names the denied file: %q", got)
+	}
 	if n := h.rows("SELECT count(*) FROM sources WHERE label LIKE '%secret%'"); n != 0 {
 		t.Error("a denied file was stored")
+	}
+
+	h2 := newHarness(t, nil)
+	h2.writeSettings("Read(secret.txt)")
+	h2.writeProjectFile("dd/secret.txt", "s\n")
+	if got := h2.wantIndex(indexArgs("path", "dd"), "Indexed 0 source(s), 0 chunk(s) from dd.", false); strings.Contains(got, "secret") {
+		t.Errorf("reply names the denied file: %q", got)
 	}
 }
 

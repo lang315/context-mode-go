@@ -148,11 +148,12 @@ func pathItems(d *Deps, p, source string, hasSource bool, cr callRoots) (items [
 			contain = real
 		}
 		for _, f := range walk.Dir(real, contain) {
-			read := readUTF8(f.Abs)
-			if _, denied := d.Policy.ReadDenied(f.Abs); denied { // skipped without a word (Q51)
-				read = func() (string, bool) { return "", false }
+			// A denied file is skipped without a word (Q51): not counted, so its
+			// label never becomes from.
+			if _, denied := d.Policy.ReadDenied(f.Abs); denied {
+				continue
 			}
-			items = append(items, indexItem{label: pathLabelOf(d.rootDir(), filepath.Join(abs, f.Rel)), kind: kindOfPath(f.Rel), read: read})
+			items = append(items, indexItem{label: pathLabelOf(d.rootDir(), filepath.Join(abs, f.Rel)), kind: kindOfPath(f.Rel), read: readUTF8(f.Abs)})
 		}
 		from = slashed(p)
 		if len(items) == 1 {
