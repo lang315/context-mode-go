@@ -17,6 +17,9 @@ import (
 // writeProjectFile writes body to <project>/name.
 func (h *harness) writeProjectFile(name, body string) {
 	h.t.Helper()
+	if err := os.MkdirAll(filepath.Dir(filepath.Join(h.Project, name)), 0o755); err != nil {
+		h.t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(h.Project, name), []byte(body), 0o644); err != nil {
 		h.t.Fatal(err)
 	}

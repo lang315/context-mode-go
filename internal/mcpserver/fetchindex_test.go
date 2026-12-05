@@ -153,8 +153,8 @@ func TestIndexStrictSSRF(t *testing.T) {
 func TestIndexStrict(t *testing.T) {
 	h := newHarness(t, nil)
 	for raw, want := range map[string]string{
-		`{"url":"x","ttl":5}`: `ctx_index: Unknown field "ttl". Fix: use "queries". Correct call: ctx_index({url:"https://example.com/docs"})`,
-		`{}`:                  `ctx_index: url: missing. Correct call: ctx_index({url:"https://example.com/docs"})`,
+		`{"url":"x","ttl":5}`: `ctx_index: Unknown field "ttl". Fix: use "queries". Correct call: ctx_index({path:"docs/api.md"})`,
+		`{}`:                  `Pass exactly one of path, content, url. Fix: drop the extra field.`,
 	} {
 		if got, isErr := h.call("ctx_index", raw); got != want || !isErr {
 			t.Errorf("%s: got %q (isError %v)", raw, got, isErr)
