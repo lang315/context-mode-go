@@ -8,9 +8,10 @@ goes away (so this list cannot go stale silently).
 
 Case ID forms: `chunks:<path>`, `terms:<path>`, `sanitize:<query>`,
 `search:qNN`, `snippet:qNN#i@max` (store); `html:<path>` (fetch).
-The `tools.json` steps (TS `ctx_search` at the MCP level) and store case
-`search:q30` (`contentType`) are no longer compared: upstream surface spec §4
-replaced that tool's surface, and `v2-search.json` (v2.2.7) covers it.
+`tools.json` (TS `ctx_search` at the MCP level) is deleted, with the
+`gen.mjs` phase that wrote it, and store case `search:q30` (`contentType`) is
+no longer compared: upstream surface spec §4 replaced that tool's surface, and
+`v2-search.json` (v2.2.7) covers it.
 
 ## Bugs (parity bugs, not by design)
 
