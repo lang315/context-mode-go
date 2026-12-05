@@ -174,7 +174,7 @@ func canonicalTool(name string) string {
 func rawBytes(tools []ToolStat) int64 {
 	var n int64
 	for _, t := range tools {
-		if rawTools[t.Tool] {
+		if rawTools[canonicalTool(t.Tool)] {
 			n += t.BytesKept + t.BytesReturned
 		}
 	}
