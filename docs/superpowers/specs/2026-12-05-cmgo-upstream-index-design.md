@@ -111,6 +111,7 @@ Allowed roots, numbered below. They are checked in the order 1, 2, 4, then the `
    - `Config` gains `WorktreeDir`: the same dir in its on-disk spelling. It is the nearest ancestor of `ProjectDir`, as given, whose realpath's `NormalizeProject` form equals `Worktree`, else `ProjectDir`. (`Worktree` comes from a realpath, so a project under `/tmp` → `/private/tmp` needs the realpath to match.)
    - Labels (§2.3 step 4) and the `<root>` of the error line use `WorktreeDir`.
 2. **The other worktrees of the same repo.** No git process runs.
+   - Membership first (whole-branch review): the current worktree must belong to the repo, else root 2 is empty. Either its realpath is `dirname(commondir)` (it is the main worktree), or its gitdir is `<commondir>/worktrees/<name>` and that entry's `gitdir` file resolves to the current `<worktree>/.git`. Without this, a planted `commondir` or `gitdir:` line naming another repo would admit that repo and its worktrees.
    - The main worktree: `dirname(commondir)`, when the common dir's base name is `.git`. This matters when working from a linked worktree.
    - Each linked worktree: for each entry `<commondir>/worktrees/<name>/`, read its `gitdir` file. The file names `<worktree>/.git`, and the worktree is that file's dir.
    - The entry is used only when git's back-pointer agrees: `<worktree>/.git` is a file whose `gitdir:` line resolves to that same `<commondir>/worktrees/<name>`. A planted `gitdir` file alone grants nothing.
