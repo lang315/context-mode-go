@@ -56,8 +56,10 @@ Title: v2's, from the 2a facts file.
    - `url`: unchanged from 2a.
 3. **Store.** Items are stored one at a time; a folder never holds every file in memory. A file that is not valid UTF-8 is skipped. Each stored item replaces any source with the same `(project, worktree, label)`, as `Index` does today. Chunking and stored text follow §5.
 4. **Reply** (`U:index.ts:176-182`), cut to `OUTPUT_CAP`:
-   - One source stored: `Indexed 1 source(s), <n> chunk(s) from s<id>. <indexedLabelLine(label)>`. When a single file was stored under a given `source`, add ` (file: <path label>)`.
-   - Any other count, a folder, or a skipped single file: `Indexed <k> source(s), <n> chunk(s) from <shownLabel(from)>.` Here `from` is the path label of the folder or file as given.
+   - The form depends only on the count stored, as in v2 (`sources === 1 && lastId > 0`). It does not depend on whether the input was a file or a folder.
+   - `from` is the label of the only item when the branch produced one item: the file, or a folder whose walk found one file. When there were several items, `from` is the path label of the folder as given.
+   - Exactly one source stored: `Indexed 1 source(s), <n> chunk(s) from s<id>. <indexedLabelLine(from)>`. When a single file was stored under a given `source`, add ` (file: <path label>)`. A folder whose walk found several files but stored only one (the rest skipped) also takes this form, with the folder label.
+   - Any other count: `Indexed <k> source(s), <n> chunk(s) from <shownLabel(from)>.`
 5. **Stats.** `ctx_index` raw bytes are the bytes read (files, content or body), as 2a counts the URL body.
 
 ### 2.3 `path` branch
@@ -100,8 +102,16 @@ Title: v2's, from the 2a facts file.
 One check serves `ctx_index` `path` and `ctx_execute` `file`. A path is inside when its realpath has every component of an allowed root's realpath, in order. The comparison folds case on darwin, as `isPathInsideProject` does today. It is never a string-prefix check.
 
 Allowed roots, in this order:
-1. **The worktree** (`config.Identity.Worktree`: the dir holding `.git`, else the project dir).
-2. **Sibling worktrees of the same repo.** For each entry under `<commondir>/worktrees/`, read its `gitdir` file. The file names `<worktree>/.git`; the worktree is that file's dir. Only regular files of at most 4096 B are read, with the 2b `firstLine` guard. No git process runs. This replaces v2's containment root (the repo's parent dir), which would admit sibling repos (Q45).
+1. **The worktree.** This is the dir holding `.git`, else the project dir.
+   - `config.Identity.Worktree` is lowercased on darwin (it is a store key), so it is not used as a path.
+   - `Config` gains `WorktreeDir`: the same dir in its on-disk spelling. It is the nearest ancestor of `ProjectDir`, as given, whose `NormalizeProject` form equals `Worktree`, else `ProjectDir`.
+   - Labels (§2.3 step 4) and the `<root>` of the error line use `WorktreeDir`.
+2. **The other worktrees of the same repo.** No git process runs.
+   - The main worktree: `dirname(commondir)`, when the common dir's base name is `.git`. This matters when working from a linked worktree.
+   - Each linked worktree: for each entry `<commondir>/worktrees/<name>/`, read its `gitdir` file. The file names `<worktree>/.git`, and the worktree is that file's dir.
+   - The entry is used only when git's back-pointer agrees: `<worktree>/.git` is a file whose `gitdir:` line resolves to that same `<commondir>/worktrees/<name>`. A planted `gitdir` file alone grants nothing.
+   - Every file is read with the 2b `firstLine` guard: a regular file of at most 4096 B.
+   - This replaces v2's containment root (the repo's parent dir), which would admit sibling repos (Q45).
 3. **Host roots.** `roots/list` is asked only when a path falls outside 1 and 2, and only if the client declared `roots`.
    - The call has a 2 s timeout. Only `file://` URIs are used, converted to paths.
    - The answer is kept for the life of `serve` and dropped on `notifications/roots/list_changed`.
@@ -114,6 +124,16 @@ Allowed roots, in this order:
    - A found dir is kept per session id. Other sessions' scratchpads stay outside.
 
 Then the `Read(...)` allow exception, then the deny rules, unchanged.
+
+**`ctx_execute` `file` through this check** (`U:execute.ts:88-97, 178-184`):
+- A relative `file` joins to the project dir (Q50).
+- Containment is decided by the nearest existing ancestor, so a `file` that does not exist yet but would sit inside an allowed root is allowed. The code runs and sees `CTX_FILE`. This is not `INVALID_ARGS`, unlike `ctx_index` `path`.
+- Outside every allowed root (and with no `Read()` allow match), the reply is the `OUTSIDE_ROOT` line with `<p>` = `file` as given and `<root>` = `WorktreeDir`, with `isError`.
+- Deny rules and their text are unchanged from PR 1.
+
+**The host-roots fact is still to be proven.** Claude Code declares `roots`, but v2 asks Claude Code for its roots through the newer input-request envelope. It sends a plain `roots/list` only to VS Code, so a plain call may go unanswered. A spike makes one real `roots/list` call from a scratch MCP server in a real `claude` session, with the owner's OK, before the plan is written.
+- If it answers with the `/add-dir` and `additionalDirectories` folders, root 3 is as written.
+- If it does not, root 3 is not built on it. The choice goes back to the owner (Q44 (b): read `permissions.additionalDirectories` from the settings files, or drop root 3). It must not ship as a silent no-op.
 
 ## 5. Chunking and stored text (Q46, Q48)
 
@@ -146,6 +166,8 @@ The `V2-KNOWN-DIFFS.md` row `unknown-no-sources` is removed, and `q-unknown-empt
 - `ONE_OF_INPUT` with none given and with two given. An unknown field.
 - `path` to one small file, with and without `source` (the `(file: ...)` part).
 - `path` missing inside the project (`INVALID_ARGS`), and `path` outside (`/etc/hosts`; `OUTSIDE_ROOT` with `<PROJ>` masked).
+- A folder whose walk finds one file (the handle form with the file label), and a folder with one UTF-8 file and one non-UTF-8 file (one stored, so the handle form with the folder label).
+- `ctx_execute` with `file` outside (`OUTSIDE_ROOT`) and with a missing `file` inside (runs).
 - A folder of small files with a nested `.gitignore` (negation, a dir-only rule, `**`), a non-UTF-8 file and a link outside. Each file is one chunk in both engines, so the source and chunk counts compare.
 - An empty folder.
 
@@ -157,7 +179,10 @@ The `V2-KNOWN-DIFFS.md` row `unknown-no-sources` is removed, and `q-unknown-empt
   - Symlink loop, dangling link, link outside the root.
   - Sort order, and an unreadable dir.
 - Allowed roots:
-  - Worktree, a sibling worktree read from `commondir/worktrees/*/gitdir`, and a `gitdir` file that is a FIFO or over 4096 B (ignored).
+  - The worktree; from a linked worktree, the main worktree and a sibling linked worktree.
+  - A `gitdir` entry whose worktree `.git` does not point back (ignored).
+  - A `gitdir` file that is a FIFO or over 4096 B (ignored).
+  - A project dir spelled in mixed case gives labels and `<root>` in that spelling.
   - Host roots from a fake client answering `roots/list`, then a `list_changed` that drops the cache, then a client without `roots` (no call made).
   - Scratchpad found for the current session, and refused when a step is a symlink, not owned by this uid, or belongs to another session.
 - `ctx_execute` `file` gives the same results through the shared check.
