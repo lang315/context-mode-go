@@ -43,13 +43,13 @@ func (s *Store) SearchWithFallback(query string, o SearchOpts) ([]SearchResult, 
 		if c := b.IndexedAt.Compare(a.IndexedAt); c != 0 {
 			return c
 		}
-		return cmp.Compare(b.id, a.id)
+		return cmp.Compare(b.ChunkID, a.ChunkID)
 	})
 	keep := map[int64]bool{}
 	for _, r := range newest[:min(len(newest), o.Limit)] {
-		keep[r.id] = true
+		keep[r.ChunkID] = true
 	}
-	res = slices.DeleteFunc(res, func(r SearchResult) bool { return !keep[r.id] })
+	res = slices.DeleteFunc(res, func(r SearchResult) bool { return !keep[r.ChunkID] })
 	// Stable, so equal times keep relevance order.
 	slices.SortStableFunc(res, func(a, b SearchResult) int { return a.IndexedAt.Compare(b.IndexedAt) })
 	return res, nil

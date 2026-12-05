@@ -176,3 +176,28 @@ func TestLifetimeKeptReadsOnlyStatsTotals(t *testing.T) {
 		t.Fatalf("plan:\n%s", got)
 	}
 }
+
+// An old serve still writing pre-v2 names counts toward the statusline's raw
+// bytes exactly as the same rows under the v2 names do.
+func TestSessionLineAliasesOldNames(t *testing.T) {
+	line := func(batchName string) (int64, int64) {
+		s := openTest(t)
+		ins := "INSERT INTO tool_stats (server_id, cc_pid, project, tool, calls, bytes_returned, bytes_kept, started_at, window, updated_at, unmeasured_calls) VALUES (?, 1, '/p', ?, 1, ?, ?, '2026-12-05 10:00:00', 'sid', '2026-12-05 10:00:00', 0)"
+		if _, err := s.db.Exec(ins, "old", batchName, 1000, 9000); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.db.Exec(ins, "new", "ctx_execute", 500, 0); err != nil {
+			t.Fatal(err)
+		}
+		kept, raw, _, err := s.SessionLine("sid")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return kept, raw
+	}
+	oldKept, oldRaw := line("ctx_batch_execute")
+	newKept, newRaw := line("ctx_batch")
+	if oldKept != 9000 || oldRaw != 10500 || oldKept != newKept || oldRaw != newRaw {
+		t.Fatalf("old names %d/%d, v2 names %d/%d, want 9000/10500 for both", oldKept, oldRaw, newKept, newRaw)
+	}
+}

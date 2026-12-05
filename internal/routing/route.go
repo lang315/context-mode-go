@@ -2,7 +2,6 @@ package routing
 
 import (
 	neturl "net/url"
-	"os"
 	"strings"
 
 	"github.com/lang315/context-mode-go/internal/hookio"
@@ -37,16 +36,6 @@ type Decision struct {
 	Redirect          *Redirect
 }
 
-// readRedirectMin is the size above which Read always gets guidance
-// (routing.mjs:853).
-const readRedirectMin = 50_000
-
-// agentFields are the Agent prompt fields, first present wins (routing.mjs:898).
-var agentFields = []string{"prompt", "request", "objective", "question", "query", "task"}
-
-// agentBlock is appended to Agent prompts (spec §2.1.6).
-var agentBlock = RoutingBlock(false, true)
-
 // Route ports routePreToolUse (routing.mjs:670-1017) for Claude Code with
 // the spec §2.3 differences: no ctx_* or external-MCP branches, no
 // fail-closed gate, and only the Claude Code input field names. subagent is
@@ -58,10 +47,6 @@ func Route(toolName string, toolInput *hookio.Object, subagent bool, d Deps) Dec
 	switch toolName {
 	case "Bash":
 		return routeBash(toolInput, subagent, d)
-	case "Read":
-		return routeRead(toolInput, d)
-	case "Grep":
-		return guidance(d, "grep", grepGuidance)
 	case "WebFetch":
 		if !canRedirect(subagent, d) {
 			return Decision{}
@@ -136,21 +121,15 @@ func routeBash(in *hookio.Object, subagent bool, d Deps) Decision {
 	if isStructurallyBounded(command) {
 		return Decision{}
 	}
-	if text, ok := bashReadGuidance(command, d); ok { // before the nudge: it is about output, not command length
+	if text, ok := bashReadGuidance(command, d); ok {
 		return Decision{Action: "context", AdditionalContext: text}
 	}
-	if n := nudgeMinBytes(d.Getenv); n > 0 && len(command) < n {
+	// The Bash tip is off by default (upstream surface spec §2.6, D2); the
+	// command nudge env var turns it on for commands of at least N bytes.
+	if n := nudgeMinBytes(d.Getenv); n == 0 || len(command) < n {
 		return Decision{}
 	}
 	return guidance(d, "bash", bashGuidance)
-}
-
-// redirectTo is the TS Bash redirect: a modify whose command echoes msg.
-// Format turns it into a deny with msg as the reason.
-func redirectTo(msg string) Decision {
-	in := &hookio.Object{}
-	in.SetString("command", `echo "`+msg+`"`)
-	return Decision{Action: "modify", UpdatedInput: in}
 }
 
 // nudgeMinBytes ports getBashNudgeMinCommandBytes (routing.mjs:97-108):
@@ -166,22 +145,6 @@ func nudgeMinBytes(getenv func(string) string) int {
 	return int(n)
 }
 
-// routeRead ports routing.mjs:848-867. A regular file over 50,000 bytes gets
-// guidance on every call (and still uses up the once-marker); a relative
-// path is resolved against the hook's cwd, as TS statSync does.
-func routeRead(in *hookio.Object, d Deps) Decision {
-	path, _ := in.String("file_path")
-	if path != "" {
-		if fi, err := os.Stat(path); err == nil && fi.Mode().IsRegular() && fi.Size() > readRedirectMin {
-			guidanceOnce(d.RunDir, d.SessionID, "read")
-			return Decision{Action: "context", AdditionalContext: readGuidance, Redirect: &Redirect{
-				Tool: "Read", Type: "read-redirected", BytesAvoided: fi.Size(), Summary: hookio.JSPrefix(path, 200),
-			}}
-		}
-	}
-	return guidance(d, "read", readGuidance)
-}
-
 // guidance returns text as context the first time typ is due this session.
 func guidance(d Deps, typ, text string) Decision {
 	if !guidanceOnce(d.RunDir, d.SessionID, typ) {
@@ -190,24 +153,22 @@ func guidance(d Deps, typ, text string) Decision {
 	return Decision{Action: "context", AdditionalContext: text}
 }
 
-// routeAgent ports routing.mjs:894-916: the routing block is appended to the
-// first present prompt field, and subagent_type Bash becomes
-// general-purpose. Keys keep their order; a new prompt key goes last. A
-// non-string prompt counts as "" (TS would stringify it; Claude Code always
-// sends a string).
+// redirectTo is the TS Bash redirect: a modify whose command echoes msg.
+// Format turns it into a deny with msg as the reason.
+func redirectTo(msg string) Decision {
+	in := &hookio.Object{}
+	in.SetString("command", `echo "`+msg+`"`)
+	return Decision{Action: "modify", UpdatedInput: in}
+}
+
+// routeAgent keeps only the subagent_type Bash to general-purpose rewrite
+// (routing.mjs:894-916); the routing block is no longer appended (upstream
+// surface spec §2.6, D3). Keys keep their order.
 func routeAgent(in *hookio.Object) Decision {
-	field := "prompt"
-	for _, f := range agentFields {
-		if in.Has(f) {
-			field = f
-			break
-		}
+	if st, _ := in.String("subagent_type"); st != "Bash" {
+		return Decision{}
 	}
-	prompt, _ := in.String(field)
 	out := in.Clone()
-	out.SetString(field, prompt+agentBlock)
-	if st, _ := in.String("subagent_type"); st == "Bash" {
-		out.SetString("subagent_type", "general-purpose")
-	}
+	out.SetString("subagent_type", "general-purpose")
 	return Decision{Action: "modify", UpdatedInput: out}
 }

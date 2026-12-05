@@ -29,7 +29,7 @@ func symlink(t *testing.T, target, link string) {
 func boundaryMessage(path, project string) string {
 	rule := "/" + resolveIn(project, path)
 	return `File access blocked: "` + path + `" resolves outside the project root (` + project +
-		`). context-mode confines ctx_execute_file to the workspace so it cannot be used to bypass ` +
+		`). context-mode confines ctx_execute's file argument to the workspace so it cannot be used to bypass ` +
 		`the host's sandbox/permission controls (issue #852). To intentionally process a file outside ` +
 		`the project, add a host allow rule, e.g. "permissions": { "allow": ["Read(` + rule + `)"] } in your settings.`
 }

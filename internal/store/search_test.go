@@ -197,3 +197,29 @@ func TestSearchWithNULInQuery(t *testing.T) {
 		t.Fatalf("res=%v err=%v", res, err)
 	}
 }
+
+func TestSearchResultChunkID(t *testing.T) {
+	s := openTest(t)
+	// A stray trigram row shifts trigram rowids away from chunks rowids.
+	if _, err := s.db.Exec("INSERT INTO chunks_trigram (title, content, source_id, content_type) VALUES ('x', 'x', 0, 'prose')"); err != nil {
+		t.Fatal(err)
+	}
+	// A second source first, so chunk rowids and per-source positions differ.
+	if _, err := s.Index("p", "other", []Chunk{{Content: "filler one"}, {Content: "filler two"}}); err != nil {
+		t.Fatal(err)
+	}
+	res, err := s.Index("p", "src", []Chunk{{Title: "t1", Content: "zeta words"}, {Title: "t2", Content: "alpha words"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs, _ := s.SourceChunks(res.SourceID)
+	for _, q := range []string{"alpha", "lph"} {
+		hits, err := s.SearchWithFallback(q, SearchOpts{Project: "p", Source: "src", SourceExact: true, Limit: 5})
+		if err != nil || len(hits) != 1 {
+			t.Fatalf("%q: hits %+v, %v", q, hits, err)
+		}
+		if hits[0].ChunkID != cs[1].ID {
+			t.Errorf("%q: ChunkID %d, want %d", q, hits[0].ChunkID, cs[1].ID)
+		}
+	}
+}

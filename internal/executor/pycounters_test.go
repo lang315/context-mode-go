@@ -112,15 +112,10 @@ func TestPyIgnoresPrintedCounters(t *testing.T) {
 	}
 }
 
-// ctx_execute_file, the switch and non-Python languages report no Python counts.
+// The switch and non-Python languages report no Python counts.
 func TestPyCountersOnlyInstrumentedRuns(t *testing.T) {
 	file := writeData(t, 4096)
 	code := "print(len(open(" + jsonQuote(file) + ").read()))"
-	e := newTestExec(t)
-	res := run(t, e, Request{Language: Python, Code: code, FilePath: file, Timeout: 30 * time.Second})
-	if res.SandboxBytes != 0 {
-		t.Errorf("execute_file: SandboxBytes = %d, want 0", res.SandboxBytes)
-	}
 	off := newTestExec(t)
 	off.getenv = func(k string) string {
 		if k == "CMGO_PY_COUNTERS" {
@@ -128,11 +123,11 @@ func TestPyCountersOnlyInstrumentedRuns(t *testing.T) {
 		}
 		return os.Getenv(k)
 	}
-	res = runPy(t, off, code)
+	res := runPy(t, off, code)
 	if res.SandboxBytes != 0 || strings.TrimSpace(res.Stdout) != "4096" {
 		t.Errorf("switch off: %+v", res)
 	}
-	res = run(t, e, Request{Language: Shell, Code: "echo __CM_FS__:99 >&2", Timeout: 10 * time.Second})
+	res = run(t, newTestExec(t), Request{Language: Shell, Code: "echo __CM_FS__:99 >&2", Timeout: 10 * time.Second})
 	if res.SandboxBytes != 0 {
 		t.Errorf("shell: %+v", res)
 	}

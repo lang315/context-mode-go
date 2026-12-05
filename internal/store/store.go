@@ -123,6 +123,18 @@ CREATE INDEX session_events_redirect ON session_events(bytes_avoided) WHERE cate
   SELECT sum(t.bytes_kept - t.calls * 30000) FROM tool_stats t
   WHERE t.project = stats_totals.project AND t.bytes_kept > t.calls * 30000), 0));
 UPDATE tool_stats SET bytes_kept = calls * 30000 WHERE bytes_kept > calls * 30000;`,
+	// Rename the old tool rows to the v2 names, summing rows that collide
+	// (upstream surface spec §2.7, Q35).
+	`INSERT INTO tool_stats (server_id, cc_pid, project, tool, calls, bytes_returned, bytes_kept, started_at, window, updated_at, unmeasured_calls)
+SELECT server_id, cc_pid, project,
+  CASE tool WHEN 'ctx_batch_execute' THEN 'ctx_batch' WHEN 'ctx_fetch_and_index' THEN 'ctx_index' ELSE 'ctx_execute' END,
+  calls, bytes_returned, bytes_kept, started_at, window, updated_at, unmeasured_calls
+FROM tool_stats WHERE tool IN ('ctx_batch_execute', 'ctx_fetch_and_index', 'ctx_execute_file')
+ON CONFLICT (server_id, tool, window) DO UPDATE SET
+  calls = calls + excluded.calls, bytes_returned = bytes_returned + excluded.bytes_returned,
+  bytes_kept = bytes_kept + excluded.bytes_kept, unmeasured_calls = unmeasured_calls + excluded.unmeasured_calls,
+  updated_at = max(updated_at, excluded.updated_at);
+DELETE FROM tool_stats WHERE tool IN ('ctx_batch_execute', 'ctx_fetch_and_index', 'ctx_execute_file');`,
 }
 
 // defaultBusyTimeout is how long a statement or the WAL switch waits for

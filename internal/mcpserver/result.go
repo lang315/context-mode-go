@@ -20,13 +20,3 @@ func TextResult(text string, isError bool) *mcp.CallToolResult {
 func ErrorResult(format string, a ...any) *mcp.CallToolResult {
 	return TextResult(fmt.Sprintf(format, a...), true)
 }
-
-// ArgError reports invalid arguments as a tool error the model can read.
-func ArgError(err error) *mcp.CallToolResult {
-	return ErrorResult("Invalid arguments: %v", err)
-}
-
-// KB formats a byte count like TS `(n / 1024).toFixed(1) + "KB"`.
-func KB(n int) string {
-	return fmt.Sprintf("%.1fKB", float64(n)/1024)
-}

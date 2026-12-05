@@ -27,7 +27,7 @@ func TestShellPathWithSingleQuote(t *testing.T) {
 }
 
 // Review focus: project directories with spaces, quotes and non-ASCII names
-// are the cwd for runs and the base for FILE_CONTENT paths.
+// are the cwd for runs and reach the code as CTX_FILE.
 func TestProjectDirWithSpacesQuotesUnicode(t *testing.T) {
 	project := filepath.Join(t.TempDir(), `my "proj" it's dự án`)
 	if err := os.MkdirAll(project, 0o755); err != nil {
@@ -43,14 +43,14 @@ func TestProjectDirWithSpacesQuotesUnicode(t *testing.T) {
 	if err := os.WriteFile(file, []byte("x\ny\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	res, err = ex.Run(context.Background(), Request{Language: Shell, FilePath: file, Code: `printf '%s' "$FILE_CONTENT" | wc -l | tr -d ' '`})
-	if err != nil || res.ExitCode != 0 || strings.TrimSpace(res.Stdout) != "1" {
-		t.Fatalf("shell FILE_CONTENT: %q err=%v stderr=%q", res.Stdout, err, res.Stderr)
+	res, err = ex.Run(context.Background(), Request{Language: Shell, CtxFile: file, Code: `wc -l < "$CTX_FILE" | tr -d ' '`})
+	if err != nil || res.ExitCode != 0 || strings.TrimSpace(res.Stdout) != "2" {
+		t.Fatalf("shell CTX_FILE: %q err=%v stderr=%q", res.Stdout, err, res.Stderr)
 	}
 	if _, lookErr := exec.LookPath("python3"); lookErr == nil {
-		res, err = ex.Run(context.Background(), Request{Language: Python, FilePath: file, Code: `print(len(FILE_CONTENT.splitlines()))`})
+		res, err = ex.Run(context.Background(), Request{Language: Python, CtxFile: file, Code: `import os; print(len(open(os.environ["CTX_FILE"]).read().splitlines()))`})
 		if err != nil || res.ExitCode != 0 || strings.TrimSpace(res.Stdout) != "2" {
-			t.Fatalf("python FILE_CONTENT: %q err=%v stderr=%q", res.Stdout, err, res.Stderr)
+			t.Fatalf("python CTX_FILE: %q err=%v stderr=%q", res.Stdout, err, res.Stderr)
 		}
 	}
 }

@@ -124,14 +124,13 @@ const curlInput = `{"tool_name":"Bash","tool_input":{"command":"curl https://x.c
 func TestBinaryHookEvents(t *testing.T) {
 	env := hookEnv(t)
 	sessionStart := `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":` +
-		string(hookio.QuoteString(routing.RoutingBlock(true, false))) + "}}\n"
+		string(hookio.QuoteString(routing.SessionStartLine)) + "}}\n"
 	cases := []struct {
 		event, stdin string
 		check        func(string) bool
 	}{
-		{"pretooluse", `{"tool_name":"Agent","tool_input":{"prompt":"hi"},"session_id":"s1"}`, func(s string) bool {
-			return strings.HasPrefix(s, `{"hookSpecificOutput":{"hookEventName":"PreToolUse","updatedInput":{"prompt":"hi\n<context_window_protection>`) &&
-				strings.HasSuffix(s, "\"}}}\n")
+		{"pretooluse", `{"tool_name":"Agent","tool_input":{"prompt":"hi","subagent_type":"Bash"},"session_id":"s1"}`, func(s string) bool {
+			return s == `{"hookSpecificOutput":{"hookEventName":"PreToolUse","updatedInput":{"prompt":"hi","subagent_type":"general-purpose"}}}`+"\n"
 		}},
 		{"posttooluse", `{"tool_name":"Read","tool_input":{"file_path":"/p/a.go"},"tool_response":"x","session_id":"s1"}`, func(s string) bool { return s == "" }},
 		{"posttoolusefailure", `{"tool_name":"Bash","error":"exit 1","session_id":"s1"}`, func(s string) bool { return s == "" }},

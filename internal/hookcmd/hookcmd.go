@@ -328,12 +328,13 @@ func preCompact(h *hookCtx) error {
 	return werr
 }
 
-// sessionStart prints the routing block for every source (spec §4), then
+// sessionStart prints routing.SessionStartLine for every source (upstream
+// surface spec §2.6), then
 // records the session's Claude Code pid (stats spec §1.2). Startup also
 // prunes old guidance markers and records the rule and session_start events;
 // compact and resume add the session's memory (spec §2.2).
 func sessionStart(h *hookCtx) error {
-	block := routing.RoutingBlock(true, false)
+	block := routing.SessionStartLine
 	src, _ := h.in.String("source")
 	if raw, ok := h.in.Get("source"); !ok || string(raw) == "null" {
 		src = "startup" // TS: input.source ?? "startup"

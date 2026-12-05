@@ -154,3 +154,108 @@ func TestConcurrentStoresSameFile(t *testing.T) {
 		t.Fatalf("chunks rows = %d", n)
 	}
 }
+
+func TestSourceChunks(t *testing.T) {
+	s := openTest(t)
+	res, err := s.Index("p", "src", []Chunk{{Title: "a", Content: "one"}, {Title: "b", Content: "two"}, {Title: "c", Content: "three"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.SourceChunks(res.SourceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 3 || got[0].Content != "one" || got[1].Title != "b" || got[2].Content != "three" {
+		t.Fatalf("SourceChunks = %+v", got)
+	}
+	if !(got[0].ID < got[1].ID && got[1].ID < got[2].ID) {
+		t.Fatalf("ids not in rowid order: %+v", got)
+	}
+}
+
+func TestRankChunks(t *testing.T) {
+	s := openTest(t)
+	res, err := s.Index("p", "src", []Chunk{{Content: "alpha beta"}, {Content: "gamma"}, {Content: "alpha alpha alpha"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs, _ := s.SourceChunks(res.SourceID)
+	scores, err := s.RankChunks(res.SourceID, "alpha")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(scores) != 2 || scores[cs[0].ID] <= 0 || scores[cs[2].ID] <= 0 {
+		t.Fatalf("scores = %v", scores)
+	}
+	if _, ok := scores[cs[1].ID]; ok {
+		t.Fatal("gamma scored")
+	}
+	if scores, err := s.RankChunks(res.SourceID, ""); err != nil || len(scores) != 0 {
+		t.Fatalf("empty query: %v, %v", scores, err)
+	}
+}
+
+func TestRankChunksAnyWord(t *testing.T) {
+	s := openTest(t)
+	res, _ := s.Index("p", "src", []Chunk{{Content: "needle here"}, {Content: "other text"}})
+	cs, _ := s.SourceChunks(res.SourceID)
+	scores, err := s.RankChunks(res.SourceID, "needle missingword")
+	if err != nil || scores[cs[0].ID] <= 0 {
+		t.Fatalf("scores = %v, %v", scores, err)
+	}
+}
+
+func TestIndexSerial(t *testing.T) {
+	s := openTest(t)
+	if r, err := s.IndexSerial("p", "ctx_batch:", []Chunk{{Content: "x"}}); err != nil || r.Label != "ctx_batch:1" {
+		t.Fatalf("empty: %+v, %v", r, err)
+	}
+	for _, l := range []struct{ p, label string }{{"p", "ctx_batch:7"}, {"q", "ctx_batch:9"}, {"p", "ctx_batch:x"}} {
+		if _, err := s.Index(l.p, l.label, []Chunk{{Content: "x"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if r, err := s.IndexSerial("p", "ctx_batch:", []Chunk{{Content: "x"}}); err != nil || r.Label != "ctx_batch:8" {
+		t.Fatalf("got %+v, %v", r, err)
+	}
+}
+
+// Concurrent batches, from two handles on one file as two serve processes
+// would be, each get their own serial and keep their own chunks.
+func TestIndexSerialConcurrent(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cmgo.db")
+	var stores [2]*Store
+	for i := range stores {
+		st, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { st.Close() })
+		stores[i] = st
+	}
+	results := make([]IndexResult, 8)
+	errs := make([]error, 8)
+	var wg sync.WaitGroup
+	for g := range results {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			results[g], errs[g] = stores[g%2].IndexSerial("p", "ctx_batch:", []Chunk{{Content: fmt.Sprintf("goroutine %d", g)}})
+		}()
+	}
+	wg.Wait()
+	seen := map[string]bool{}
+	for g, r := range results {
+		if errs[g] != nil {
+			t.Fatalf("goroutine %d: %v", g, errs[g])
+		}
+		if seen[r.Label] {
+			t.Errorf("label %s given twice", r.Label)
+		}
+		seen[r.Label] = true
+		cs, err := stores[0].SourceChunks(r.SourceID)
+		if err != nil || len(cs) != 1 || cs[0].Content != fmt.Sprintf("goroutine %d", g) {
+			t.Errorf("goroutine %d (%s): chunks %+v, %v", g, r.Label, cs, err)
+		}
+	}
+}

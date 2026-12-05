@@ -1,20 +1,18 @@
 package mcpserver
 
 import (
-	"context"
-	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
-	"reflect"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
+	"unicode/utf8"
 
+	"github.com/lang315/context-mode-go/internal/hookio"
+	"github.com/lang315/context-mode-go/internal/security"
 	"github.com/lang315/context-mode-go/internal/store"
 )
-
-const shellEcho = "```shell\n%s\n```\n\n"
 
 // writeProjectFile writes body to <project>/name.
 func (h *harness) writeProjectFile(name, body string) {
@@ -24,184 +22,206 @@ func (h *harness) writeProjectFile(name, body string) {
 	}
 }
 
-// checkListedTool asserts tools/list carries name with the given title,
-// description, hand-written schema and the TS #846 annotations.
-func checkListedTool(t *testing.T, name, title, desc, schema string) {
-	t.Helper()
+func TestExecuteReplies(t *testing.T) {
 	h := newHarness(t, nil)
-	res, err := h.Session.ListTools(context.Background(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var want any
-	if err := json.Unmarshal([]byte(schema), &want); err != nil {
-		t.Fatal(err)
-	}
-	for _, tool := range res.Tools {
-		if tool.Name != name {
-			continue
+	for _, c := range []struct {
+		name, args, want string
+		isErr            bool
+	}{
+		{"bare", args("language", "shell", "code", "echo hi"), "hi\n", false},
+		{"empty", args("language", "shell", "code", "true"), "exit 0 · 0 B\n", false},
+		{"fail", args("language", "shell", "code", "echo out; echo err >&2; exit 3"), "exit 3 · 8 B\nout\nerr\n", true},
+		{"soft exit", args("language", "shell", "code", "exit 1"), "exit 1 · 0 B\n", false},
+		{"summary", args("language", "shell", "code", "echo hi", "summary", true), "exit 0 · 3 B\n```shell\necho hi\n```\nhi\n", false},
+		{"timeout", args("language", "shell", "code", "sleep 5", "timeoutMs", 200), "Timed out after 200 ms. Fix: pass background: true.", true},
+		{"held", args("language", "shell", "code", "(sleep 5 &); echo hi"),
+			"hi\n\nnote: the command ended while a background process still held its output; that process was stopped, so output it would write later does not exist.\n", false},
+		{"strict", `{"language":"shell","code":"x","cwd":"/"}`,
+			`ctx_execute: Unknown field "cwd". Fix: use "queries". Correct call: ctx_execute({language:"shell",code:"git log --oneline -5"})`, true},
+	} {
+		got, isErr := h.call("ctx_execute", c.args)
+		if got != c.want || isErr != c.isErr {
+			t.Errorf("%s: got %q (isError %v), want %q (%v)", c.name, got, isErr, c.want, c.isErr)
 		}
-		if !reflect.DeepEqual(tool.InputSchema, want) {
-			t.Errorf("%s schema = %v", name, tool.InputSchema)
-		}
-		if tool.Title != title || tool.Description != desc {
-			t.Errorf("%s title/description mismatch: %q", name, tool.Title)
-		}
-		if a := tool.Annotations; a == nil || a.ReadOnlyHint || a.DestructiveHint == nil || !*a.DestructiveHint || a.OpenWorldHint == nil || !*a.OpenWorldHint {
-			t.Errorf("%s annotations = %+v", name, a)
-		}
-		return
-	}
-	t.Fatalf("%s not listed", name)
-}
-
-func TestToolsListIncludesExecute(t *testing.T) {
-	checkListedTool(t, "ctx_execute", "Run code in a sandbox (executes the supplied code)", executeDesc, executeSchema)
-	if !strings.HasPrefix(executeDesc, "Run code in a sandboxed subprocess. Languages: javascript, typescript, python,") {
-		t.Errorf("executeDesc starts %q", executeDesc[:60])
-	}
-}
-
-func TestExecuteSmallOutputWithEcho(t *testing.T) {
-	h := newHarness(t, nil)
-	text, isErr := h.call("ctx_execute", `{"language":"shell","code":"echo hello","timeout":"2000"}`)
-	if isErr || text != fmt.Sprintf(shellEcho, "echo hello")+"hello\n" {
-		t.Errorf("got %v %q", isErr, text)
-	}
-	text, isErr = h.call("ctx_execute", `{"language":"shell","code":"true"}`)
-	if isErr || text != fmt.Sprintf(shellEcho, "true")+"(no output)" {
-		t.Errorf("empty stdout: got %v %q", isErr, text)
-	}
-}
-
-func TestExecuteSoftFailShellExit1(t *testing.T) {
-	h := newHarness(t, nil)
-	code := "echo found; exit 1"
-	text, isErr := h.call("ctx_execute", `{"language":"shell","code":"`+code+`"}`)
-	if isErr || text != fmt.Sprintf(shellEcho, code)+"found\n" {
-		t.Errorf("got %v %q", isErr, text)
-	}
-}
-
-func TestExecuteNonZeroExit(t *testing.T) {
-	h := newHarness(t, nil)
-	code := "echo out; echo err >&2; exit 3"
-	text, isErr := h.call("ctx_execute", `{"language":"shell","code":"`+code+`"}`)
-	want := fmt.Sprintf(shellEcho, code) + "Exit code: 3\n\nstdout:\nout\n\n\nstderr:\nerr\n"
-	if !isErr || text != want {
-		t.Errorf("got %v %q", isErr, text)
-	}
-}
-
-func TestExecuteTimeoutPartialOutput(t *testing.T) {
-	h := newHarness(t, nil)
-	code := "echo hi; sleep 10"
-	text, isErr := h.call("ctx_execute", `{"language":"shell","code":"`+code+`","timeout":300}`)
-	want := fmt.Sprintf(shellEcho, code) + "hi\n\n_(timed out after 300ms — partial output shown above)_"
-	if isErr || text != want {
-		t.Errorf("got %v %q", isErr, text)
-	}
-}
-
-func TestExecuteTimeoutNoOutput(t *testing.T) {
-	h := newHarness(t, nil)
-	text, isErr := h.call("ctx_execute", `{"language":"shell","code":"sleep 10","timeout":300}`)
-	want := fmt.Sprintf(shellEcho, "sleep 10") + "Execution timed out after 300ms\n\nstderr:\n"
-	if !isErr || text != want {
-		t.Errorf("got %v %q", isErr, text)
 	}
 }
 
 func TestExecuteBackground(t *testing.T) {
 	h := newHarness(t, nil)
-	code := "echo started; sleep 30"
-	text, isErr := h.call("ctx_execute", `{"language":"shell","code":"`+code+`","timeout":300,"background":"true"}`)
-	want := fmt.Sprintf(shellEcho, code) + "started\n\n_(process backgrounded after 300ms — still running)_"
-	if isErr || text != want {
-		t.Errorf("got %v %q", isErr, text)
+	start := time.Now()
+	got, isErr := h.call("ctx_execute", args("language", "shell", "code", "sleep 30", "background", true))
+	h.Deps.Exec.Shutdown()
+	if !regexp.MustCompile(`^started in background, pid [0-9]+$`).MatchString(got) || isErr {
+		t.Fatalf("got %q (isError %v)", got, isErr)
+	}
+	if d := time.Since(start); d > 2*time.Second {
+		t.Fatalf("took %v", d)
 	}
 }
 
-func TestExecuteIntentSearch(t *testing.T) {
+func TestExecuteNoRuntime(t *testing.T) {
+	t.Setenv("PATH", "")
 	h := newHarness(t, nil)
-	out := intentFixture()
-	h.writeProjectFile("build.log", out)
-	text, isErr := h.call("ctx_execute", `{"language":"shell","code":"cat build.log","intent":"disk quota"}`)
-	echo := fmt.Sprintf(shellEcho, "cat build.log")
-	if isErr || !strings.HasPrefix(text, echo) {
-		t.Fatalf("got %v %q", isErr, text)
-	}
-	lines := strings.Split(strings.TrimPrefix(text, echo), "\n")
-	if !regexp.MustCompile(`^Indexed \d+ sections from "execute:shell" into knowledge base\.$`).MatchString(lines[0]) {
-		t.Errorf("line 0 = %q", lines[0])
-	}
-	if !regexp.MustCompile(`^[1-5] sections matched "disk quota" \(201 lines, ` + regexp.QuoteMeta(KB(len(out))) + `\):$`).MatchString(lines[1]) {
-		t.Errorf("line 1 = %q", lines[1])
-	}
-	if !strings.Contains(text, "\n\nSearchable terms: ") {
-		t.Errorf("missing Searchable terms:\n%s", text)
+	got, isErr := h.call("ctx_execute", args("language", "csharp", "code", "x"))
+	if got != "No csharp runtime on PATH. Fix: install it or pick another language." || !isErr {
+		t.Fatalf("got %q (isError %v)", got, isErr)
 	}
 }
 
-// bigMarkdown is > 100KB of Markdown with one rare word per section.
-func bigMarkdown() string {
+func TestExecuteFile(t *testing.T) {
+	h := newHarness(t, nil)
+	h.writeProjectFile("a.txt", "file body\n")
+	got, isErr := h.call("ctx_execute", args("language", "shell", "file", "a.txt", "code", `cat "$CTX_FILE"; echo "${FILE_CONTENT-unset}"`))
+	if got != "file body\nunset\n" || isErr {
+		t.Fatalf("got %q (isError %v)", got, isErr)
+	}
+}
+
+func TestExecuteFileOutside(t *testing.T) {
+	h := newHarness(t, nil)
+	outside := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(h.Project, "link")); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{"../x", "link/x", "/etc/hosts"} {
+		got, isErr := h.call("ctx_execute", args("language", "shell", "file", file, "code", "touch marker"))
+		if !strings.HasPrefix(got, `File access blocked: "`) || !isErr {
+			t.Errorf("%s: got %q (isError %v)", file, got, isErr)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(h.Project, "marker")); err == nil {
+		t.Fatal("code ran for a refused file")
+	}
+}
+
+func TestExecuteFileDenied(t *testing.T) {
+	h := newHarness(t, nil)
+	h.writeSettings("Read(.env)")
+	got, isErr := h.call("ctx_execute", args("language", "shell", "file", "sub/.env", "code", "touch marker"))
+	if got != "File access blocked by security policy: path matches Read deny pattern .env" || !isErr {
+		t.Fatalf("got %q (isError %v)", got, isErr)
+	}
+	if _, err := os.Stat(filepath.Join(h.Project, "marker")); err == nil {
+		t.Fatal("code ran for a denied file")
+	}
+}
+
+func TestExecuteCodeDenied(t *testing.T) {
+	h := newHarness(t, nil)
+	h.writeSettings("Bash(sudo *)")
+	got, isErr := h.call("ctx_execute", args("language", "shell", "code", "touch m; sudo ls"))
+	if got != security.BlockedMessage("Bash(sudo *)") || !isErr {
+		t.Fatalf("got %q (isError %v)", got, isErr)
+	}
+	if _, err := os.Stat(filepath.Join(h.Project, "m")); err == nil {
+		t.Fatal("denied code ran")
+	}
+}
+
+// sourceText joins the stored chunks of a label.
+func (h *harness) sourceText(label string) string {
+	h.t.Helper()
+	src, err := h.Deps.Store.SourceByLabel(h.Deps.Cfg.ProjectKey, label)
+	if err != nil || src == nil {
+		h.t.Fatalf("source %q: %v %v", label, src, err)
+	}
+	cs, err := h.Deps.Store.SourceChunks(src.ID)
+	if err != nil {
+		h.t.Fatal(err)
+	}
 	var b strings.Builder
-	for i := 0; b.Len() <= largeOutputThreshold+1000; i++ {
-		fmt.Fprintf(&b, "## Section %d\n\n%s marker%dword\n\n", i, strings.Repeat("filler text for the section body. ", 30), i)
+	for _, c := range cs {
+		b.WriteString(c.Content)
 	}
 	return b.String()
 }
 
-func TestExecuteLargeOutputIndexed(t *testing.T) {
+func TestExecuteLarge(t *testing.T) {
 	h := newHarness(t, nil)
-	h.writeProjectFile("big.md", bigMarkdown())
-	text, isErr := h.call("ctx_execute", `{"language":"shell","code":"cat big.md"}`)
-	want := regexp.MustCompile(`^` + regexp.QuoteMeta(fmt.Sprintf(shellEcho, "cat big.md")) +
-		`Indexed \d+ sections \(0 with code\) from: execute:shell\nUse ctx_search\(queries: \["\.\.\."\]\) to query this content\. Use source: "execute:shell" to scope results\.$`)
-	if isErr || !want.MatchString(text) {
-		t.Fatalf("got %v %q", isErr, text)
+	got, isErr := h.call("ctx_execute", args("language", "shell", "code", "seq 1 20000"))
+	if isErr || !strings.HasPrefix(got, "exit 0 · 108894 B\n") || !strings.Contains(got, "\n19999\n20000\nctx_search(") || !strings.HasSuffix(got, "\n"+`ctx_search({queries:[""], source:"ctx_execute:seq 1 20000"})`) {
+		t.Fatalf("reply:\n%.200s\n...\n%s", got, got[max(0, len(got)-200):])
 	}
-	hits, err := h.Deps.Store.SearchWithFallback("marker7word", store.SearchOpts{
-		Project: h.Deps.Cfg.ProjectKey, Source: "execute:shell", SourceExact: true, Limit: 3, Mode: "relevance",
-	})
-	if err != nil || len(hits) == 0 || !strings.Contains(hits[0].Content, "marker7word") {
-		t.Fatalf("store search: %v %+v", err, hits)
+	if len(got) > 4096 {
+		t.Fatalf("reply is %d bytes", len(got))
+	}
+	// No intent: every score ties, so the later chunks win (v2 select).
+	if !strings.Contains(got, "\n20000\n") {
+		t.Errorf("tail not shown:\n%s", got[max(0, len(got)-300):])
+	}
+	if text := h.sourceText("ctx_execute:seq 1 20000"); len(text) != 108894 || !strings.HasPrefix(text, "1\n2\n") || !strings.HasSuffix(text, "19999\n20000\n") {
+		t.Fatalf("stored text: %d bytes", len(text))
 	}
 }
 
-func TestExecuteLargeErrorOutputUsesIntentSearch(t *testing.T) {
+// With 4096-byte chunks and a 4096-byte preview only a partial chunk fits, so
+// the needle sits in the last one (v2 behaves the same: a full chunk never
+// fits the preview).
+func TestExecuteIntent(t *testing.T) {
 	h := newHarness(t, nil)
-	h.writeProjectFile("big.md", bigMarkdown())
-	text, isErr := h.call("ctx_execute", `{"language":"shell","code":"cat big.md; exit 2"}`)
-	if !isErr || !regexp.MustCompile(`\n\nIndexed \d+ sections from "execute:shell:error" into knowledge base\.\n`).MatchString(text) {
-		t.Fatalf("got %v %q", isErr, text[:min(len(text), 300)])
+	// 22-byte lines: five 4092-byte chunks, then a small last chunk with the needle.
+	code := `yes filler-line-of-text | head -n 1000; echo needle-xyz; echo tail`
+	got, isErr := h.call("ctx_execute", args("language", "shell", "code", code, "intent", "needle-xyz"))
+	label := execLabel(code)
+	if isErr || !strings.Contains(got, "needle-xyz\n") || !strings.HasSuffix(got, `ctx_search({queries:["needle-xyz"], source:`+string(hookio.QuoteString(label))+`})`) {
+		t.Fatalf("reply:\n%s", got)
 	}
 }
 
-func TestExecuteDenyPolicy(t *testing.T) {
+func TestExecuteLongIntent(t *testing.T) {
 	h := newHarness(t, nil)
-	h.writeSettings("Bash(sudo *)")
-	text, isErr := h.call("ctx_execute", `{"language":"shell","code":"echo ok && sudo ls"}`)
-	if !isErr || text != "Command blocked by security policy: matches deny pattern Bash(sudo *)" {
-		t.Errorf("shell: got %v %q", isErr, text)
-	}
-	text, isErr = h.call("ctx_execute", `{"language":"python","code":"import os\nos.system(\"sudo reboot\")"}`)
-	if !isErr || text != `Command blocked by security policy: embedded shell command "sudo reboot" matches deny pattern Bash(sudo *)` {
-		t.Errorf("python: got %v %q", isErr, text)
+	got, _ := h.call("ctx_execute", args("language", "shell", "code", "seq 1 20000", "intent", strings.Repeat("q", 300)))
+	if !strings.HasSuffix(got, `ctx_search({queries:[...], source:"ctx_execute:seq 1 20000"})`) {
+		t.Fatalf("reply ends %q", got[max(0, len(got)-120):])
 	}
 }
 
-func TestExecuteArgErrors(t *testing.T) {
+func TestExecuteFitEdge(t *testing.T) {
 	h := newHarness(t, nil)
-	for _, args := range []string{
-		`{"language":"cobol","code":"x"}`,
-		`{"code":"echo hi"}`,
-		`{"language":"shell"}`,
-		`{"language":"shell","code":"echo hi","background":"yes"}`,
-		`{"language":"shell","code":"echo hi","timeout":"soon"}`,
-	} {
-		if text, isErr := h.call("ctx_execute", args); !isErr || !strings.HasPrefix(text, "Invalid arguments: ") {
-			t.Errorf("%s: got %v %q", args, isErr, text)
-		}
+	got, _ := h.call("ctx_execute", args("language", "shell", "code", `head -c 16379 /dev/zero | tr '\0' a; echo`))
+	if !strings.HasPrefix(got, "exit 0 · 16380 B\n") || !strings.Contains(got, "\nctx_search({queries:[") {
+		t.Fatalf("reply:\n%.100s ... %s", got, got[max(0, len(got)-120):])
+	}
+}
+
+func TestExecuteCapMultibyte(t *testing.T) {
+	h := newHarness(t, nil)
+	got, _ := h.call("ctx_execute", args("language", "shell", "code", `printf 'é%.0s' $(seq 1 9000)`, "intent", ""))
+	if !utf8.ValidString(got) || len(got) > outputCap || !strings.HasPrefix(got, "exit 0 · 18000 B\n") {
+		t.Fatalf("valid %v, %d bytes: %.60q", utf8.ValidString(got), len(got), got)
+	}
+}
+
+func TestExecLabel(t *testing.T) {
+	if got := execLabel("echo hi\nmore"); got != "ctx_execute:echo hi" {
+		t.Errorf("got %q", got)
+	}
+	if got := execLabel(strings.Repeat("é", 100)); utf8.RuneCountInString(got) != 80 {
+		t.Errorf("got %d code points", utf8.RuneCountInString(got))
+	}
+}
+
+func TestPickChunks(t *testing.T) {
+	cs := []store.StoredChunk{{ID: 1, Content: "aaaa"}, {ID: 2, Content: "bb"}, {ID: 3, Content: "cccccc"}}
+	// Scores: 2 best, then 1; 3 has none. Budget 8: "bb" (2) + 1 + "aaaa" (4) = 7, "cccccc" skipped.
+	text, skipped := pickChunks(cs, map[int64]float64{1: 1, 2: 5}, 8)
+	if text != "aaaa\nbb" || !skipped {
+		t.Errorf("got %q, %v", text, skipped)
+	}
+	// Ties: the later chunk first.
+	if text, skipped := pickChunks(cs, nil, 9); text != "bb\ncccccc" || !skipped {
+		t.Errorf("ties: got %q, %v", text, skipped)
+	}
+	// One trailing newline per chunk is dropped before the join: contiguous
+	// spans join back to the original text, and the cost is the joined bytes.
+	lines := []store.StoredChunk{{ID: 1, Content: "a\nb\n"}, {ID: 2, Content: "c\n"}}
+	if text, skipped := pickChunks(lines, nil, 5); text != "a\nb\nc" || skipped {
+		t.Errorf("lines: got %q, %v", text, skipped)
+	}
+	if text, skipped := pickChunks(cs, nil, 9); text != "bb\ncccccc" || !skipped {
+		t.Errorf("ties: got %q, %v", text, skipped)
+	}
+	if text, skipped := pickChunks(cs, nil, 100); text != "aaaa\nbb\ncccccc" || skipped {
+		t.Errorf("all: got %q, %v", text, skipped)
 	}
 }
