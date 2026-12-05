@@ -40,8 +40,13 @@ type goldenPin struct {
 }
 
 // goldenToolKnown: step ID → pinned Go output for KNOWN-DIFFS.md bug entries.
-// The legacy-query entry was fixed by matching TS; t11 is the spec §3.2 timeline difference.
+// t11 is the spec §3.2 timeline difference; t18 is the strict ctx_search schema.
 var goldenToolKnown = map[string]goldenPin{
+	"t18": {
+		reason:  "upstream surface spec §2.1 (S3): the strict schema refuses the legacy query field",
+		isError: true,
+		goText:  func(string) string { return searchLegacy },
+	},
 	"t11": {
 		reason: "spec §3.2: timeline keeps the newest match, TS the best ranked; all chunks share one indexed_at, so the later chunk wins",
 		goText: func(string) string {

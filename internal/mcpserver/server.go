@@ -25,11 +25,14 @@ type Deps struct {
 }
 
 // New builds the MCP server with all nine tools registered.
+// serverInstructions is cmgo's MCP instructions text (upstream surface spec §2.1).
+const serverInstructions = "cmgo keeps large output out of the conversation. When a step counts, sums, filters or finds something in more than about 20 lines of data (logs, test or build output, big JSON or CSV, long files, web pages), use ctx_execute (file: for one file) or ctx_batch, and print only the answer. A large Bash result is indexed and cut to its head and tail; ctx_search reads the rest. Use normal tools for small output and edits."
+
 func New(d *Deps, version string) *mcp.Server {
 	if d.Now == nil {
 		d.Now = time.Now
 	}
-	s := mcp.NewServer(&mcp.Implementation{Name: "cmgo", Version: version}, nil)
+	s := mcp.NewServer(&mcp.Implementation{Name: "cmgo", Version: version}, &mcp.ServerOptions{Instructions: serverInstructions})
 	registerExecute(s, d)
 	registerBatch(s, d)
 	registerSearch(s, d)

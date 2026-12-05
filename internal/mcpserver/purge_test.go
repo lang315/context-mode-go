@@ -1,56 +1,79 @@
 package mcpserver
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/lang315/context-mode-go/internal/store"
 )
 
-const (
-	purgeCancelled = "Purge cancelled. Pass confirm: true to proceed."
-	purgeAmbiguous = "Ambiguous purge: sessionId implies scope:'session', cannot combine with scope:'project'. " +
-		"Use scope:'project' WITHOUT sessionId for the legacy whole-project wipe."
-	purgeProjectMsg = "Purged: knowledge base (FTS5), session events, session stats. All session data for this project has been permanently deleted."
-)
+const purgeCancelled = "Purge cancelled. Pass confirm: true to proceed."
 
-func TestPurgeArgumentChecks(t *testing.T) {
+func purgeSummary(rows int64, scope string) string {
+	return "ctx_purge: deleted " + strconv.FormatInt(rows, 10) + " rows (scope: " + scope + "). This cannot be undone."
+}
+
+func TestPurgeNoScope(t *testing.T) {
 	h := newHarness(t, nil)
-	h.events("s1", "", store.Event{Type: "decision", Category: "decision", Priority: 2, Data: "kept"})
-	cases := []struct {
-		args, want string
-		isErr      bool
-	}{
-		{`{}`, purgeCancelled, false},
-		{`{"confirm": false}`, purgeCancelled, false},
-		{`{"confirm": "false", "sessionId": "s1"}`, purgeCancelled, false},
-		// The ambiguity check runs before the confirm check (S:4510).
-		{`{"confirm": false, "sessionId": "s1", "scope": "project"}`, purgeAmbiguous, true},
-		{`{"confirm": true, "scope": "session"}`, "purgeSession: scope:'session' requires sessionId. Pass scope:'project' for the legacy whole-project wipe.", true},
-		{`{"confirm": "yes"}`, "Invalid arguments: confirm: expected boolean", true},
-		{`{"confirm": true, "scope": "all"}`, `Invalid arguments: scope: expected "session" or "project"`, true},
-	}
-	for _, c := range cases {
-		if out, isErr := h.call("ctx_purge", c.args); out != c.want || isErr != c.isErr {
-			t.Errorf("%s: isErr=%v %q", c.args, isErr, out)
+	for _, raw := range []string{`{"confirm":true}`, `{"confirm":true,"project":false}`, `{}`} {
+		if out, isErr := h.call("ctx_purge", raw); !isErr || out != "ctx_purge: pick one scope — session or project." {
+			t.Errorf("%s: isErr=%v %q", raw, isErr, out)
 		}
-	}
-	if evs, _ := h.Deps.Store.SessionEvents("s1"); len(evs) != 1 {
-		t.Fatalf("events were deleted: %d left", len(evs))
 	}
 }
 
-func TestPurgeSessionRoundTrip(t *testing.T) {
+func TestPurgeManyScopes(t *testing.T) {
 	h := newHarness(t, nil)
-	h.events("s1", "", store.Event{Type: "decision", Category: "decision", Priority: 2, Data: "gizmo one"})
+	if out, isErr := h.call("ctx_purge", `{"confirm":true,"session":"s","project":true}`); !isErr || out != "ctx_purge: pick only one scope — session or project." {
+		t.Fatalf("isErr=%v %q", isErr, out)
+	}
+}
+
+func TestPurgeCancel(t *testing.T) {
+	h := newHarness(t, nil)
+	h.events("s", "", store.Event{Type: "decision", Category: "decision", Priority: 2, Data: "kept"})
+	for _, raw := range []string{`{"project":true}`, `{"session":"s","confirm":false}`} {
+		if out, isErr := h.call("ctx_purge", raw); isErr || out != purgeCancelled {
+			t.Errorf("%s: isErr=%v %q", raw, isErr, out)
+		}
+	}
+	if evs, _ := h.Deps.Store.SessionEvents("s"); len(evs) != 1 {
+		t.Fatalf("events deleted: %d left", len(evs))
+	}
+}
+
+func TestPurgeStrict(t *testing.T) {
+	h := newHarness(t, nil)
+	for raw, want := range map[string]string{
+		`{"confirm":"yes","project":true}`:   `ctx_purge: confirm: Invalid input: expected boolean, received string. Correct call: ctx_purge({project:true,confirm:true})`,
+		`{"confirm":true,"scope":"project"}`: `ctx_purge: Unknown field "scope". Fix: use "queries". Correct call: ctx_purge({project:true,confirm:true})`,
+	} {
+		if out, isErr := h.call("ctx_purge", raw); !isErr || out != want {
+			t.Errorf("%s: isErr=%v %q", raw, isErr, out)
+		}
+	}
+}
+
+func TestPurgeSession(t *testing.T) {
+	h := newHarness(t, nil)
+	h.events("s", "", store.Event{Type: "decision", Category: "decision", Priority: 2, Data: "gizmo one"},
+		store.Event{Type: "decision", Category: "decision", Priority: 2, Data: "gizmo uno"})
 	h.events("s2", "", store.Event{Type: "decision", Category: "decision", Priority: 2, Data: "gizmo two"})
 	h.index("notes", store.Chunk{Title: "Alpha", Content: "gizmo text"})
 
-	if out, isErr := h.call("ctx_purge", `{"confirm": true, "sessionId": "s1"}`); isErr ||
-		out != "Purged session s1: session events. Other sessions and project-wide stats preserved." {
-		t.Fatalf("isErr=%v %q", isErr, out)
+	// The reply's count is PurgeSession's: measure it on a copy of the same data.
+	ref := newHarness(t, nil)
+	ref.events("s", "", store.Event{Type: "decision", Category: "decision", Priority: 2, Data: "gizmo one"},
+		store.Event{Type: "decision", Category: "decision", Priority: 2, Data: "gizmo uno"})
+	rows, err := ref.Deps.Store.PurgeSession("s", ref.Deps.Cfg.ProjectKey)
+	if err != nil || rows == 0 {
+		t.Fatal(rows, err)
 	}
-	if out, _ := h.call("ctx_purge", `{"confirm": "true", "scope": "session", "sessionId": "s1"}`); out != "Purged session s1: no matching rows. Other sessions and project-wide stats preserved." {
+	if out, isErr := h.call("ctx_purge", `{"confirm":true,"session":"s"}`); isErr || out != purgeSummary(rows, "session") {
+		t.Fatalf("isErr=%v %q, want %q", isErr, out, purgeSummary(rows, "session"))
+	}
+	if out, _ := h.call("ctx_purge", `{"confirm":true,"session":"s"}`); out != purgeSummary(0, "session") {
 		t.Fatalf("second purge: %q", out)
 	}
 	out, _ := h.call("ctx_search", `{"queries": ["gizmo"], "sort": "timeline"}`)
@@ -59,76 +82,41 @@ func TestPurgeSessionRoundTrip(t *testing.T) {
 	}
 }
 
-func TestPurgeProjectRoundTrip(t *testing.T) {
-	for _, args := range []string{`{"confirm": true}`, `{"confirm": true, "scope": "project"}`} {
-		h := newHarness(t, nil)
-		other := "/other/project"
+func TestPurgeProject(t *testing.T) {
+	seed := func(h *harness) {
 		h.index("notes", store.Chunk{Title: "Alpha", Content: "gizmo text"})
 		h.events("s1", "", store.Event{Type: "decision", Category: "decision", Priority: 2, Data: "gizmo one"})
-		if _, err := h.Deps.Store.Index(other, "notes", []store.Chunk{{Title: "B", Content: "gizmo elsewhere"}}); err != nil {
+		if err := h.Deps.Store.AddToolStat("srv", 1, h.Deps.Cfg.ProjectKey, "2026-10-21 08:00:00", "ctx_execute", 5, 50); err != nil {
 			t.Fatal(err)
 		}
-		h.events("s9", other, store.Event{Type: "decision", Category: "decision", Priority: 2, Data: "gizmo foreign"})
-
-		if out, isErr := h.call("ctx_purge", args); isErr || out != purgeProjectMsg {
-			t.Fatalf("%s: isErr=%v %q", args, isErr, out)
-		}
-		if out, isErr := h.call("ctx_search", `{"queries": ["gizmo"]}`); !isErr || out != emptyKBMessage {
-			t.Fatalf("%s: KB not empty: %q", args, out)
-		}
-		if out, _ := h.call("ctx_search", `{"queries": ["gizmo"], "sort": "timeline"}`); !strings.HasPrefix(out, "## gizmo\nNo results found.") {
-			t.Fatalf("%s: timeline after purge:\n%s", args, out)
-		}
-		if n, _ := h.Deps.Store.ChunkCount(other); n != 1 {
-			t.Fatalf("%s: other project chunks = %d", args, n)
-		}
-		if evs, _ := h.Deps.Store.SessionEvents("s9"); len(evs) != 1 {
-			t.Fatalf("%s: other project events = %d", args, len(evs))
-		}
 	}
-}
+	ref := newHarness(t, nil)
+	seed(ref)
+	a, b, c, err := ref.Deps.Store.PurgeProject(ref.Deps.Cfg.ProjectKey)
+	if err != nil || a == 0 || b == 0 || c == 0 {
+		t.Fatal(a, b, c, err)
+	}
 
-// A purge that matched nothing must not claim a permanent deletion.
-func TestPurgeProjectNothingToPurge(t *testing.T) {
 	h := newHarness(t, nil)
-	want := "Nothing to purge for this project (" + h.Deps.Cfg.ProjectKey + ")."
-	if out, isErr := h.call("ctx_purge", `{"confirm": true}`); isErr || out != want {
-		t.Fatalf("isErr=%v %q, want %q", isErr, out, want)
-	}
-	// Only another project has data: still nothing for this one.
-	if _, err := h.Deps.Store.Index("/other/project", "notes", []store.Chunk{{Title: "B", Content: "elsewhere"}}); err != nil {
+	seed(h)
+	other := "/other/project"
+	if _, err := h.Deps.Store.Index(other, "notes", []store.Chunk{{Title: "B", Content: "gizmo elsewhere"}}); err != nil {
 		t.Fatal(err)
 	}
-	if out, _ := h.call("ctx_purge", `{"confirm": true, "scope": "project"}`); out != want {
-		t.Fatalf("other project only: %q", out)
+	h.events("s9", other, store.Event{Type: "decision", Category: "decision", Priority: 2, Data: "gizmo foreign"})
+	if out, isErr := h.call("ctx_purge", `{"project":true,"confirm":true}`); isErr || out != purgeSummary(a+b+c, "project") {
+		t.Fatalf("isErr=%v %q, want %q", isErr, out, purgeSummary(a+b+c, "project"))
 	}
-	// Data present: the old message.
-	h.index("notes", store.Chunk{Title: "Alpha", Content: "gizmo text"})
-	if out, _ := h.call("ctx_purge", `{"confirm": true}`); out != purgeProjectMsg {
-		t.Fatalf("with data: %q", out)
+	if out, isErr := h.call("ctx_search", `{"queries": ["gizmo"]}`); !isErr || out != emptyKBMessage {
+		t.Fatalf("KB not empty: %q", out)
 	}
-}
-
-// A project with only stats rows (no sources, no sessions) still has data to
-// purge; "Nothing to purge" is for a project with none of the three.
-func TestPurgeProjectStatsOnly(t *testing.T) {
-	h := newHarness(t, nil)
-	project := h.Deps.Cfg.ProjectKey
-	if err := h.Deps.Store.AddToolStat("srv", 1, project, "2026-10-21 08:00:00", "ctx_execute", 5, 50); err != nil {
-		t.Fatal(err)
+	if n, _ := h.Deps.Store.ChunkCount(other); n != 1 {
+		t.Fatalf("other project chunks = %d", n)
 	}
-	if err := h.Deps.Store.AddToolStat("srv-other", 1, "/other/project", "2026-10-21 08:00:00", "ctx_execute", 5, 50); err != nil {
-		t.Fatal(err)
+	if evs, _ := h.Deps.Store.SessionEvents("s9"); len(evs) != 1 {
+		t.Fatalf("other project events = %d", len(evs))
 	}
-	if out, isErr := h.call("ctx_purge", `{"confirm": true}`); isErr || out != purgeProjectMsg {
-		t.Fatalf("stats only: isErr=%v %q, want the purge message", isErr, out)
-	}
-	snap, err := h.Deps.Store.Stats(store.StatsQuery{ServerID: "srv", Project: project})
-	if err != nil || len(snap.Tools) != 0 || snap.LifetimeKept != 50 { // only /other/project's 50 remains
-		t.Fatalf("after purge: tools %+v lifetime %d, %v", snap.Tools, snap.LifetimeKept, err)
-	}
-	// Nothing left: now it says so.
-	if out, _ := h.call("ctx_purge", `{"confirm": true}`); out != "Nothing to purge for this project ("+project+")." {
+	if out, _ := h.call("ctx_purge", `{"project":true,"confirm":true}`); out != purgeSummary(0, "project") {
 		t.Fatalf("second purge: %q", out)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/lang315/context-mode-go/internal/store"
 )
@@ -42,8 +43,12 @@ func TestSearchEmptyKnowledgeBase(t *testing.T) {
 func TestSearchMissingQuery(t *testing.T) {
 	h := newHarness(t, nil)
 	h.index("notes", store.Chunk{Title: "Alpha", Content: "gizmo text"})
-	for _, args := range []string{`{}`, `{"queries": []}`, `{"query": ""}`} {
-		if out, isErr := h.call("ctx_search", args); !isErr || out != "Error: provide query or queries." {
+	for args, want := range map[string]string{
+		`{}`:              searchMissing,
+		`{"queries": []}`: "Error: provide query or queries.",
+		`{"query": ""}`:   searchLegacy,
+	} {
+		if out, isErr := h.call("ctx_search", args); !isErr || out != want {
 			t.Fatalf("%s: got isErr=%v %q", args, isErr, out)
 		}
 	}
@@ -71,13 +76,18 @@ func TestSearchOutputFormat(t *testing.T) {
 	}
 }
 
-// TS parity (golden t18/t19): the legacy `query` field is stripped by the TS
-// zod schema, so it is rejected and does not count against the flood guard.
+const (
+	searchMissing = `ctx_search: queries: missing. Correct call: ctx_search({queries:["auth middleware"]})`
+	searchLegacy  = `ctx_search: queries: Invalid input: expected array, received undefined; Unknown field "query". Fix: use "queries". Correct call: ctx_search({queries:["auth middleware"]})`
+)
+
+// The legacy `query` field is refused by the strict schema (golden t18, KNOWN-DIFFS
+// search:strict-schema) and does not count against the flood guard.
 func TestSearchIgnoresLegacyQueryParam(t *testing.T) {
 	h := newHarness(t, nil)
 	h.index("notes", store.Chunk{Title: "Alpha", Content: "gizmo text"})
 	out, isErr := h.call("ctx_search", `{"query": "gizmo"}`)
-	if !isErr || out != "Error: provide query or queries." {
+	if !isErr || out != searchLegacy {
 		t.Fatalf("legacy query should be rejected, got isError=%v:\n%s", isErr, out)
 	}
 	if out, _ := h.call("ctx_search", `{"queries": ["gizmo"]}`); !strings.Contains(out, "call #1/8") {
@@ -90,7 +100,7 @@ func TestSearchLimitCapping(t *testing.T) {
 	for i := range 5 {
 		h.index(fmt.Sprintf("doc-%d", i), store.Chunk{Title: fmt.Sprintf("Doc %d", i), Content: fmt.Sprintf("widget number %d", i)})
 	}
-	out, _ := h.call("ctx_search", `{"queries": ["widget"], "limit": "5"}`)
+	out, _ := h.call("ctx_search", `{"queries": ["widget"], "limit": 5}`)
 	if n := strings.Count(out, "--- [current-session"); n != 2 {
 		t.Fatalf("limit 5 should be capped to 2 results, got %d:\n%s", n, out)
 	}
@@ -98,7 +108,7 @@ func TestSearchLimitCapping(t *testing.T) {
 	if n := strings.Count(out, "--- [current-session"); n != 1 {
 		t.Fatalf("limit 1: got %d results", n)
 	}
-	if out, isErr := h.call("ctx_search", `{"queries": ["widget"], "limit": "lots"}`); !isErr || !strings.HasPrefix(out, "Invalid arguments: limit:") {
+	if out, isErr := h.call("ctx_search", `{"queries": ["widget"], "limit": "lots"}`); !isErr || !strings.HasPrefix(out, "ctx_search: limit: Invalid input: expected number, received string.") {
 		t.Fatalf("bad limit: isErr=%v %q", isErr, out)
 	}
 }
@@ -161,7 +171,7 @@ func TestSearchSourceAndContentTypeFilters(t *testing.T) {
 	if strings.Count(out, "--- [") != 1 || !strings.Contains(out, "### A code\n") {
 		t.Fatalf("contentType filter:\n%s", out)
 	}
-	if out, isErr := h.call("ctx_search", `{"queries": ["shared"], "contentType": "binary"}`); !isErr || out != `Invalid arguments: contentType: expected "code" or "prose"` {
+	if out, isErr := h.call("ctx_search", `{"queries": ["shared"], "contentType": "binary"}`); !isErr || out != `ctx_search: contentType: Invalid option: expected one of "code"|"prose". Correct call: ctx_search({queries:["auth middleware"]})` {
 		t.Fatalf("bad contentType: %q", out)
 	}
 }
@@ -203,23 +213,25 @@ func TestSearchOutputCap(t *testing.T) {
 	if isErr {
 		t.Fatalf("unexpected error: %s", out)
 	}
-	sections := strings.Split(strings.Split(out, "\n\n> Throttle:")[0], "\n\n---\n\n")
-	answered, capped := 0, 0
-	for _, s := range sections {
-		switch {
-		case s == "## capterm\n(output cap reached)\n":
-			capped++
-		case strings.HasPrefix(s, "## capterm\n\n--- [current-session"):
-			if capped > 0 {
-				t.Fatal("a result section followed a capped one")
-			}
-			answered++
-		default:
-			t.Fatalf("unexpected section %q", s)
-		}
+	// The 16 KB reply cap (upstream surface spec §2.1, S5) cuts before the 40 KB section cap.
+	if len(out) > outputCap || !utf8.ValidString(out) || !strings.HasPrefix(out, "## capterm\n\n--- [current-session") {
+		t.Fatalf("len %d, valid %v, head %q", len(out), utf8.ValidString(out), out[:min(60, len(out))])
 	}
-	// Each answered section is two ~1.5K snippets; the cap is checked before a query runs.
-	if answered+capped != 20 || capped == 0 || answered < 12 {
-		t.Fatalf("answered=%d capped=%d", answered, capped)
+	if n := strings.Count(out, "## capterm\n\n--- [current-session"); n < 4 || len(out) < outputCap-4096 {
+		t.Fatalf("answered %d sections in %d B", n, len(out))
+	}
+}
+
+func TestSearchStrict(t *testing.T) {
+	h := newHarness(t, nil)
+	h.index("notes", store.Chunk{Title: "Alpha", Content: "gizmo text"})
+	for raw, want := range map[string]string{
+		`{"queries":"x"}`:                   `ctx_search: queries: Invalid input: expected array, received string. Correct call: ctx_search({queries:["auth middleware"]})`,
+		`{"queries":["x"],"limit":0}`:       `ctx_search: limit: Too small: expected number to be >0. Correct call: ctx_search({queries:["auth middleware"]})`,
+		`{"queries":["x"],"sort":"newest"}`: `ctx_search: sort: Invalid option: expected one of "relevance"|"timeline". Correct call: ctx_search({queries:["auth middleware"]})`,
+	} {
+		if out, isErr := h.call("ctx_search", raw); !isErr || out != want {
+			t.Errorf("%s: isErr=%v %q", raw, isErr, out)
+		}
 	}
 }
