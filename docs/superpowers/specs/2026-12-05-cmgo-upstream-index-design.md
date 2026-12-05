@@ -189,6 +189,7 @@ The `V2-KNOWN-DIFFS.md` row `unknown-no-sources` is removed, and `q-unknown-empt
   - A project dir spelled in mixed case gives labels and `<root>` in that spelling.
   - Host roots, with an in-memory go-sdk client that has a roots handler: an outside path in a host root is indexed (the client retries once); an outside path not in any host root gives `OUTSIDE_ROOT` with no second ask; a path inside root 1 asks nothing.
   - A client without `roots` gets `OUTSIDE_ROOT` and no `InputRequests`.
+  - A handler called with no session (the golden tests call `indexTool` and `executeTool` with raw args) gives `OUTSIDE_ROOT`, with no ask and no nil dereference.
   - `tool_stats` counts one call for a two-round call.
   - Scratchpad found for the current session, and refused when a step is a symlink, not owned by this uid, or belongs to another session.
 - `ctx_execute` `file` gives the same results through the shared check.
