@@ -45,7 +45,7 @@
 
 ## Decisions this plan takes where the spec is silent
 
-These need the owner's yes before the hand-off.
+The owner approved all eight on 2026-12-05 (Q76-Q83).
 
 1. **The answer lookup with several questions.** Rule 1 looks up each question's answer as follows:
    - With one question: `answerText(resp, question)` as today, including its "all answers joined" fallback.
@@ -378,7 +378,7 @@ These need the owner's yes before the hand-off.
 ### Task 7: Docs and the final evidence
 
 **Files:**
-- Modify: `CLAUDE.md` (only after the owner's yes, decision 8), `README.md:94-99`, `internal/install/skills/ctx-search/SKILL.md`, `testdata/golden/V2-KNOWN-DIFFS.md` (check)
+- Modify: `CLAUDE.md` (approved, decision 8), `README.md:94-99`, `internal/install/skills/ctx-search/SKILL.md`, `testdata/golden/V2-KNOWN-DIFFS.md` (check)
 
 - [ ] **Step 1: `CLAUDE.md` edits.**
   - In *Data flow, MCP tools*, add `ctx_resume`: the state block on demand, or one event by `seq`.
