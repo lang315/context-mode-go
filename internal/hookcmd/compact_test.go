@@ -87,7 +87,7 @@ func TestHookPostToolUseBashCompact(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	hits, err := st.SearchWithFallback("zebra", store.SearchOpts{Project: config.NormalizeProject(env["CLAUDE_PROJECT_DIR"]), Source: "bash:tu1", SourceExact: true})
+	hits, err := st.SearchWithFallback("zebra", store.SearchOpts{Project: config.Resolve(env["CLAUDE_PROJECT_DIR"]).Key, Source: "bash:tu1", SourceExact: true})
 	if err != nil || len(hits) == 0 || !strings.Contains(hits[0].Content, "zebra-marker-77") {
 		t.Fatalf("search = %+v, %v", hits, err)
 	}
