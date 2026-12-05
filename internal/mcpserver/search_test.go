@@ -337,6 +337,26 @@ func TestSearchSessionEvents(t *testing.T) {
 	wantReply(t, h, `{"queries":["keep"],"source":"session-events"}`, "Query \"keep\":\ndecision #3: keep\nmore", false)
 }
 
+// PR 4 spec §8: scope:"session" narrows session events to this session.
+func TestSearchSessionEventsScope(t *testing.T) {
+	h := searchHarness(t)
+	h.events("s1", "", store.Event{Type: "t", Category: "error", Priority: 2, Data: "boom mine"})
+	h.events("s2", "", store.Event{Type: "t", Category: "error", Priority: 2, Data: "boom theirs"})
+	out, _ := h.call("ctx_search", `{"queries":["boom"],"source":"session-events","scope":"session"}`)
+	if !strings.Contains(out, "boom mine") || strings.Contains(out, "boom theirs") {
+		t.Fatalf("scope session:\n%s", out)
+	}
+	out, _ = h.call("ctx_search", `{"queries":["boom"],"source":"session-events"}`)
+	if !strings.Contains(out, "boom mine") || !strings.Contains(out, "boom theirs") {
+		t.Fatalf("default scope:\n%s", out)
+	}
+	h.Deps.Session = func() string { return "" }
+	out, _ = h.call("ctx_search", `{"queries":["boom"],"source":"session-events","scope":"session"}`)
+	if strings.Contains(out, "boom mine") || strings.Contains(out, "boom theirs") {
+		t.Fatalf("no session id:\n%s", out)
+	}
+}
+
 func TestSearchStrict2b(t *testing.T) {
 	h := searchHarness(t)
 	wantReply(t, h, `{"queries":["a"],"limit":3}`, `ctx_search: Unknown field "limit". Fix: use "queries". Correct call: ctx_search({queries:["auth middleware"]})`, true)

@@ -22,6 +22,13 @@ project and replays each case on a fresh DB, with its rows in `v2IndexKnown`
 (none today). The harness client declares roots with an empty list, so an
 outside path asks once and then gets `OUTSIDE_ROOT`.
 
+`v2-state.json` is the state set: v2's `renderState` on journal rows, with
+no DB (PR 4 spec §9). `TestGoldenV2State` in `internal/state/golden_test.go`
+maps each row to a cmgo event or source (prompt to `user_prompt`, edit to
+`file_edit`, decision to `decision_question`, a failed cmd to `error_tool`,
+index to a source with the row's seq as its id), renders with v2's `more:`
+tail, and holds its rows in `v2StateKnown`.
+
 The goldens cover only replies that depend on neither ranking nor chunking.
 Ranking-dependent bodies (the execute preview, batch sections, search hits)
 are unit-tested against cmgo's engine until PR 6.
@@ -31,3 +38,5 @@ are unit-tested against cmgo's engine until PR 6.
 | batch-label | `b-footer` | `source:"ctx_batch:1:1"` becomes `source:"ctx_batch:1"` | Spec §7: a batch source is labelled `ctx_batch:<serial>`. cmgo has no turn counter, so it drops v2's `<turn>:` part. |
 | batch-exit-chunks | `b-exit` | Not compared; `TestBatchReplies` ("exit line") pins `exit 4\n## a\na` | v2 indexes both command outputs as one chunk, so its section also shows the second block's `$ exit 4` marker. cmgo chunks each block on its own (`ChunkSpans`), so the hit is the first block only. A chunking difference (spec §4), compared again when PR 6 ports v2's chunker. |
 | handle-escape | none (hook output) | Note only: `h-line` compares `compact.HandleLine` and matches | cmgo's posttooluse Bash compaction prints the handle line and then ` Verbatim: re-run the command with "# cmgo:full" at the end.` v2 has no verbatim re-run marker. |
+| state:error-line | `formats` | `error #6 Bash: Bash:npm test` becomes `error #6: Bash:npm test` | PR 4 spec §3.1: cmgo's `error_tool` event has no tool name, so its line is `error #<id>: <first line>`. |
+| state:source-line | `formats` | `indexed docs-a` becomes `source s2: docs-a` | Q57: cmgo lists the session's sources by handle, `source s<base36 id>: <label>`; it has no `index` journal rows. |

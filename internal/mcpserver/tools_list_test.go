@@ -35,7 +35,7 @@ func TestToolsList(t *testing.T) {
 		t.Errorf("descriptions total %d B", total)
 	}
 	// The SDK lists tools sorted by name; spec §2.1's order is the registration order in New.
-	want := []string{"ctx_execute", "ctx_batch", "ctx_search", "ctx_index", "ctx_purge", "ctx_stats", "ctx_doctor", "ctx_upgrade"}
+	want := []string{"ctx_execute", "ctx_batch", "ctx_search", "ctx_index", "ctx_resume", "ctx_purge", "ctx_stats", "ctx_doctor", "ctx_upgrade"}
 	sorted := slices.Sorted(slices.Values(want))
 	if !slices.Equal(names, sorted) {
 		t.Fatalf("tools = %v, want %v", names, sorted)

@@ -8,27 +8,59 @@ import (
 	"github.com/lang315/context-mode-go/internal/store"
 )
 
-// decisionEvents ports extractDecision (X:1096-1152): the first question and
-// its answer from the response's answers map.
+// decisionEvents is v2's rule 1 (PR 4 spec §6): one decision_question event
+// per question of tool_input.questions, in order, whose answer is not empty.
+// With one question its answer is answerText (with the joined fallback);
+// with more, only answers[question] counts, so unmatched questions do not all
+// get the same joined answer (PR 4 plan decision 1).
 func decisionEvents(c call) []store.Event {
 	if c.tool != "AskUserQuestion" {
 		return nil
 	}
-	question := ""
+	var questions []string
 	if raw, ok := c.input.Get("questions"); ok {
 		var qs []json.RawMessage
-		if json.Unmarshal(raw, &qs) == nil && len(qs) > 0 {
-			if q, err := hookio.ParseObject(qs[0]); err == nil {
-				question = inputString(q, "question", "")
+		if json.Unmarshal(raw, &qs) == nil {
+			for _, raw := range qs {
+				if q, err := hookio.ParseObject(raw); err == nil {
+					questions = append(questions, inputString(q, "question", ""))
+				}
 			}
 		}
 	}
-	answer := answerText(c.resp, question)
-	data := "answer: " + answer
-	if question != "" {
-		data = "Q: " + question + " → A: " + answer
+	var out []store.Event
+	for _, q := range questions {
+		if q == "" {
+			continue
+		}
+		answer := ""
+		if len(questions) == 1 {
+			answer = answerText(c.resp, q)
+		} else {
+			answer = answerFor(c.resp, q)
+		}
+		if answer != "" {
+			out = append(out, ev("decision_question", "decision", 2, "Q: "+q+" → A: "+answer))
+		}
 	}
-	return []store.Event{ev("decision_question", "decision", 2, data)}
+	return out
+}
+
+// answerFor is answers[question] only, "" when the response has no such key.
+func answerFor(resp, question string) string {
+	top, err := hookio.ParseObject([]byte(resp))
+	if err != nil {
+		return ""
+	}
+	answers, ok := top.Object("answers")
+	if !ok {
+		return ""
+	}
+	v, ok := answers.Get(question)
+	if !ok {
+		return ""
+	}
+	return answerValue(v)
 }
 
 // answerText is the answer to question, else every non-empty answer joined

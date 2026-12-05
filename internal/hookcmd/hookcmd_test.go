@@ -11,14 +11,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lang315/context-mode-go/internal/config"
 	"github.com/lang315/context-mode-go/internal/hookio"
-	"github.com/lang315/context-mode-go/internal/memory"
 	"github.com/lang315/context-mode-go/internal/routing"
+	"github.com/lang315/context-mode-go/internal/state"
 	"github.com/lang315/context-mode-go/internal/store"
 )
 
 // hookEnv is a temp HOME, CMGO_DIR and project dir, never the real ones.
-func hookEnv(t *testing.T) map[string]string {
+func hookEnv(t testing.TB) map[string]string {
 	t.Helper()
 	root := t.TempDir()
 	project := filepath.Join(root, "project")
@@ -228,19 +229,13 @@ func sessionStartOut(extra string) string {
 }
 
 // SessionStart prints one line in place of the routing block (upstream surface
-// spec §2.6); compact keeps the directive after it.
+// spec §2.6).
 func TestSessionStartLine(t *testing.T) {
 	const line = "cmgo: for large output use mcp__cmgo__ctx_execute, mcp__cmgo__ctx_batch and mcp__cmgo__ctx_search (load them with ToolSearch)."
 	env := hookEnv(t)
 	want := `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":` + string(hookio.QuoteString(line)) + "}}\n"
 	if out := callHook(t, env, "sessionstart", `{"session_id":"s0","source":"startup"}`); out != want {
 		t.Fatalf("startup: got %q", out)
-	}
-	evs := seedSession(t, env)
-	out := callHook(t, env, "sessionstart", `{"session_id":"s1","source":"compact"}`)
-	head := string(hookio.QuoteString(line + memory.Directive("compact", evs, 10)))
-	if !strings.Contains(out, `"additionalContext":`+strings.TrimSuffix(head, `"`)) { // the auto-memory injection follows
-		t.Fatalf("compact: got %q", out)
 	}
 }
 
@@ -319,18 +314,42 @@ func seedSession(t *testing.T, env map[string]string) []store.StoredEvent {
 	return evs
 }
 
-// Spec §2.2: compact adds the directive and auto-injection and records
-// resume_completed and session_start.
+// projectKey is the store project of env's hooks.
+func projectKey(t *testing.T, env map[string]string) string {
+	t.Helper()
+	cfg, err := config.Load(func(k string) string { return env[k] }, os.Getwd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cfg.ProjectKey
+}
+
+// stateBlock is the block SessionStart compact prints for sid, read now.
+func stateBlock(t *testing.T, env map[string]string, sid string) string {
+	t.Helper()
+	st, err := store.Open(filepath.Join(env["CMGO_DIR"], "cmgo.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	in, err := st.StateInput(projectKey(t, env), sid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return state.Render(in, "mcp__cmgo__", state.CmgoMoreTail)
+}
+
+// PR 4 spec §4: compact adds the state block and records resume_completed
+// and session_start.
 func TestHookSessionStartCompact(t *testing.T) {
 	env := hookEnv(t)
-	evs := seedSession(t, env)
-	ai := memory.AutoInjection(evs)
-	if ai == "" {
-		t.Fatal("seed events give no auto-injection")
+	seedSession(t, env)
+	block := stateBlock(t, env, "s1")
+	if !strings.Contains(block, "\nnow: fix the login bug\n") {
+		t.Fatalf("block:\n%s", block)
 	}
-	want := sessionStartOut(memory.Directive("compact", evs, 10) + "\n\n" + ai)
-	if out := callHook(t, env, "sessionstart", `{"session_id":"s1","source":"compact"}`); out != want {
-		t.Fatalf("got %q\nwant %q", out, want)
+	if out := callHook(t, env, "sessionstart", `{"session_id":"s1","source":"compact"}`); out != sessionStartOut("\n"+block) {
+		t.Fatalf("got %q\nwant %q", out, sessionStartOut("\n"+block))
 	}
 	rows := eventRows(t, env, "s1")
 	assertRows(t, rows[3:],
@@ -341,19 +360,63 @@ func TestHookSessionStartCompact(t *testing.T) {
 	}
 }
 
+// Q75: no event and no source prints the line only and writes no
+// resume_completed row. A source alone gives a block, still with no
+// resume_completed row (no event was loaded).
+func TestHookSessionStartCompactEmpty(t *testing.T) {
+	env := hookEnv(t)
+	if out := callHook(t, env, "sessionstart", `{"session_id":"s1","source":"compact"}`); out != sessionStartOut("") {
+		t.Fatalf("got %q", out)
+	}
+	assertRows(t, eventRows(t, env, "s1"), sessionStartRow(env, "compact"))
+
+	st, err := store.Open(filepath.Join(env["CMGO_DIR"], "cmgo.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := projectKey(t, env)
+	if _, err := st.Index(store.Key{Project: key, Worktree: key, Session: "s2"}, "docs", []store.Chunk{{Title: "t", Content: "c"}}); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	block := stateBlock(t, env, "s2")
+	if out := callHook(t, env, "sessionstart", `{"session_id":"s2","source":"compact"}`); out != sessionStartOut("\n"+block) || !strings.Contains(block, ": docs\n") {
+		t.Fatalf("got %q", out)
+	}
+	assertRows(t, eventRows(t, env, "s2"), sessionStartRow(env, "compact"))
+}
+
+// PR 4 spec §4: resume prints the line only and records session_start.
 func TestHookSessionStartResume(t *testing.T) {
 	env := hookEnv(t)
-	evs := seedSession(t, env)
-	want := sessionStartOut(memory.Directive("resume", evs, 10))
-	if out := callHook(t, env, "sessionstart", `{"session_id":"s1","source":"resume"}`); out != want {
-		t.Fatalf("got %q\nwant %q", out, want)
+	seedSession(t, env)
+	if out := callHook(t, env, "sessionstart", `{"session_id":"s1","source":"resume"}`); out != sessionStartOut("") {
+		t.Fatalf("got %q", out)
 	}
 	assertRows(t, eventRows(t, env, "s1")[3:], sessionStartRow(env, "resume"))
 }
 
-// The directive needs the events, so the DB is read before printing; a
-// failed read prints the SessionStart line alone. Writes come after the output,
-// so a locked DB still gets the directive out and logs the write error.
+// Review Focus 5: the same session id in another project adds nothing.
+func TestHookSessionStartCompactProjectFilter(t *testing.T) {
+	env := hookEnv(t)
+	seedSession(t, env)
+	st, err := store.Open(filepath.Join(env["CMGO_DIR"], "cmgo.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.InsertEvents("s1", "/other/project", "UserPromptSubmit", []store.Event{
+		{Type: "user_prompt", Category: "prompt", Priority: 1, Data: "a prompt of another project"}}); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	out := callHook(t, env, "sessionstart", `{"session_id":"s1","source":"compact"}`)
+	if strings.Contains(out, "another project") || !strings.Contains(out, `now: fix the login bug`) {
+		t.Fatalf("got %q", out)
+	}
+}
+
+// A failed read prints the SessionStart line alone. Writes come after the
+// output, so a locked DB still gets the block out and logs the write error.
 func TestHookSessionStartCompactFailOpen(t *testing.T) {
 	env := hookEnv(t)
 	blocker := filepath.Join(t.TempDir(), "file")
@@ -364,9 +427,10 @@ func TestHookSessionStartCompactFailOpen(t *testing.T) {
 	}
 
 	env = hookEnv(t)
-	evs := seedSession(t, env)
+	seedSession(t, env)
+	block := stateBlock(t, env, "s1")
 	holdDBLock(t, filepath.Join(env["CMGO_DIR"], "cmgo.db"))
-	if out := callHook(t, env, "sessionstart", `{"session_id":"s1","source":"resume"}`); out != sessionStartOut(memory.Directive("resume", evs, 10)) {
+	if out := callHook(t, env, "sessionstart", `{"session_id":"s1","source":"compact"}`); out != sessionStartOut("\n"+block) {
 		t.Fatalf("locked: got %q", out)
 	}
 	if !strings.Contains(hookErrors(env), "sessionstart:") {
@@ -551,10 +615,8 @@ func TestHookPreToolUseBashReadGuidance(t *testing.T) {
 	}
 }
 
-// A long session's context stays within Claude Code's 10,000-character
-// limit for additionalContext; a longer one reaches the model as a 2 KB
-// preview. The last request survives the cut.
-func TestHookSessionStartCompactFitsHookLimit(t *testing.T) {
+// PR 4 spec §3.3: a 1,000-event session's block stays within 2,048 B.
+func TestHookSessionStartCompactBlockBudget(t *testing.T) {
 	env := hookEnv(t)
 	seedSession(t, env)
 	st, err := store.Open(filepath.Join(env["CMGO_DIR"], "cmgo.db"))
@@ -563,14 +625,14 @@ func TestHookSessionStartCompactFitsHookLimit(t *testing.T) {
 	}
 	long := strings.Repeat("y", 300)
 	var add []store.Event
-	for i := range 200 {
+	for i := range 250 {
 		add = append(add,
 			store.Event{Type: "error_tool", Category: "error", Priority: 2, Data: fmt.Sprintf("error %d %s", i, long)},
-			store.Event{Type: "git_commit", Category: "git", Priority: 2, Data: fmt.Sprintf("commit %d %s", i, long)},
-			store.Event{Type: "env", Category: "env", Priority: 2, Data: fmt.Sprintf("go install ./x%d %s", i, long)},
-			store.Event{Type: "decision", Category: "decision", Priority: 2, Data: fmt.Sprintf("decision %d %s", i, long)})
+			store.Event{Type: "file_edit", Category: "file", Priority: 1, Data: fmt.Sprintf("/p/dir%d/file%d.go", i%40, i)},
+			store.Event{Type: "decision_question", Category: "decision", Priority: 2, Data: fmt.Sprintf("Q: option %d? → A: %s", i%30, long)},
+			store.Event{Type: "user_prompt", Category: "prompt", Priority: 1, Data: fmt.Sprintf("request %d %s", i, long)})
 	}
-	if _, err := st.InsertEvents("s1", "p", "PostToolUse", add); err != nil {
+	if _, err := st.InsertEvents("s1", projectKey(t, env), "PostToolUse", add); err != nil {
 		t.Fatal(err)
 	}
 	st.Close()
@@ -582,15 +644,9 @@ func TestHookSessionStartCompactFitsHookLimit(t *testing.T) {
 	ctx, _ := o.Get("hookSpecificOutput")
 	inner, _ := hookio.ParseObject(ctx)
 	c, _ := inner.String("additionalContext")
-	if n := hookio.JSLen(c); n > 10000 {
-		t.Fatalf("additionalContext is %d units, over 10000", n)
+	block, ok := strings.CutPrefix(c, routing.SessionStartLine+"\n")
+	if !ok || !strings.HasPrefix(block, `<context_mode_state session="s1"`) || len(block) > state.Budget {
+		t.Fatalf("block of %d B:\n%s", len(block), block)
 	}
-	for _, want := range []string{"## Last Request\nfix the login bug", "<continue_from>", "decision 199"} {
-		if !strings.Contains(c, want) {
-			t.Errorf("missing %q", want)
-		}
-	}
-	if b, _ := os.ReadFile("../../testdata/golden/HOOKS-KNOWN-DIFFS.md"); !strings.Contains(string(b), "`sessionstart:context-cap`") {
-		t.Error("HOOKS-KNOWN-DIFFS.md has no sessionstart:context-cap row")
-	}
+	t.Logf("block (%d B):\n%s", len(block), block)
 }
