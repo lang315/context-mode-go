@@ -18,7 +18,7 @@
 
 ## Global Constraints
 
-- **Branch:** `upstream-v2-surface`, the same branch as 2a. 2b starts after the 2a Task 11 checkpoint is approved. Commits continue on top of it.
+- **Branch:** `upstream-v2-search`, a new branch created from `upstream-v2-surface` (PR #22, 2a). 2b is its own PR, stacked on #22. Never commit 2b work to `upstream-v2-surface`.
 - **Install:** 2b ships with 2a in one install (Q38). The success check runs after that install.
 - **Pinned values:**
   - `OUTPUT_CAP` = 16384
