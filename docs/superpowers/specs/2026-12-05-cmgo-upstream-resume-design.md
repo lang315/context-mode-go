@@ -94,7 +94,7 @@ Section order: open tag, `now`, then errors, edited, decided, asked, source (eac
 
 - Per-section cap of 85 newest candidates (`MAX_CANDIDATES`). Then a total cap of 340: drop the lowest ids among the non-pinned candidates.
 - Score = weight × bonus. Weights: error 900, decision 700, prompt (`now` and `asked`) 500, edit 400, source 200. `bonus = 1 + floor(log2(max(1, count)))`. No age decay (Q59: v2 on Claude Code has every turn at 0).
-- A line whose text is over `POINTER_MIN` = 640 B is rendered as a pointer. Its `(<N> B)` is the byte length of the full line text, including the line's own lead (`now: `, `error #<id>: `, …). `<P>` is not part of that text. No line is ever cut.
+- A line whose text is over `POINTER_MIN` = 640 B is rendered as a pointer. Its `(<N> B)` is the byte length of the full line text, including the line's own lead (`now: `, `error #<id>: `, …). `<P>` is not part of that text. No line is ever cut. A `source` line is never a pointer: its id is a `sources` id, which `ctx_resume(seq:)` cannot read. A long one is shown whole when it fits the budget and is skipped otherwise. In v2 an `index` row is a journal row, so this differs only for a label over about 620 B.
 
 ### 3.3 Selection under budget (`U:render.ts:45-118`)
 
