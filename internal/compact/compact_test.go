@@ -22,7 +22,7 @@ func numbered(n int, extra map[int]string) string {
 
 func TestTextHeadTailAndFooter(t *testing.T) {
 	out := numbered(500, nil)
-	got := Text(out, "bash:t1")
+	got := Text(out, "POINTER")
 	head, _, ok := strings.Cut(got, "\n\n[cmgo:")
 	if !ok || !strings.HasPrefix(got, "line 0000 ") || len(head) > 1024 {
 		t.Fatalf("head (%d bytes):\n%s", len(head), got)
@@ -30,7 +30,6 @@ func TestTextHeadTailAndFooter(t *testing.T) {
 	for _, want := range []string{
 		fmt.Sprintf("[cmgo: %.1f KB, 500 lines; the middle is kept out of context.]\n...\n", float64(len(out))/1024),
 		"line 0499 ok",
-		`[cmgo: the full output is indexed as "bash:t1". Search it: ctx_search(queries: ["..."], source: "bash:t1"). Need it verbatim? Re-run the command with "# cmgo:full" at the end.]`,
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("lacks %q:\n%s", want, got)
@@ -39,8 +38,31 @@ func TestTextHeadTailAndFooter(t *testing.T) {
 	if strings.Contains(got, "line 0250 ") {
 		t.Errorf("middle line shown:\n%s", got)
 	}
-	if !strings.HasSuffix(got, "at the end.]") {
-		t.Errorf("does not end with the footer:\n%s", got)
+	if !strings.HasSuffix(got, "line 0499 ok github.com/x/pkg499 0.01s\n\nPOINTER") {
+		t.Errorf("does not end with the pointer:\n%s", got)
+	}
+}
+
+func TestHandleLineGolden(t *testing.T) {
+	// v2-search.json h-line: REPLACE_HANDLE_LINE("ls -la", "s5", 17006).
+	if got := HandleLine("ls -la", "s5", 17006); got != `ctx_search({queries:["ls -la"], source:"s5"}) (17006 B); queries:[""] is in order.` {
+		t.Fatalf("%q", got)
+	}
+}
+
+func TestHandleLineLongIntent(t *testing.T) {
+	if got := HandleLine(strings.Repeat("q", 300), "s5", 9); got != `ctx_search({queries:["..."], source:"s5"}) (9 B); queries:[""] is in order.` {
+		t.Fatalf("%q", got)
+	}
+	if got := Pointer("ls", "s5", 9); got != `ctx_search({queries:["ls"], source:"s5"}) (9 B); queries:[""] is in order. Verbatim: re-run the command with "# cmgo:full" at the end.` {
+		t.Fatalf("pointer %q", got)
+	}
+}
+
+func TestTextEndsWithPointer(t *testing.T) {
+	got := Text(numbered(500, nil), "P")
+	if !strings.HasSuffix(got, "\n\nP") || strings.Contains(got, "is indexed as") {
+		t.Fatalf("%q", got[max(0, len(got)-200):])
 	}
 }
 

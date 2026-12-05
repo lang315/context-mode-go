@@ -3,51 +3,46 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
-	"fmt"
-	"math"
-	"slices"
+	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
+	"github.com/lang315/context-mode-go/internal/hookio"
 	"github.com/lang315/context-mode-go/internal/memory"
 	"github.com/lang315/context-mode-go/internal/store"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 const (
-	searchSnippetMax = 1500      // S:2750
-	searchOutputCap  = 40 * 1024 // S:2672
+	searchReplyHits   = 5    // SEARCH_REPLY_HITS: hits per query in a relevance reply
+	searchPageSize    = 20   // SEARCH_PAGE_SIZE: rows of a timeline page
+	labelPageBytes    = 8192 // LABEL_PAGE_BYTES: one page of a label in the source card
+	labelPreviewBytes = 32   // LABEL_PREVIEW_BYTES
+	orderedLineBack   = 512  // ORDERED_LINE_BACK: an ordered-read page ends after a newline this close to the cut
 )
 
-// searchSpec is ctx_search in 2a: today's parameters under a strict schema and
-// a short v2-style description (upstream surface spec §2.1); 2b replaces both.
+// searchSpec is ctx_search on the v2 surface (upstream surface spec §3.1, U:tools/search.ts:23-30).
 var searchSpec = toolSpec{
 	Name: "ctx_search",
 	Desc: "Example: `ctx_search({queries:[\"auth middleware\"]})`. Required: queries.\n" +
-		"Searches content indexed by ctx_execute, ctx_batch and ctx_index, and earlier large Bash output, in this project. Pass several queries in one call. Set `source` to search one source, or `sort` to `timeline` for the session history in time order.",
+		"Searches content indexed by ctx_execute, ctx_batch and ctx_index, and earlier large Bash output, in this project. Pass several queries in one call. By default it searches the current worktree; set `scope` to `project` for all worktrees or `session` for this session only. Results from the current session rank first. Set `sort` to `timeline` for oldest-first order across this session, prior sessions and Claude memory files, paged with `after`; `offset` is for relevance order only. Set `source` with queries `[\"\"]` to read that source whole, in order, a full page per call; `More:` gives the next `offset`. When nothing matches, the reply states the scope and how many sources are indexed.",
 	Fields: []field{
 		{Name: "queries", Kind: kindStrings, Required: true},
-		{Name: "limit", Kind: kindInt, Gt0: true},
+		{Name: "scope", Kind: kindString, Enum: []string{"session", "worktree", "project"}},
 		{Name: "source", Kind: kindString},
-		{Name: "contentType", Kind: kindString, Enum: []string{"code", "prose"}},
+		{Name: "offset", Kind: kindInt, Ge0: true},
 		{Name: "sort", Kind: kindString, Enum: []string{"relevance", "timeline"}},
+		{Name: "after", Kind: kindInt, Ge0: true},
 	},
 }
 
 // sessionEventsSource is the source the directive's <session_search> block
-// names. cmgo answers it from the events table, not an indexed dump (spec §3.1).
+// names. cmgo answers it from the events table, not an indexed dump; PR 4
+// replaces the directive that names it.
 const sessionEventsSource = "session-events"
 
-const emptyKBMessage = "Knowledge base is empty — no content has been indexed yet.\n\n" +
-	"ctx_search is a follow-up tool that queries previously indexed content. " +
-	"To gather and index content first, use:\n" +
-	"  • ctx_batch_execute(commands, queries) — run commands, auto-index output, and search in one call\n" +
-	"  • ctx_fetch_and_index(url) — fetch a URL, index it, then search with ctx_search\n" +
-	"  • ctx_index(content, source) — manually index text content\n\n" +
-	"After indexing, ctx_search becomes available for follow-up queries."
-
 func registerSearch(s *mcp.Server, d *Deps) {
-	guard := &floodGuard{} // one server per process, so this is process-wide
 	s.AddTool(&mcp.Tool{
 		Name:        "ctx_search",
 		Title:       "Search Indexed Content",
@@ -55,178 +50,498 @@ func registerSearch(s *mcp.Server, d *Deps) {
 		InputSchema: searchSpec.inputSchema(),
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true, DestructiveHint: new(bool), OpenWorldHint: new(bool)},
 	}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		res := searchTool(d, guard, req.Params.Arguments)
+		res := searchTool(d, req.Params.Arguments)
 		d.Stats.Record(d, "ctx_search", 0, res)
 		return res, nil
 	})
 }
 
-type searchArgs struct {
-	queries     []string
-	limit       float64
-	source      string
-	contentType store.ContentType
-	sort        string
+// searcher is one ctx_search call (U:search.ts:488-530).
+type searcher struct {
+	d                *Deps
+	k                store.Key
+	queries          []string
+	scope, sort      string
+	source           string // the source as given; "" = none
+	offset           int
+	after            int64
+	pick             *store.Pick // the stored source named; nil = no source, or session-events
+	arg              string      // the source a paging line repeats: the handle of a long label, else the given text
+	note             string      // the collision line, or ""
+	mem              []store.TimelineRow
+	hasSource, isErr bool
 }
 
-// parseSearchArgs checks raw against searchSpec; line is the strict error.
-func parseSearchArgs(raw json.RawMessage) (sa searchArgs, line string) {
+func searchTool(d *Deps, raw json.RawMessage) *mcp.CallToolResult {
 	a, line := searchSpec.check(raw)
-	if line != "" {
-		return sa, line
-	}
-	sa = searchArgs{limit: 3, sort: "relevance"}
-	sa.queries, _ = a["queries"].([]string)
-	if n, ok := a["limit"].(int64); ok {
-		sa.limit = float64(n)
-	}
-	sa.source, _ = a["source"].(string)
-	if ct, ok := a["contentType"].(string); ok {
-		sa.contentType = store.ContentType(ct)
-	}
-	if so, ok := a["sort"].(string); ok {
-		sa.sort = so
-	}
-	return sa, ""
-}
-
-// searchTool is the ctx_search handler (S:2592-2805). Relevance mode reads
-// the content store; timeline mode merges it with session events and
-// auto-memory. The session-events source reads only session events.
-func searchTool(d *Deps, guard *floodGuard, raw json.RawMessage) *mcp.CallToolResult {
-	sa, line := parseSearchArgs(raw)
 	if line != "" {
 		return reply(line, true)
 	}
-	project := d.Cfg.ProjectKey
-	if sa.sort != "timeline" && sa.source != sessionEventsSource {
-		n, err := d.Store.ChunkCount(project)
-		if err != nil {
-			return reply("Search error: "+err.Error(), true)
-		}
-		if n == 0 {
-			return reply(emptyKBMessage, true)
-		}
+	s := &searcher{d: d, k: d.key(), scope: "worktree", sort: "relevance"}
+	s.queries, _ = a["queries"].([]string)
+	if v, ok := a["scope"].(string); ok {
+		s.scope = v
 	}
-	if len(sa.queries) == 0 {
-		return reply("Error: provide query or queries.", true)
+	if v, ok := a["sort"].(string); ok {
+		s.sort = v
 	}
-
-	now := d.Now()
-	flood := guard.record(now)
-	if flood.blocked {
-		return reply(fmt.Sprintf("BLOCKED: %d search calls in %ds. "+
-			"You're flooding context. STOP making individual search calls. "+
-			"Use ctx_batch_execute(commands, queries) for your next research step.",
-			flood.count, int(math.Round(now.Sub(flood.windowStart).Seconds()))), true)
+	if n, ok := a["offset"].(int64); ok {
+		s.offset = int(n)
 	}
-	effectiveLimit := 1
-	if !flood.softCapped {
-		effectiveLimit = int(math.Min(sa.limit, 2)) // JS slice(0, 1.5) keeps 1
+	if n, ok := a["after"].(int64); ok {
+		s.after = n
 	}
-
-	opts := store.SearchOpts{Project: project, Source: sa.source, ContentType: sa.contentType, Limit: effectiveLimit, Mode: sa.sort}
-	totalSize := 0
-	var sections []string
-	for _, q := range sa.queries {
-		if totalSize > searchOutputCap {
-			sections = append(sections, "## "+q+"\n(output cap reached)\n")
-			continue
-		}
-		var hits []searchHit
-		if effectiveLimit > 0 { // TS slice(0, <=0) is empty; the store would default to 3
-			var err error
-			if hits, err = searchHits(d, q, sa, opts); err != nil {
-				return reply("Search error: "+err.Error(), true)
-			}
-		}
-		if len(hits) == 0 {
-			sections = append(sections, "## "+q+"\nNo results found.")
-			continue
-		}
-		parts := make([]string, len(hits))
-		for i, r := range hits {
-			ts := ""
-			if !r.at.IsZero() {
-				ts = " | " + r.at.UTC().Format("2006-01-02 15:04")
-			}
-			parts[i] = fmt.Sprintf("--- [%s%s | %s] ---\n### %s\n\n%s",
-				r.origin, ts, r.source, r.title, store.ExtractSnippet(r.content, q, searchSnippetMax, r.highlighted))
-		}
-		formatted := strings.Join(parts, "\n\n")
-		sections = append(sections, "## "+q+"\n\n"+formatted)
-		totalSize += jsLen(formatted)
+	// 0 is the first page of either cursor, so only a non-zero value pages (U:search.ts:490-497).
+	if s.sort == "timeline" && s.offset != 0 {
+		return reply(`Invalid argument offset. Fix: drop offset; page a timeline with "after".`, true)
 	}
-	output := strings.Join(sections, "\n\n---\n\n")
-
-	if flood.count >= searchSoftCapAt {
-		output += fmt.Sprintf("\n\n⚠ search call #%d/%d in this window. "+
-			"Results limited to %d/query. %d call(s) remaining before block. "+
-			`Batch queries: ctx_search(queries: ["q1","q2","q3"]) or use ctx_batch_execute.`,
-			flood.count, searchBlockAfter, effectiveLimit, max(0, searchBlockAfter-flood.count))
-	} else {
-		output += fmt.Sprintf("\n\n> Throttle: call #%d/%d in this window. "+
-			"%d call(s) before soft cap. "+
-			"Prefer ctx_search(queries: [...]) array form for multi-query workloads — it counts as a single call.",
-			flood.count, searchBlockAfter, max(0, searchSoftCapAt-flood.count))
+	if s.sort == "relevance" && s.after != 0 {
+		return reply(`Invalid argument after. Fix: drop after, or pass sort:"timeline".`, true)
 	}
-	// TS S:2785 falls back to "No results found. Indexed sources: …" when the
-	// output is blank; the throttle line above makes that unreachable.
-	return reply(output, false)
+	if v, ok := a["source"].(string); ok && hookio.JSTrim(v) != "" { // a blank source names no source
+		s.source, s.hasSource, s.arg = v, true, v
+	}
+	text, err := s.answer()
+	if err != nil {
+		return reply("Search error: "+err.Error(), true)
+	}
+	return reply(text, s.isErr)
 }
 
-// searchHit is one formatted ctx_search result from any source (S:2739-2756).
-type searchHit struct {
-	origin, source, title, content, highlighted string
-	at                                          time.Time
+func (s *searcher) answer() (string, error) {
+	if s.hasSource && s.source != sessionEventsSource {
+		p, err := s.d.Store.ResolveSource(s.k, s.scope, s.source, true)
+		if err != nil {
+			return "", err
+		}
+		s.pick = &p
+		if p.ID != 0 && isLongLabel(s.source) {
+			s.arg = store.SourceHandle(p.ID)
+		}
+		s.note = collisionLine(s.source, p)
+	}
+	switch {
+	case s.sort == "timeline":
+		return s.timeline()
+	case s.pick != nil && s.pick.ID != 0 && len(s.queries) == 0:
+		return s.card()
+	case s.hasSource && s.pick == nil:
+		return s.sessionEvents()
+	}
+	return s.relevance()
 }
 
-// searchHits runs one query. Source session-events returns the project's
-// newest opts.Limit matching session events, newest first, in either mode.
-// Relevance mode returns the content store's ranked results. Timeline mode (spec §3.2) takes the newest opts.Limit
-// matches from the content store, the project's session events (all
-// sessions) and, without a source filter, auto-memory; keeps the newest
-// opts.Limit overall and returns them oldest first. TS kept the oldest.
-func searchHits(d *Deps, q string, sa searchArgs, opts store.SearchOpts) ([]searchHit, error) {
-	if sa.source == sessionEventsSource {
-		evs, err := d.Store.SessionEventsForSearch(d.Cfg.ProjectKey, q, "", opts.Limit)
-		if err != nil {
-			return nil, err
-		}
-		hits := make([]searchHit, len(evs))
-		for i, e := range evs {
-			at, _ := time.Parse("2006-01-02 15:04:05", e.CreatedAt)
-			hits[i] = searchHit{"prior-session", e.Category, "[" + e.Category + "] " + e.Type, e.Data, "", at}
-		}
-		return hits, nil
+// label is the source label searched: the resolved label, the given text
+// when it resolves to none, or "" for no source.
+func (s *searcher) label() string {
+	if s.pick != nil {
+		return s.pick.Label
 	}
-	res, err := d.Store.SearchWithFallback(q, opts)
+	return s.source
+}
+
+// hit is one hit line: "<name> #<ord>: <snippet>".
+type hit struct {
+	label   string
+	id      int64 // source id for a long label's handle; 0 = none
+	ord     int64
+	snippet string
+}
+
+func (s *searcher) search(q string, offset, limit int) ([]hit, error) {
+	o := store.SearchOpts{Project: s.k.Project, Worktree: s.k.Worktree, Session: s.k.Session, Scope: s.scope, Offset: offset, Limit: limit}
+	if s.pick != nil {
+		o.Source, o.SourceExact = s.pick.Label, true
+	}
+	res, err := s.d.Store.SearchWithFallback(q, o)
 	if err != nil {
 		return nil, err
 	}
-	var hits []searchHit
-	for _, r := range res { // timeline mode returns these oldest first
-		hits = append(hits, searchHit{"current-session", r.Source, r.Title, r.Content, r.Highlighted, r.IndexedAt})
+	out := make([]hit, len(res))
+	for i, r := range res {
+		snip := capBytes(store.ExtractSnippet(r.Content, q, snippetMaxBytes, r.Highlighted), snippetMaxBytes)
+		out[i] = hit{r.Source, r.SourceID, int64(r.Ord), snip}
 	}
-	if sa.sort != "timeline" {
-		return hits, nil
-	}
-	evs, err := d.Store.SessionEventsForSearch(d.Cfg.ProjectKey, q, sa.source, opts.Limit)
-	if err != nil {
-		return nil, err
-	}
-	for _, e := range slices.Backward(evs) { // newest first from the store
-		at, _ := time.Parse("2006-01-02 15:04:05", e.CreatedAt)
-		// TS labels every session event prior-session, the current session's too (unified.ts:130).
-		hits = append(hits, searchHit{"prior-session", "prior-session", "[" + e.Category + "] " + e.Type, e.Data, "", at})
-	}
-	if sa.source == "" {
-		// Claude Code names its memory dir after the project dir as given, so ProjectDir, not ProjectKey.
-		for _, m := range memory.SearchAutoMemory(q, opts.Limit, d.Cfg.ProjectDir, d.Cfg.ClaudeDir) {
-			hits = append(hits, searchHit{"auto-memory", m.Source, m.Title, m.Content, "", m.Timestamp})
+	return out, nil
+}
+
+// relevance is U:search.ts:304-374 without the small-source share, "Same as
+// above", lean hits, memory hits and the position listing.
+func (s *searcher) relevance() (string, error) {
+	fetched := make([][]hit, len(s.queries))
+	none := 0 // queries with no hit in the named source at offset 0
+	for i, q := range s.queries {
+		hits, err := s.search(q, s.offset, searchReplyHits+1)
+		if err != nil {
+			return "", err
+		}
+		fetched[i] = hits
+		if s.pick != nil && len(hits) == 0 {
+			first := hits
+			if s.offset > 0 {
+				if first, err = s.search(q, 0, 1); err != nil {
+					return "", err
+				}
+			}
+			if len(first) == 0 {
+				none++
+			}
 		}
 	}
-	// Stable: equal times (second resolution) keep source order, then id order.
-	slices.SortStableFunc(hits, func(a, b searchHit) int { return a.at.Compare(b.at) })
-	return hits[max(0, len(hits)-opts.Limit):], nil
+	// No query word in the named source: its text in order (D-1372-ORDERED-READ-1).
+	if none > 0 && none == len(s.queries) && s.pick.ID != 0 && s.pick.InScope {
+		if text, ok, err := s.orderedRead(); err != nil || ok {
+			return text, err
+		}
+	}
+	return s.hitsReply(fetched)
+}
+
+// sessionEvents lists up to searchReplyHits matching events per query, newest
+// first, paged like relevance (upstream surface plan decision 7).
+func (s *searcher) sessionEvents() (string, error) {
+	fetched := make([][]hit, len(s.queries))
+	for i, q := range s.queries {
+		evs, err := s.d.Store.SessionEventsForSearch(s.k.Project, q, "", s.offset+searchReplyHits+1)
+		if err != nil {
+			return "", err
+		}
+		for _, e := range evs[min(s.offset, len(evs)):] {
+			fetched[i] = append(fetched[i], hit{e.Category, 0, e.ID, capBytes(e.Data, snippetMaxBytes)})
+		}
+	}
+	return s.hitsReply(fetched)
+}
+
+// hitsReply builds the hit lines of every query. Hits are kept whole: when
+// the next line would pass outputCap, that query and every later one get a
+// More: line from the first hit not shown (U:search.ts:304-374).
+func (s *searcher) hitsReply(fetched [][]hit) (string, error) {
+	empty := true
+	for _, h := range fetched {
+		empty = empty && len(h) == 0
+	}
+	if empty {
+		return s.zeroHits(s.offset)
+	}
+	moreText := func(qs []string, pos int) string {
+		return "More: " + callText(qs, s.scope, s.arg, s.hasSource, "offset:"+strconv.Itoa(pos))
+	}
+	reserve := 0 // one paging line per query at its largest cursor
+	for _, q := range s.queries {
+		reserve += len(moreText([]string{q}, s.offset+searchReplyHits)) + 1
+	}
+	var lines []string
+	used := 0
+	if s.note != "" {
+		lines, used = append(lines, s.note), len(s.note)+1
+	}
+	type cursor struct {
+		q   string
+		pos int
+	}
+	var mores []cursor
+	stopped := false
+	for qi, q := range s.queries {
+		if stopped {
+			mores = append(mores, cursor{q, s.offset})
+			continue
+		}
+		head := "Query " + string(hookio.QuoteString(q)) + ":"
+		lines, used = append(lines, head), used+len(head)+1
+		page := fetched[qi][:min(searchReplyHits, len(fetched[qi]))]
+		cut := -1
+		for i, h := range page {
+			line := shownLabel(h.label, h.id) + " #" + strconv.FormatInt(h.ord, 10) + ": " + h.snippet
+			if used+len(line)+1+reserve > outputCap {
+				cut, stopped = s.offset+i, true
+				break
+			}
+			lines, used = append(lines, line), used+len(line)+1
+		}
+		if cut >= 0 {
+			mores = append(mores, cursor{q, cut})
+		} else if len(fetched[qi]) > len(page) {
+			mores = append(mores, cursor{q, s.offset + len(page)})
+		}
+	}
+	// Queries that stop at one cursor share one More: line, in first-appearance order.
+	var order []int
+	byPos := map[int][]string{}
+	for _, m := range mores {
+		if _, ok := byPos[m.pos]; !ok {
+			order = append(order, m.pos)
+		}
+		byPos[m.pos] = append(byPos[m.pos], m.q)
+	}
+	for _, pos := range order {
+		lines = append(lines, moreText(byPos[pos], pos))
+	}
+	return strings.Join(lines, "\n"), nil
+}
+
+// zeroHits is U:search.ts:65-82: the scope and the source count, and for an
+// explicit source with no row in the scope, where it is stored or which
+// sources are. n counts mem only in timeline mode (decision 11).
+func (s *searcher) zeroHits(offset int) (string, error) {
+	inScope, err := s.d.Store.CountSources(s.k, s.scope, s.label())
+	if err != nil {
+		return "", err
+	}
+	n := strconv.Itoa(inScope + len(s.mem))
+	head := `No hits in scope "` + s.scope + `" across ` + n + " source(s)."
+	if s.pick == nil || inScope > 0 {
+		if offset > 0 {
+			return "No more hits past offset " + strconv.Itoa(offset) + ` in scope "` + s.scope + `" across ` + n + " source(s).", nil
+		}
+		return head, nil
+	}
+	if s.pick.ID != 0 {
+		wider := "project"
+		if s.scope == "session" {
+			c, err := s.d.Store.CountSources(s.k, "worktree", s.label())
+			if err != nil {
+				return "", err
+			}
+			if c > 0 {
+				wider = "worktree"
+			}
+		}
+		return head + "\nSource " + string(hookio.QuoteString(s.arg)) + ` is stored in scope "` + wider + `": ` +
+			callText(s.queries, wider, s.arg, true, "") + " searches it.", nil
+	}
+	s.isErr = true
+	line := "Source " + string(hookio.QuoteString(s.arg)) + ` is not a stored source in scope "` + s.scope + `".`
+	rows, err := s.d.Store.StoredSources(s.k, s.scope, 6)
+	if err != nil || len(rows) == 0 { // the ctx_index({content...}) line waits for PR 3
+		return head + "\n" + line, err
+	}
+	var names []string
+	for _, r := range rows[:min(5, len(rows))] {
+		if isLongLabel(r.Label) {
+			names = append(names, store.SourceHandle(r.ID))
+		} else {
+			names = append(names, string(hookio.QuoteString(r.Label)))
+		}
+	}
+	more := ""
+	if len(rows) > 5 {
+		more = ", ..."
+	}
+	return head + "\n" + line + "\nStored sources, newest first: " + strings.Join(names, ", ") + more + ". " +
+		callText(nil, s.scope, "", false, `sort:"timeline"`) + " lists them all.", nil
+}
+
+// card is the source card for empty queries (U:search.ts:120-133): handle,
+// label size, chunks, bytes, then the label a page of labelPageBytes at a time.
+func (s *searcher) card() (string, error) {
+	c, err := s.d.Store.SourceCard(s.pick.ID)
+	if err != nil {
+		return "", err
+	}
+	text, next, total := labelPage(c.Label, s.offset, labelPageBytes)
+	lines := []string{
+		"Source " + store.SourceHandle(s.pick.ID) + ": label " + groupDigits(int64(total)) + " B, " + strconv.Itoa(c.Chunks) +
+			" chunk(s), " + groupDigits(c.Bytes) + " B of " + c.Kind + ".",
+		"Label:",
+		text,
+	}
+	if next >= 0 {
+		lines = append(lines, "More: "+callText(nil, s.scope, s.arg, true, "offset:"+strconv.Itoa(next)))
+	}
+	return strings.Join(lines, "\n"), nil
+}
+
+// orderedRead is the source text in order from offset, one page within
+// outputCap (U:search.ts:401-430). ok is false for an empty text.
+func (s *searcher) orderedRead() (text string, ok bool, err error) {
+	p := s.pick
+	txt, err := s.d.Store.SourceText(p.ID)
+	if err != nil || txt == "" {
+		return "", false, err
+	}
+	total := len(txt)
+	name := string(hookio.QuoteString(p.Label))
+	if isLongLabel(p.Label) {
+		name = shownLabel(p.Label, p.ID)
+	}
+	start := min(s.offset, total)
+	for start < total && !utf8.RuneStart(txt[start]) {
+		start++
+	}
+	if start >= total {
+		return "No more text past offset " + strconv.Itoa(start) + " in source " + name + " (" + strconv.Itoa(total) + " B).", true, nil
+	}
+	note := ""
+	if s.note != "" {
+		note = " " + s.note
+	}
+	headOf := func(end int) string {
+		return "Source " + name + " in order, bytes " + strconv.Itoa(start) + "-" + strconv.Itoa(end) + " of " + strconv.Itoa(total) + ":" + note
+	}
+	moreOf := func(end int) string {
+		return "More: " + callText([]string{""}, s.scope, s.arg, true, "offset:"+strconv.Itoa(end))
+	}
+	end := total
+	if len(headOf(total))+1+(total-start) > outputCap {
+		end = start + outputCap - len(headOf(total)) - 1 - len(moreOf(total)) - 1
+		for end > start && !utf8.RuneStart(txt[end]) {
+			end--
+		}
+		if nl := strings.LastIndexByte(txt[start:end], '\n'); nl >= 0 && start+nl+1 > end-orderedLineBack {
+			end = start + nl + 1
+		}
+	}
+	out := headOf(end) + "\n" + txt[start:end]
+	if end < total {
+		out += "\n" + moreOf(end)
+	}
+	return out, true, nil
+}
+
+// timeline lists rows oldest first, a whole timestamp group at a time, so the
+// after cursor never skips a row (U:search.ts:445-480). queries are ignored
+// (decision 2); they come back only in the more: line.
+func (s *searcher) timeline() (string, error) {
+	if s.scope != "session" && !s.hasSource {
+		for _, f := range memory.AutoMemoryFiles(s.d.Cfg.ProjectDir, s.d.Cfg.ClaudeDir) {
+			// Whole ms, as the after cursor is: two files in one ms then share a group.
+			ts := time.UnixMilli(f.Mod.UnixMilli()).UTC()
+			s.mem = append(s.mem, store.TimelineRow{TS: ts, Label: "memory " + f.Label, Text: f.Text, Kind: 2})
+		}
+	}
+	rows, more, err := s.d.Store.Timeline(s.k, s.scope, s.label(), s.after, searchPageSize, s.mem)
+	if err != nil {
+		return "", err
+	}
+	if len(rows) == 0 {
+		return s.zeroHits(0)
+	}
+	moreText := func(ms int64) string {
+		return "more: " + callText(s.queries, s.scope, s.arg, s.hasSource, `sort:"timeline", after:`+strconv.FormatInt(ms, 10))
+	}
+	reserve := len(moreText(rows[len(rows)-1].TS.UnixMilli())) + 1
+	var lines []string
+	used := 0
+	if s.note != "" {
+		lines, used = append(lines, s.note), len(s.note)+1
+	}
+	last := int64(-1)
+	for i := 0; i < len(rows); {
+		ts := rows[i].TS
+		var group []string
+		size := 0
+		for ; i < len(rows) && rows[i].TS.Equal(ts); i++ {
+			line := timelineLine(rows[i])
+			group, size = append(group, line), size+len(line)+1
+		}
+		if last >= 0 && used+size+reserve > outputCap {
+			more = true
+			break
+		}
+		lines, used, last = append(lines, group...), used+size, ts.UnixMilli()
+	}
+	if more && last >= 0 {
+		lines = append(lines, moreText(last))
+	}
+	return strings.Join(lines, "\n"), nil
+}
+
+// timelineLine: "[<ISO ts>] <name>[ #<seq>] <first line>" (U:search.ts:433-438).
+func timelineLine(r store.TimelineRow) string {
+	first, _, _ := strings.Cut(r.Text, "\n")
+	seq := ""
+	if r.Seq != 0 {
+		seq = " #" + strconv.FormatInt(r.Seq, 10)
+	}
+	return "[" + r.TS.UTC().Format("2006-01-02T15:04:05.000Z") + "] " + shownLabel(r.Label, r.SourceID) + seq + " " + first
+}
+
+// callText is the call a paging line repeats: the same queries, scope and
+// source, plus the cursor ("" = the call as is) (U:search.ts:136-139).
+func callText(queries []string, scope, source string, hasSource bool, cursor string) string {
+	qs := make([]string, len(queries))
+	for i, q := range queries {
+		qs[i] = string(hookio.QuoteString(q))
+	}
+	out := "ctx_search({queries:[" + strings.Join(qs, ",") + "], scope:" + string(hookio.QuoteString(scope))
+	if hasSource {
+		out += ", source:" + string(hookio.QuoteString(source))
+	}
+	if cursor != "" {
+		out += ", " + cursor
+	}
+	return out + "})"
+}
+
+// isLongLabel: a label over echoMaxBytes is shown by its handle (U:fts.ts:791-793).
+func isLongLabel(label string) bool { return len(label) > echoMaxBytes }
+
+// shownLabel is how a reply names a source: its label, or for a long label
+// its handle (id 0 = none) and a preview (U:fts.ts:799-802).
+func shownLabel(label string, id int64) string {
+	if !isLongLabel(label) {
+		return label
+	}
+	h := ""
+	if id != 0 {
+		h = store.SourceHandle(id) + " "
+	}
+	return h + "[label (" + groupDigits(int64(len(label))) + " B): " + capBytes(label, labelPreviewBytes) + "…]"
+}
+
+// indexedLabelLine is the second part of a ctx_index reply: the label, or a
+// long label's size and head (U:fts.ts:805-809).
+func indexedLabelLine(label string, id int64) string {
+	if !isLongLabel(label) {
+		return "Label: " + label
+	}
+	return "Its label (" + groupDigits(int64(len(label))) + " B): " + capBytes(label, labelPreviewBytes) +
+		"…; ctx_search({queries:[], source:" + string(hookio.QuoteString(store.SourceHandle(id))) + "}) reads it whole."
+}
+
+// groupDigits: 17006 -> "17,006" (U:fts.ts:766-774).
+func groupDigits(n int64) string {
+	s := strconv.FormatInt(n, 10)
+	var b strings.Builder
+	for i := range len(s) {
+		if i > 0 && (len(s)-i)%3 == 0 {
+			b.WriteByte(',')
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+// labelPage is the byte page [start, end) of a label, both ends on a whole
+// code point; next is -1 when the label ends there (U:fts.ts:751-758).
+func labelPage(label string, offset, max int) (text string, next, total int) {
+	total = len(label)
+	start := min(offset, total)
+	for start < total && !utf8.RuneStart(label[start]) {
+		start++
+	}
+	end := min(start+max, total)
+	for end < total && end > start && !utf8.RuneStart(label[end]) {
+		end--
+	}
+	next = -1
+	if end < total {
+		next = end
+	}
+	return label[start:end], next, total
+}
+
+// collisionLine is the line a reply adds when the given text was a label
+// here and another source's handle (U:fts.ts:744-748).
+func collisionLine(given string, p store.Pick) string {
+	if p.Other == nil || p.ID == 0 {
+		return ""
+	}
+	tail := ", search it with source:" + string(hookio.QuoteString(p.Other.Label)) + "."
+	if isLongLabel(p.Other.Label) {
+		tail = ", search it by its full label."
+	}
+	return "Source " + string(hookio.QuoteString(given)) + ": used the label " + shownLabel(p.Label, 0) + " (" + store.SourceHandle(p.ID) +
+		"); handle " + store.SourceHandle(p.Other.ID) + " is " + shownLabel(p.Other.Label, 0) + tail
 }

@@ -1,6 +1,8 @@
 package mcpserver
 
 import (
+	"database/sql"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -92,6 +94,57 @@ func TestBatchFallsBackToProject(t *testing.T) {
 	got, _ := h.call("ctx_batch", batchCall([]string{"echo nothing here"}, []string{"walrus"}))
 	if !strings.HasPrefix(got, "## walrus\n") || !strings.Contains(got, "walrus") || strings.Contains(got, "No hits.") {
 		t.Fatalf("got %q", got)
+	}
+}
+
+func TestBatchFallbackSession(t *testing.T) {
+	h := searchHarness(t)
+	k := h.Deps.key()
+	h.index("mine", store.Chunk{Title: "Mine", Content: "the walrus of s1"})
+	k.Session = "s2"
+	if _, err := h.Deps.Store.Index(k, "theirs", []store.Chunk{{Title: "Theirs", Content: "the walrus of s2"}}); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := h.call("ctx_batch", batchCall([]string{"echo nothing here"}, []string{"walrus"}))
+	if !strings.Contains(got, "walrus of s1") || strings.Contains(got, "walrus of s2") {
+		t.Fatalf("session s1: %q", got)
+	}
+	h.Deps.Session = func() string { return "" } // unknown session: worktree scope
+	got, _ = h.call("ctx_batch", batchCall([]string{"echo nothing here"}, []string{"walrus"}))
+	if !strings.Contains(got, "walrus of s") {
+		t.Fatalf("no session: %q", got)
+	}
+}
+
+func TestWritersSetKey(t *testing.T) {
+	site := newFetchSite(t)
+	h := searchHarness(t)
+	h.call("ctx_execute", args("language", "shell", "code", "seq 1 5", "intent", "three"))
+	h.call("ctx_batch", batchCall([]string{"echo a"}, []string{"a"}))
+	h.call("ctx_index", indexCall(site.URL+"/page"))
+	db, err := sql.Open("sqlite3", (&url.URL{Scheme: "file", Path: h.Deps.Cfg.DBPath}).String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	rows, err := db.Query("SELECT label, worktree, session_id FROM sources")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	n := 0
+	for rows.Next() {
+		var label, worktree, session string
+		if err := rows.Scan(&label, &worktree, &session); err != nil {
+			t.Fatal(err)
+		}
+		if worktree != h.Deps.Cfg.Worktree || session != "s1" {
+			t.Errorf("%s: worktree %q session %q", label, worktree, session)
+		}
+		n++
+	}
+	if n != 3 {
+		t.Fatalf("%d sources, want 3", n)
 	}
 }
 

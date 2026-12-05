@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -14,12 +15,12 @@ import (
 
 // SearchOpts scopes a search. Project is always applied.
 type SearchOpts struct {
-	Project     string
-	Source      string      // "" = all
-	SourceExact bool        // true: label = ?, false: label LIKE %x% ESCAPE '\'
-	ContentType ContentType // "" = any
-	Limit       int
-	Mode        string // "relevance" | "timeline"
+	Project, Worktree, Session string
+	Scope                      string // "session" | "worktree" | "project"; "" = "project"
+	Source                     string // "" = all
+	SourceExact                bool   // true: label = ?, false: label LIKE %x% ESCAPE '\'
+	Limit                      int
+	Offset                     int // skip this many hits of the tier-sorted pool
 }
 
 // SearchResult is one hit.
@@ -29,7 +30,24 @@ type SearchResult struct {
 	Highlighted            string // content with \x02/\x03 markers, "" if none
 	Rank                   float64
 	IndexedAt              time.Time
-	ChunkID                int64 // chunks rowid (a trigram hit is mapped to it); breaks indexed_at ties in timeline mode
+	ChunkID                int64 // chunks rowid (a trigram hit is mapped to it)
+	SourceID               int64
+	Ord                    int // 0-based chunk position in its source, by rowid
+	worktree, session      string
+}
+
+// scopeWhere is the sources filter of a scope (upstream surface plan Task 3):
+// session matches k.Session only when it is known, worktree matches k.Worktree
+// and rows an old binary wrote with worktree ”, project adds nothing. col
+// prefixes the column names ("sources." or "").
+func scopeWhere(col, scope string, k Key) (string, []any) {
+	switch scope {
+	case "session":
+		return " AND " + col + "session_id = ? AND ? <> ''", []any{k.Session, k.Session}
+	case "worktree":
+		return " AND " + col + "worktree IN (?, '')", []any{k.Worktree}
+	}
+	return "", nil
 }
 
 // rrfK: standard RRF constant (ST:1304).
@@ -119,9 +137,10 @@ func likeParam(s string) string {
 }
 
 // scopeSQL is the shared WHERE tail and its args (after the MATCH arg).
-func scopeSQL(table string, o SearchOpts) (string, []any) {
-	where := " AND sources.project = ?"
-	args := []any{o.Project}
+func scopeSQL(o SearchOpts) (string, []any) {
+	where, args := scopeWhere("sources.", o.Scope, Key{Project: o.Project, Worktree: o.Worktree, Session: o.Session})
+	where = " AND sources.project = ?" + where
+	args = append([]any{o.Project}, args...)
 	if o.Source != "" {
 		if o.SourceExact {
 			where += " AND sources.label = ?"
@@ -131,18 +150,14 @@ func scopeSQL(table string, o SearchOpts) (string, []any) {
 			args = append(args, likeParam(o.Source))
 		}
 	}
-	if o.ContentType != "" {
-		where += " AND " + table + ".content_type = ?"
-		args = append(args, string(o.ContentType))
-	}
 	return where, args
 }
 
 // ftsSearch runs one FTS table query (ST:638-831 plus the project filter).
 func (s *Store) ftsSearch(table, match string, limit int, o SearchOpts) ([]SearchResult, error) {
-	where, args := scopeSQL(table, o)
+	where, args := scopeSQL(o)
 	q := "SELECT " + table + ".title, " + table + ".content, " + table + ".content_type, sources.label, " +
-		"bm25(" + table + ", 5.0, 1.0) AS rank, highlight(" + table + ", 1, char(2), char(3)), sources.indexed_at, " + table + ".rowid, " + table + ".source_id " +
+		"bm25(" + table + ", 5.0, 1.0) AS rank, highlight(" + table + ", 1, char(2), char(3)), sources.indexed_at, " + table + ".rowid, " + table + ".source_id, sources.worktree, sources.session_id " +
 		"FROM " + table + " JOIN sources ON sources.id = " + table + ".source_id " +
 		"WHERE " + table + " MATCH ?" + where + " ORDER BY rank LIMIT ?"
 	args = append(append([]any{match}, args...), limit)
@@ -157,7 +172,7 @@ func (s *Store) ftsSearch(table, match string, limit int, o SearchOpts) ([]Searc
 		var r SearchResult
 		var ct, at string
 		var sourceID int64
-		if err := rows.Scan(&r.Title, &r.Content, &ct, &r.Source, &r.Rank, &r.Highlighted, &at, &r.ChunkID, &sourceID); err != nil {
+		if err := rows.Scan(&r.Title, &r.Content, &ct, &r.Source, &r.Rank, &r.Highlighted, &at, &r.ChunkID, &sourceID, &r.worktree, &r.session); err != nil {
 			return nil, err
 		}
 		r.ContentType = ContentType(ct)
@@ -165,6 +180,7 @@ func (s *Store) ftsSearch(table, match string, limit int, o SearchOpts) ([]Searc
 			r.Highlighted = ""
 		}
 		r.IndexedAt, _ = time.Parse(sqliteTime, at)
+		r.SourceID = sourceID
 		out = append(out, r)
 		ids = append(ids, sourceID)
 	}
@@ -185,7 +201,9 @@ func (s *Store) ftsSearch(table, match string, limit int, o SearchOpts) ([]Searc
 }
 
 // rrfSearch fuses porter and trigram hits by reciprocal rank, keyed by
-// source::title; Rank = -score (ST:1297-1337).
+// source::title; Rank = -score (ST:1297-1337). A scoped or paged search keys
+// by chunk instead, as v2 names a hit by source and ord: two chunks with one
+// title never fold there.
 func (s *Store) rrfSearch(query string, limit int, o SearchOpts) ([]SearchResult, error) {
 	fetch := max(limit*2, 10)
 	porter, err := s.ftsSearch("chunks", SanitizeQuery(query), fetch, o)
@@ -207,6 +225,9 @@ func (s *Store) rrfSearch(query string, limit int, o SearchOpts) ([]SearchResult
 	for _, list := range [][]SearchResult{porter, trigram} {
 		for i, r := range list {
 			k := r.Source + "::" + r.Title
+			if o.Scope != "" || o.Offset > 0 {
+				k = strconv.FormatInt(r.ChunkID, 10)
+			}
 			if e := byKey[k]; e != nil {
 				e.score += 1 / float64(rrfK+i+1)
 				continue

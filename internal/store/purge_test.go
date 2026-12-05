@@ -15,7 +15,7 @@ func TestPurgeSession(t *testing.T) {
 	s := openTest(t)
 	insertTestEvents(t, s, "s1", "/p", Event{Type: "a", Category: "file", Priority: 1, Data: "x"}, Event{Type: "b", Category: "git", Priority: 2, Data: "y"})
 	insertTestEvents(t, s, "s2", "/p", Event{Type: "a", Category: "file", Priority: 1, Data: "z"})
-	if _, err := s.Index("/p", "notes", []Chunk{{Title: "T", Content: "kept content"}}); err != nil {
+	if _, err := s.Index(tk("/p"), "notes", []Chunk{{Title: "T", Content: "kept content"}}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -42,7 +42,7 @@ func TestPurgeProjectLeavesOtherProjects(t *testing.T) {
 	s := openTest(t)
 	for _, p := range []string{"/p", "/q"} {
 		for _, label := range []string{"notes", "docs"} {
-			if _, err := s.Index(p, label, []Chunk{{Title: "T", Content: "gizmo widget " + p}, {Title: "U", Content: "second chunk"}}); err != nil {
+			if _, err := s.Index(tk(p), label, []Chunk{{Title: "T", Content: "gizmo widget " + p}, {Title: "U", Content: "second chunk"}}); err != nil {
 				t.Fatal(err)
 			}
 		}

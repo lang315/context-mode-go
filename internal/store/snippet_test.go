@@ -18,7 +18,7 @@ func TestDistinctiveTermsGolden(t *testing.T) {
 		"# D\nzeta iota kappa longidentifiername common",
 		"# E\nlambda iota kappa common",
 	}, "\n")
-	res, err := s.Index("p", "terms", ChunkMarkdown(md, ChunkMaxBytes))
+	res, err := s.Index(tk("p"), "terms", ChunkMarkdown(md, ChunkMaxBytes))
 	if err != nil || res.TotalChunks != 5 {
 		t.Fatalf("index: %+v %v", res, err)
 	}
@@ -32,7 +32,7 @@ func TestDistinctiveTermsGolden(t *testing.T) {
 	if !reflect.DeepEqual(got, want[:3]) {
 		t.Fatalf("DistinctiveTerms(3) = %q", got)
 	}
-	small, _ := s.Index("p", "small", []Chunk{{Title: "a", Content: "alpha"}, {Title: "b", Content: "alpha"}})
+	small, _ := s.Index(tk("p"), "small", []Chunk{{Title: "a", Content: "alpha"}, {Title: "b", Content: "alpha"}})
 	if got, err := s.DistinctiveTerms(small.SourceID, 40); got != nil || err != nil {
 		t.Fatalf("small source = %q %v", got, err)
 	}

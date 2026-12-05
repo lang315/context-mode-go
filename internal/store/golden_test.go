@@ -87,7 +87,7 @@ func goldenStore(t *testing.T, files []goldenFile) (*Store, map[string]int64) {
 	s := openTest(t)
 	ids := map[string]int64{}
 	for _, f := range files {
-		r, err := s.Index("p", f.Path, chunkCorpusFile(t, f.Path, f.Kind))
+		r, err := s.Index(tk("p"), f.Path, chunkCorpusFile(t, f.Path, f.Kind))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -173,12 +173,15 @@ func TestGoldenSearch(t *testing.T) {
 	s, _ := goldenStore(t, g.Files)
 	for _, c := range g.Cases {
 		id := "search:" + c.ID
+		if c.ID == "q30" { // contentType is gone from ctx_search (upstream surface spec §4)
+			continue
+		}
 		if skipKnown(t, id) {
 			continue
 		}
 		got, err := s.SearchWithFallback(c.Query, SearchOpts{
 			Project: "p", Source: c.Source, SourceExact: c.Mode == "exact",
-			ContentType: ContentType(c.ContentType), Limit: c.Limit, Mode: "relevance",
+			Limit: c.Limit,
 		})
 		if err != nil {
 			t.Fatalf("%s: %v", id, err)
