@@ -220,4 +220,4 @@ Spec decisions, made while writing this spec, to be confirmed with the plan:
 
 Open, found after the advisor review (2026-12-05), to put to the owner:
 - Source labels: Bash sources are `bash:<tool_use_id>` and batch sources `ctx_batch:<n>`, so a `source` line does not say what the source holds. Proposed: a Bash label `bash:<intent, at most 80 chars>#<tool_use_id>`.
-- Rule 2 never fires on Claude Code. In 860 real `AskUserQuestion` results from local transcripts, no answer was empty, and the 13 failures are user declines or input errors. Claude Code also delivers none of them to a hook: the live DB has 580 `error_tool` rows, none from a decline. Proposed: drop rule 2.
+- Rule 2 never fires on Claude Code. In local transcripts, none of 839 answered `AskUserQuestion` results has an empty answer, and the other 13 results are user declines or input errors. Claude Code also delivers none of them to a hook: the live DB has 580 `error_tool` rows, none from a decline. Proposed: drop rule 2.
