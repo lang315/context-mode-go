@@ -22,7 +22,7 @@ func (p *Policy) CheckReadPath(path string) error {
 	if !isPathInsideProject(path, p.projectDir, caseInsensitive) {
 		if _, ok := matchFileRules(cands, rules, func(r *fileRules) []fileRule { return r.readAllow }); !ok {
 			return fmt.Errorf(`File access blocked: "%s" resolves outside the project root `+
-				`(%s). context-mode confines ctx_execute_file to the workspace so it `+
+				`(%s). context-mode confines ctx_execute's file argument to the workspace so it `+
 				`cannot be used to bypass the host's sandbox/permission controls (issue #852). `+
 				`To intentionally process a file outside the project, add a host allow rule, `+
 				`e.g. "permissions": { "allow": ["Read(%s)"] } in your settings.`, path, p.projectDir,
