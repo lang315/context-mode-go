@@ -48,6 +48,14 @@ if (set === "state") {
       default: return { seq: i, kind: "edit", path: `cmd/tool${i % 7}/main.go` };
     }
   };
+  // A decision row whose line "decided #<seq>: <body>" is exactly `bytes` B (at most POINTER_MIN = 640).
+  const dec = (seq, key, bytes) => {
+    const head = `Q: ${key} → A: `;
+    const pad = bytes - Buffer.byteLength(`decided #${seq}: ${head}`, "utf8");
+    if (pad < 1 || bytes > 640) throw new Error(`dec ${seq}: bad size`);
+    return { seq, kind: "decision", key, body: head + "a".repeat(pad) };
+  };
+  const longKey = "long key " + "q".repeat(290) + "?";
   const stateCases = [
     ["formats", [
       { seq: 1, kind: "prompt", body: "first ask\nmore text" },
@@ -94,8 +102,33 @@ if (set === "state") {
       }),
       { seq: 81, kind: "prompt", body: "go" },
     ]],
+    // Three decisions fit, two are skipped, and their keys fill more: (spec §3.3 step 7).
+    ["more-queries", [
+      dec(1, 'say "hi" é?', 560), dec(2, "k2?", 560), dec(3, "k3?", 560), dec(4, "k4?", 560), dec(5, "k5?", 560),
+      { seq: 6, kind: "prompt", body: "go" },
+    ]],
+    // The lowest-seq skipped query does not fit, so step 7 stops there, though k2? would fit.
+    ["more-break", [
+      dec(1, longKey, 630), dec(2, "k2?", 560), dec(3, "k3?", 560), dec(4, "k4?", 560), dec(5, "k5?", 560),
+      { seq: 6, kind: "prompt", body: "go" },
+    ]],
     ["bulk", { bulk: 10000 }],
   ];
+  // Room left in a block: the wrapper and the empty more: line are reserved, so 2048 - bytes = budget - used.
+  const left = (text) => 2048 - Buffer.byteLength(text, "utf8");
+  const queryBytes = (q) => Buffer.byteLength(JSON.stringify([q]), "utf8") - 2;
+  const checks = {
+    "more-queries": (text) => {
+      const m = /\nmore: [^\n]*ctx_search\(queries:(\[.*\]), scope:"session"\)\n/.exec(text);
+      if (!m || m[1] === "[]" || !m[1].includes('\\"hi\\"')) throw new Error('more-queries: more: has no \\"hi\\" query');
+    },
+    "more-break": (text) => {
+      if (!text.includes('queries:[], scope:"session")')) throw new Error("more-break: more: is not empty");
+      if (text.includes("Q: k2? →")) throw new Error("more-break: k2? was taken");
+      if (queryBytes("k2?") > left(text)) throw new Error("more-break: k2? would not fit on its own");
+      if (queryBytes(longKey) <= left(text)) throw new Error("more-break: the long key would fit");
+    },
+  };
   const results = [];
   for (const [id, spec] of stateCases) {
     const rows = Array.isArray(spec) ? spec : range(1, spec.bulk).map(bulkRow);
@@ -105,6 +138,7 @@ if (set === "state") {
     const prefixed = renderState(full, 0, undefined, "mcp__cmgo__");
     for (const [name, text] of [["plain", plain], ["prefixed", prefixed]]) {
       if (Buffer.byteLength(text, "utf8") > 2048) throw new Error(`${id}: ${name} is over 2,048 B`);
+      checks[id]?.(text);
     }
     results.push(Array.isArray(spec) ? { id, rows, plain, prefixed } : { id, bulk: spec.bulk, plain, prefixed });
   }
