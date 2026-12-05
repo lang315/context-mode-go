@@ -66,7 +66,8 @@ func parseRule(raw string, base []string) (rule, bool) {
 	}
 	var parts []string
 	for _, p := range strings.Split(line, "/") {
-		if p != "" {
+		// Consecutive "**" match as one; merging keeps matching cheap.
+		if p != "" && !(p == "**" && len(parts) > 0 && parts[len(parts)-1] == "**") {
 			parts = append(parts, p)
 		}
 	}
@@ -100,37 +101,59 @@ func matches(r rule, segs []string) bool {
 			return false
 		}
 	}
+	m := &segMatcher{pat: r.parts, segs: segs, memo: make([]int8, (len(r.parts)+1)*(len(segs)+1))}
 	if r.anchored {
-		return matchSegs(r.parts, 0, segs, len(r.base))
+		return m.match(0, len(r.base))
 	}
 	for from := len(r.base); from < len(segs); from++ {
-		if matchSegs(r.parts, 0, segs, from) {
+		if m.match(0, from) {
 			return true
 		}
 	}
 	return false
 }
 
-// matchSegs matches every pattern segment against every remaining path
-// segment. "**" takes zero or more segments; a trailing "**" takes one or
-// more, so "build/**" leaves build walkable for "!build/keep.txt".
-func matchSegs(pat []string, p int, segs []string, s int) bool {
-	if p == len(pat) {
-		return s == len(segs)
+// segMatcher matches pattern segments against path segments. Results are
+// memoised on (pattern index, segment index), so many "**" stay
+// O(pattern×path²) instead of exponential.
+type segMatcher struct {
+	pat, segs []string
+	memo      []int8 // 0 unknown, 1 match, 2 no match
+}
+
+// match matches pat[p:] against segs[s:]. "**" takes zero or more segments;
+// a trailing "**" takes one or more, so "build/**" leaves build walkable for
+// "!build/keep.txt".
+func (m *segMatcher) match(p, s int) bool {
+	i := p*(len(m.segs)+1) + s
+	if m.memo[i] != 0 {
+		return m.memo[i] == 1
 	}
-	if pat[p] == "**" {
+	ok := m.compute(p, s)
+	m.memo[i] = 2
+	if ok {
+		m.memo[i] = 1
+	}
+	return ok
+}
+
+func (m *segMatcher) compute(p, s int) bool {
+	if p == len(m.pat) {
+		return s == len(m.segs)
+	}
+	if m.pat[p] == "**" {
 		first := s
-		if p == len(pat)-1 {
+		if p == len(m.pat)-1 {
 			first = s + 1
 		}
-		for k := first; k <= len(segs); k++ {
-			if matchSegs(pat, p+1, segs, k) {
+		for k := first; k <= len(m.segs); k++ {
+			if m.match(p+1, k) {
 				return true
 			}
 		}
 		return false
 	}
-	return s < len(segs) && globSeg(pat[p], segs[s]) && matchSegs(pat, p+1, segs, s+1)
+	return s < len(m.segs) && globSeg(m.pat[p], m.segs[s]) && m.match(p+1, s+1)
 }
 
 // globSeg matches one segment: "*" is zero or more characters, "?" one, "\x"

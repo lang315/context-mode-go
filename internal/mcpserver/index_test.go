@@ -1,6 +1,7 @@
 package mcpserver
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"os"
@@ -282,5 +283,22 @@ func TestIndexDenyLinkSpelling(t *testing.T) {
 	h.wantIndex(indexArgs("path", "ln"), "Indexed 0 source(s), 0 chunk(s) from ln.", false)
 	if n := h.rows("SELECT count(*) FROM sources WHERE label LIKE 'ln/%'"); n != 0 {
 		t.Errorf("%d files stored through the denied link", n)
+	}
+}
+
+// A cancelled call stops before the next item and stores nothing more
+// (whole-branch review finding 4).
+func TestStoreItemsCancelled(t *testing.T) {
+	h := newHarness(t, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	read := false
+	items := []indexItem{{label: "x", kind: "text", read: func() (string, bool) { read = true; return "x\n", true }}}
+	res, _ := storeItems(ctx, h.Deps, items, "x", "")
+	if textOf(res) != cancelledLine || !res.IsError || read {
+		t.Fatalf("%q (isError %v), read %v", textOf(res), res.IsError, read)
+	}
+	if n := h.rows("SELECT count(*) FROM sources"); n != 0 {
+		t.Fatalf("%d sources stored", n)
 	}
 }

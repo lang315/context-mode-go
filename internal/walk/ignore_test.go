@@ -1,8 +1,10 @@
 package walk
 
 import (
+	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // ignoredBy parses body as one .gitignore at base (a "/"-joined dir, "" for
@@ -54,5 +56,47 @@ func TestIgnoreRules(t *testing.T) {
 		if got := ignoredBy(c.body, c.base, c.path, c.dir); got != c.want {
 			t.Errorf("%s: %q at %q on %q (dir %v) = %v, want %v", c.name, c.body, c.base, c.path, c.dir, got, c.want)
 		}
+	}
+}
+
+// Many "**" against a deep path stay fast: matching is memoised (whole-branch
+// review finding 4). Unmemoised, 10 "**" over 24 levels takes minutes.
+func TestStarStarDeepPathFast(t *testing.T) {
+	rules := parseRules(strings.Repeat("**/", 10)+"zzz", nil)
+	segs := make([]string, 24)
+	for i := range segs {
+		segs[i] = "d"
+	}
+	start := time.Now()
+	if ignored(rules, segs, false) {
+		t.Fatal("d/.../d matched **/.../zzz")
+	}
+	if el := time.Since(start); el > 50*time.Millisecond {
+		t.Fatalf("took %v", el)
+	}
+	segs[23] = "zzz"
+	if !ignored(rules, segs, false) {
+		t.Fatal("d/.../zzz not matched")
+	}
+	// "**" between literals is not merged away: only the memo keeps it fast.
+	rules = parseRules(strings.Repeat("**/d/", 10)+"zzz", nil)
+	segs[23] = "d"
+	start = time.Now()
+	if ignored(rules, segs, false) {
+		t.Fatal("d/.../d matched **/d/.../zzz")
+	}
+	if el := time.Since(start); el > 50*time.Millisecond {
+		t.Fatalf("separated: took %v", el)
+	}
+}
+
+// Consecutive "**" are one: "a/**/**" still needs one segment below a.
+func TestStarStarMerged(t *testing.T) {
+	if r, _ := parseRule("**/**/a/**/**", nil); !slices.Equal(r.parts, []string{"**", "a", "**"}) {
+		t.Fatalf("parts %q", r.parts)
+	}
+	rules := parseRules("a/**/**", nil)
+	if ignored(rules, []string{"a"}, true) || !ignored(rules, []string{"a", "b"}, false) {
+		t.Fatal("a/**/** matches like a/**")
 	}
 }

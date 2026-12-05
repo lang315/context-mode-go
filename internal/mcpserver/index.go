@@ -100,7 +100,7 @@ func indexTool(ctx context.Context, d *Deps, rawArgs []byte, cr callRoots) (*mcp
 			return res, 0
 		}
 	}
-	return storeItems(d, items, from, file)
+	return storeItems(ctx, d, items, from, file)
 }
 
 // pathItems is the path branch (spec §2.3). The roots decision comes first:
@@ -171,10 +171,13 @@ func pathItems(d *Deps, p, source string, hasSource bool, cr callRoots) (items [
 }
 
 // storeItems stores each item and words the reply (spec §2.2 steps 3-4).
-func storeItems(d *Deps, items []indexItem, from, file string) (*mcp.CallToolResult, int64) {
+func storeItems(ctx context.Context, d *Deps, items []indexItem, from, file string) (*mcp.CallToolResult, int64) {
 	var sources, chunks int
 	var bytes, lastID int64
 	for _, it := range items {
+		if ctx.Err() != nil {
+			return reply(cancelledLine, true), bytes
+		}
 		text, ok := it.read()
 		if !ok {
 			continue
