@@ -45,18 +45,25 @@ func (d *Deps) localRoots() []string {
 
 // scratchpad is this session's scratchpad dir, or "". A found dir is kept per
 // session id; a miss is not, so a scratchpad made later is still found
-// (upstream index plan decision 5).
+// (upstream index plan decision 5). A kept dir is checked again on each use
+// and dropped when any of its steps fails, so a later swap to a link admits
+// nothing.
 func (d *Deps) scratchpad() string {
 	sid := d.session()
 	if sid == "" {
 		return ""
 	}
+	uid := os.Getuid()
 	d.scratchMu.Lock()
 	defer d.scratchMu.Unlock()
 	if dir, ok := d.scratchDirs[sid]; ok {
-		return dir
+		sess := filepath.Dir(dir)
+		slug := filepath.Dir(sess)
+		if ownedDir(filepath.Dir(slug), uid) && ownedDir(slug, uid) && ownedDir(sess, uid) && ownedDir(dir, uid) {
+			return dir
+		}
+		delete(d.scratchDirs, sid)
 	}
-	uid := os.Getuid()
 	dir := scratchpadDir(filepath.Join(d.Cfg.ClaudeTmpDir, "claude-"+strconv.Itoa(uid)), uid, sid)
 	if dir != "" {
 		if d.scratchDirs == nil {
@@ -75,15 +82,7 @@ func scratchpadDir(base string, uid int, sessionID string) string {
 	if sessionID == "" || sessionID == "." || sessionID == ".." || strings.Contains(sessionID, "/") {
 		return ""
 	}
-	owned := func(p string) bool {
-		fi, err := os.Lstat(p)
-		if err != nil || !fi.IsDir() {
-			return false
-		}
-		st, ok := fi.Sys().(*syscall.Stat_t)
-		return ok && int(st.Uid) == uid
-	}
-	if !owned(base) {
+	if !ownedDir(base, uid) {
 		return ""
 	}
 	entries, _ := os.ReadDir(base)
@@ -91,11 +90,21 @@ func scratchpadDir(base string, uid int, sessionID string) string {
 		slug := filepath.Join(base, e.Name())
 		sess := filepath.Join(slug, sessionID)
 		sp := filepath.Join(sess, "scratchpad")
-		if owned(slug) && owned(sess) && owned(sp) {
+		if ownedDir(slug, uid) && ownedDir(sess, uid) && ownedDir(sp, uid) {
 			return sp
 		}
 	}
 	return ""
+}
+
+// ownedDir reports whether p, lstat'ed, is a real dir (not a link) owned by uid.
+func ownedDir(p string, uid int) bool {
+	fi, err := os.Lstat(p)
+	if err != nil || !fi.IsDir() {
+		return false
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	return ok && int(st.Uid) == uid
 }
 
 // callRoots is what one tool call knows of the host's roots (spec §4 root

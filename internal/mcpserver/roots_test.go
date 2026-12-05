@@ -224,3 +224,33 @@ func TestIndexPlantedGitOutside(t *testing.T) {
 		})
 	}
 }
+
+// A cached scratchpad is checked again on every use: swapped for a link
+// after the first hit, it admits nothing (whole-branch review finding 3).
+func TestScratchpadCacheRechecked(t *testing.T) {
+	h := newHarness(t, nil)
+	tmp := realDir(t, t.TempDir())
+	h.Deps.Cfg.ClaudeTmpDir = tmp
+	h.Deps.Session = func() string { return "sid" }
+	sp := mkdirs(t, filepath.Join(tmp, "claude-"+strconv.Itoa(os.Getuid())), "slug/sid/scratchpad")
+	putFile(t, filepath.Join(sp, "a.txt"), "in scratch\n")
+	if _, isErr := h.call("ctx_index", args("path", filepath.Join(sp, "a.txt"))); isErr {
+		t.Fatal("scratchpad file refused")
+	}
+	outside := realDir(t, t.TempDir())
+	secret := filepath.Join(outside, "secret.txt")
+	putFile(t, secret, "TOPSECRET\n")
+	if err := os.RemoveAll(sp); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, sp); err != nil {
+		t.Fatal(err)
+	}
+	got, isErr := h.call("ctx_index", args("path", secret))
+	if got != outsideRootLine(secret, h.Project) || !isErr {
+		t.Fatalf("after swap: %q (isError %v)", got, isErr)
+	}
+	if got := h.Deps.scratchpad(); got != "" {
+		t.Fatalf("scratchpad after swap: %q", got)
+	}
+}
