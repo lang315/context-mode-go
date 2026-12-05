@@ -37,9 +37,9 @@ var searchSpec = toolSpec{
 	},
 }
 
-// sessionEventsSource is the source the directive's <session_search> block
-// names. cmgo answers it from the events table, not an indexed dump; PR 4
-// replaces the directive that names it.
+// sessionEventsSource is the reserved source the state block's more: line
+// names (PR 4 spec §3.1). cmgo answers it from the session_events table, not
+// an indexed dump.
 const sessionEventsSource = "session-events"
 
 func registerSearch(s *mcp.Server, d *Deps) {

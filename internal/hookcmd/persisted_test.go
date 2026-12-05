@@ -165,6 +165,25 @@ func TestPersistedRefused(t *testing.T) {
 		{"non-UTF-8", "s1", func(t *testing.T, env map[string]string) string {
 			return writePersisted(t, env, "s1", "bin.txt", append(bytes.Repeat([]byte("ok line\n"), 5000), 0xff, 0xfe, '\n'))
 		}, false},
+		{"session dir is a link", "s1", func(t *testing.T, env map[string]string) string {
+			other := writePersisted(t, env, "s2", "f.txt", content)
+			s2 := filepath.Dir(filepath.Dir(other))
+			if err := os.Symlink(s2, filepath.Join(filepath.Dir(s2), "s1")); err != nil {
+				t.Fatal(err)
+			}
+			return filepath.Join(filepath.Dir(s2), "s1", "tool-results", "f.txt")
+		}, true},
+		{"tool-results is a link", "s1", func(t *testing.T, env map[string]string) string {
+			other := writePersisted(t, env, "s2", "f.txt", content)
+			s1 := filepath.Join(filepath.Dir(filepath.Dir(filepath.Dir(other))), "s1")
+			if err := os.MkdirAll(s1, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(filepath.Dir(other), filepath.Join(s1, "tool-results")); err != nil {
+				t.Fatal(err)
+			}
+			return filepath.Join(s1, "tool-results", "f.txt")
+		}, true},
 		{"session id with slash", "s1/x", func(t *testing.T, env map[string]string) string {
 			return writePersisted(t, env, "s1", "f.txt", content)
 		}, true},

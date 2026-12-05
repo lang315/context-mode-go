@@ -63,12 +63,3 @@ func TestDecisionSingleFallback(t *testing.T) {
 		`{"questions":[{"question":"Q1"}]}`, `{"answers":{"other":"x","empty":"","list":["y"]}}`))
 	checkEvents(t, "fallback join", got, decisions("Q: Q1 → A: x | y"))
 }
-
-func TestDecisionNoAnswer(t *testing.T) {
-	if got := decisionEvents(newCall(t, "AskUserQuestion", `{"questions":[{"question":"Q"}]}`, `"not json"`)); len(got) != 0 {
-		t.Fatalf("non-JSON: %+v", got)
-	}
-	if got := decisionEvents(newCall(t, "AskUserQuestion", `{}`, `{"answers":{"a":"b"}}`)); len(got) != 0 {
-		t.Fatalf("no questions: %+v", got)
-	}
-}

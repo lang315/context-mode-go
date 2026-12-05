@@ -17,8 +17,8 @@ var errPersistedOutside = errors.New("persisted output path is outside this sess
 
 // readPersisted reads the file Claude Code persisted a large Bash output to
 // (PR 4 spec §7 steps 1-2). It must be <claudeDir>/projects/<slug>/<sid>/
-// tool-results/<file>, a regular file (not a link) of at most
-// persistedMaxBytes, inside the realpath of projects, holding UTF-8.
+// tool-results/<file>, a regular file of at most persistedMaxBytes with no
+// link anywhere below projects, holding UTF-8.
 // outside is true only for a path that breaks containment (the session id,
 // the lexical shape, a link, the realpath); the caller logs those. A missing
 // file, another kind of file, a size over the cap, a read error and
@@ -62,11 +62,14 @@ func readPersisted(path, claudeDir, sid string) (text string, ok, outside bool) 
 	if err != nil {
 		return "", false, false
 	}
-	if r, err := filepath.Rel(realProjects, realFile); err != nil || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) {
+	// No link anywhere below projects: a <sid> or tool-results dir that links
+	// to another session's dir must not pass.
+	if realFile != filepath.Join(append([]string{realProjects}, parts...)...) {
 		return "", false, true
 	}
-	// O_NONBLOCK: a file swapped for a FIFO after the Lstat must not block the hook.
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	// O_NOFOLLOW: a file swapped for a link after the checks is not followed.
+	// O_NONBLOCK: a file swapped for a FIFO must not block the hook.
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return "", false, false
 	}
