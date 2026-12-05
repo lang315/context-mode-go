@@ -46,6 +46,8 @@ Each is a correction found while planning, not a new decision. They are already 
 
 ## Decisions this plan takes where the spec is silent
 
+The owner approved decisions 1-5 (Q53) and Task 7's `CLAUDE.md` and skill edits (Q54) on 2026-12-05.
+
 1. **A path that is neither a regular file nor a directory** (FIFO, socket, device) gets the `INVALID_ARGS` line. In a walk, such entries are skipped. Reading a FIFO would block forever.
 2. **A path admitted only by a `Read()` allow rule:** if it does not exist, the reply is `OUTSIDE_ROOT`, never `INVALID_ARGS`, so the reply does not reveal whether an outside path exists. A folder admitted this way is walked with the folder itself as its containment root.
 3. **Labels keep the given spelling.** When the resolved path is inside `WorktreeDir` (case folded on darwin), the label is the rest of the path after `WorktreeDir` and its separator, with `/` separators. Otherwise it is `filepath.Rel(WorktreeDir, abs)` with `/` separators.
