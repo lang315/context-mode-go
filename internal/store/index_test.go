@@ -154,3 +154,68 @@ func TestConcurrentStoresSameFile(t *testing.T) {
 		t.Fatalf("chunks rows = %d", n)
 	}
 }
+
+func TestSourceChunks(t *testing.T) {
+	s := openTest(t)
+	res, err := s.Index("p", "src", []Chunk{{Title: "a", Content: "one"}, {Title: "b", Content: "two"}, {Title: "c", Content: "three"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.SourceChunks(res.SourceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 3 || got[0].Content != "one" || got[1].Title != "b" || got[2].Content != "three" {
+		t.Fatalf("SourceChunks = %+v", got)
+	}
+	if !(got[0].ID < got[1].ID && got[1].ID < got[2].ID) {
+		t.Fatalf("ids not in rowid order: %+v", got)
+	}
+}
+
+func TestRankChunks(t *testing.T) {
+	s := openTest(t)
+	res, err := s.Index("p", "src", []Chunk{{Content: "alpha beta"}, {Content: "gamma"}, {Content: "alpha alpha alpha"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs, _ := s.SourceChunks(res.SourceID)
+	scores, err := s.RankChunks(res.SourceID, "alpha")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(scores) != 2 || scores[cs[0].ID] <= 0 || scores[cs[2].ID] <= 0 {
+		t.Fatalf("scores = %v", scores)
+	}
+	if _, ok := scores[cs[1].ID]; ok {
+		t.Fatal("gamma scored")
+	}
+	if scores, err := s.RankChunks(res.SourceID, ""); err != nil || len(scores) != 0 {
+		t.Fatalf("empty query: %v, %v", scores, err)
+	}
+}
+
+func TestRankChunksAnyWord(t *testing.T) {
+	s := openTest(t)
+	res, _ := s.Index("p", "src", []Chunk{{Content: "needle here"}, {Content: "other text"}})
+	cs, _ := s.SourceChunks(res.SourceID)
+	scores, err := s.RankChunks(res.SourceID, "needle missingword")
+	if err != nil || scores[cs[0].ID] <= 0 {
+		t.Fatalf("scores = %v, %v", scores, err)
+	}
+}
+
+func TestNextLabelSerial(t *testing.T) {
+	s := openTest(t)
+	if n, err := s.NextLabelSerial("p", "ctx_batch:"); err != nil || n != 1 {
+		t.Fatalf("empty: %d, %v", n, err)
+	}
+	for _, l := range []struct{ p, label string }{{"p", "ctx_batch:1"}, {"p", "ctx_batch:7"}, {"q", "ctx_batch:9"}, {"p", "ctx_batch:x"}} {
+		if _, err := s.Index(l.p, l.label, []Chunk{{Content: "x"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n, err := s.NextLabelSerial("p", "ctx_batch:"); err != nil || n != 8 {
+		t.Fatalf("got %d, %v", n, err)
+	}
+}

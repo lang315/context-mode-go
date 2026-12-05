@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -183,4 +184,49 @@ func (s *Store) ChunkCount(project string) (int, error) {
 	var n int
 	err := s.db.QueryRow("SELECT COALESCE(SUM(chunk_count), 0) FROM sources WHERE project = ?", project).Scan(&n)
 	return n, err
+}
+
+// StoredChunk is one chunks row of a source.
+type StoredChunk struct {
+	ID             int64 // chunks rowid
+	Title, Content string
+}
+
+// SourceChunks returns the chunks of a source in rowid order.
+func (s *Store) SourceChunks(sourceID int64) ([]StoredChunk, error) {
+	rows, err := s.db.Query("SELECT rowid, title, content FROM chunks WHERE source_id = ? ORDER BY rowid", sourceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []StoredChunk
+	for rows.Next() {
+		var c StoredChunk
+		if err := rows.Scan(&c.ID, &c.Title, &c.Content); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// NextLabelSerial is 1 + the largest integer n of a label prefix+n in
+// project, or 1 when there is none.
+func (s *Store) NextLabelSerial(project, prefix string) (int, error) {
+	rows, err := s.db.Query(`SELECT label FROM sources WHERE project = ? AND label LIKE ? ESCAPE '\'`, project, strings.TrimSuffix(likeParam(prefix), "%")[1:]+"%")
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	next := 1
+	for rows.Next() {
+		var label string
+		if err := rows.Scan(&label); err != nil {
+			return 0, err
+		}
+		if n, err := strconv.Atoi(strings.TrimPrefix(label, prefix)); err == nil && n >= next {
+			next = n + 1
+		}
+	}
+	return next, rows.Err()
 }
