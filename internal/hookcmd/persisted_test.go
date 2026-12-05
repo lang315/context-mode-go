@@ -19,7 +19,7 @@ import (
 const (
 	persistedIntent = "Run the store tests"
 	persistedLabel  = "bash:" + persistedIntent + "#tu1"
-	persistedCap    = 2 << 20
+	persistedCap    = 1 << 20
 )
 
 // persistedEnv is compactEnv with a scratch CLAUDE_CONFIG_DIR.
@@ -197,7 +197,7 @@ func TestPersistedRefused(t *testing.T) {
 	}
 }
 
-// Review Focus 3: exactly 2 MiB is replaced; 2 MiB + 1 B is left alone, unlogged.
+// Review Focus 3: exactly 1 MiB is replaced; 1 MiB + 1 B is left alone, unlogged.
 func TestPersistedCapEdge(t *testing.T) {
 	for _, c := range []struct {
 		size     int
@@ -229,7 +229,7 @@ func TestPersistedMissing(t *testing.T) {
 	}
 }
 
-// Review Focus 1: a 2 MiB output with no newline.
+// Review Focus 1: a 1 MiB output with no newline.
 func TestPersistedSingleLine(t *testing.T) {
 	env := persistedEnv(t)
 	content := bytes.Repeat([]byte("x"), persistedCap)
@@ -291,10 +291,10 @@ func TestPersistedSkips(t *testing.T) {
 	}
 }
 
-// BenchmarkHookPersisted2MiB runs the posttooluse handler in-process on a
-// 2 MiB persisted `seq` output (PR 4 plan decision 5), with a fresh
+// BenchmarkHookPersisted1MiB runs the posttooluse handler in-process on a
+// 1 MiB persisted `seq` output (PR 4 plan decision 5), with a fresh
 // tool_use_id each iteration, as every real Bash call has.
-func BenchmarkHookPersisted2MiB(b *testing.B) {
+func BenchmarkHookPersisted1MiB(b *testing.B) {
 	env := persistedEnv(b)
 	content := seqOutput(persistedCap)
 	path := writePersisted(b, env, "s1", "f.txt", content)
