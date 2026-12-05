@@ -266,3 +266,21 @@ func TestPathLabelOf(t *testing.T) {
 		}
 	}
 }
+
+// A deny rule written on a link's name holds in a folder walk too: the walk
+// checks the spelling the user gave as well as the realpath (whole-branch
+// review finding 2).
+func TestIndexDenyLinkSpelling(t *testing.T) {
+	h := newHarness(t, nil)
+	h.writeSettings("Read(./ln/**)")
+	h.writeProjectFile("real/secret.txt", "TOPSECRET\n")
+	h.writeProjectFile("real/ok.txt", "ok\n")
+	if err := os.Symlink(filepath.Join(h.Project, "real"), filepath.Join(h.Project, "ln")); err != nil {
+		t.Fatal(err)
+	}
+	h.wantIndex(indexArgs("path", "ln/secret.txt"), "File access blocked by security policy: path matches Read deny pattern ./ln/**", true)
+	h.wantIndex(indexArgs("path", "ln"), "Indexed 0 source(s), 0 chunk(s) from ln.", false)
+	if n := h.rows("SELECT count(*) FROM sources WHERE label LIKE 'ln/%'"); n != 0 {
+		t.Errorf("%d files stored through the denied link", n)
+	}
+}
