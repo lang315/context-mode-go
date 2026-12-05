@@ -51,6 +51,8 @@
 
 ## Decisions this plan takes where the spec is silent
 
+Decisions 2, 5, 6 and 9 change approved spec text. They wait for the owner (Q40-Q43); the spec is updated once they are approved.
+
 1. **Source card bytes and kind.** cmgo has no `bytes_total` or `kind` column, so both are computed when the card is read.
    - Bytes is the length of `source_text.body` when that row exists. Otherwise it is the sum of the chunk content byte lengths.
    - Kind is `url` for a label starting with `http://` or `https://`, else `content`.
@@ -65,6 +67,11 @@
 6. **Backup** uses `VACUUM INTO '<path>'`. It writes a consistent copy while the DB is open, so no separate checkpoint-and-copy step is needed.
 7. **`source:"session-events"`** lists up to 5 matching events per query, newest first, as `<category> #<event id>: <data cut to 800 B>`, with the same `offset` and `More:` paging as relevance.
 8. **Purge row count:** `chunks` rows deleted plus `sources` rows deleted. Trigram rows are not counted.
+9. **Keys that are already repo keys are never remapped.** A submodule's key is its git dir (`r/.git/modules/sub`), and a bare repo's key is `x/repo.git`. Running `Resolve` again on such a key walks up into the parent repo and gives a different key, so every install would merge the submodule into its parent.
+   - `planRemap` and the doctor check skip any key whose dir directly holds a `HEAD` file.
+   - An old cwd key is a checkout dir, which never holds `HEAD` itself.
+10. **Pool only for scoped calls.** A `SearchWithFallback` call with `Scope == ""` and `Offset == 0` keeps today's path exactly, so the TS store goldens (ranking unchanged until PR 6) keep passing. `ctx_search` always passes a scope, so it uses the pool.
+11. **The zero-hit count includes memory files only in timeline mode,** because relevance does not search them in the base format.
 
 ## Review Focus
 
@@ -148,6 +155,7 @@
   - `TestResolveSubmodule`: `r/sub/.git` = `gitdir: ../.git/modules/sub\n` and `r/.git/modules/sub/HEAD` exists. The result is `Key = N(real(r/.git/modules/sub))`, because the base is not `.git` (spec §3.4 step 4), and `Worktree = N(real(r/sub))`.
   - `TestResolveMissingDir`: `dir = r/a/gone`, where `gone` does not exist, gives `Key = Worktree = N(real(r))`.
   - `TestResolveGitFileNoHead`: `r/x/.git` holds `gitdir: nowhere` and `r/.git/HEAD` exists. The result is `Key = N(real(r))`, because the walk goes on past an invalid `.git`.
+  - `TestResolveStable`: for every fixture above, `Resolve(Resolve(d).Key).Key == Resolve(d).Key`, except the submodule. For the submodule, assert that the key dir holds `HEAD` (decision 9 relies on it).
   - `TestResolveMatchesGit`: skip when `git` is not on PATH. Run `git init r`, make one commit, then `git worktree add ../w`. `Resolve(w).Key` equals `N(dirname(real(git -C w rev-parse --path-format=absolute --git-common-dir)))`, and `.Worktree` equals `N(real(git -C w rev-parse --show-toplevel))`. Git runs only in this test, never in the code under test.
   - `TestLoadIdentity`: `Load` with `CMGO_PROJECT_DIR = r/a` gives `ProjectDir = r/a` (as given, absolute), `ProjectKey = N(real(r))` and `Worktree = N(real(r))`.
 - [ ] **Step 2: Run** `go test ./internal/config -count=1`. Expect FAIL.
@@ -342,7 +350,7 @@ END;
     - `PurgeSource(p, "s9")` with no such row gives 0.
     - Purging by handle `s2` after id 1 is gone deletes `docs`.
 - [ ] **Step 2: Run** `go test ./internal/store -count=1`. Expect FAIL.
-- [ ] **Step 3: Implement.** The relevance pool is `searchPool = 200`. A timeline `SearchWithFallback` call no longer exists: `ctx_search` calls `Timeline`.
+- [ ] **Step 3: Implement.** The relevance pool is `searchPool = 200`, used only when `Scope != ""` or `Offset > 0` (decision 10). A timeline `SearchWithFallback` call no longer exists: `ctx_search` calls `Timeline`.
 - [ ] **Step 4: Run** `go test ./internal/store -count=1`. Expect PASS, golden included.
 - [ ] **Step 5: Commit** with the message `feat(store): scoped search with paging, source resolution, card, ordered text, v2 timeline, purge by source`.
 
@@ -408,7 +416,7 @@ Handler order (`U:search.ts:488-530`, base format):
    - The note joins the head after a space.
    - An empty text falls back to step 8.
 8. **Zero hits:** `U:search.ts:65-82` and `:92-104`.
-   - `n` is `CountSources(k, scope, label)` plus `len(mem)`.
+   - `n` is `CountSources(k, scope, label)`, plus `len(mem)` in timeline mode only (decision 11).
    - When there are no stored sources, the line `Source "<given>" is not a stored source in scope "<scope>".` stands alone, with no `ctx_index({content...})` line until PR 3.
 9. **`source:"session-events"`:** per query, `SessionEventsForSearch(project, q, "", offset+6)`, sliced at `offset`. The line format is decision 7. The paging rules are the same as step 6.
 
@@ -443,6 +451,7 @@ Handler order (`U:search.ts:488-530`, base format):
     - The page texts joined equal the source.
     - `offset:999999` gives `No more text past offset 40000 in source "big" (40000 B).`
   - `TestOrderedReadBash`: a source written by `IndexBashOutput` with a 30,000 B raw text that differs from its `ChunkPlainText` chunks. The pages join to the raw text byte for byte (spec §4).
+  - `TestOrderedReadOffsetPastHits`: `docs` has 2 matching chunks. `{"queries":["alpha"],"source":"docs","offset":5}` gives `No more hits past offset 5 in scope "worktree" across 1 source(s).`, not an ordered read from byte 5. The trigger probes every query at offset 0, apart from the paged search.
   - `TestOrderedReadNeedsNoMatch`: `{"queries":["alpha"],"source":"docs"}` gives ranked hits, not an ordered read.
   - `TestSearchCollisionNote`: sources `s2` (id 1) and `docs` (id 2). `{"queries":[""],"source":"s2"}` begins `Source "s2" in order, bytes 0-4 of 4: Source "s2": used the label s2 (s1); handle s2 is docs, search it with source:"docs".`
   - **`TestSearchLongLabel`:**
@@ -563,7 +572,7 @@ The `ctx_index` description does not change.
   func (s *Store) Backup(path string) error // VACUUM INTO path; fails if path exists
   ```
 - **The plan step,** in `cmd/cmgo`: `func planRemap(keys []string) (m []store.Remap, missing int)`.
-  - A key is planned when its path exists (`os.Stat`) and `config.Resolve(key)` gives a different `Key`.
+  - A key is planned when its path exists (`os.Stat`), its dir does not directly hold a `HEAD` file (decision 9), and `config.Resolve(key)` gives a different `Key`.
   - Its `Worktree` is `Resolve(key).Worktree`.
 - **`RemapProjects` per entry:**
   - **`sources`:** move the rows with `project = Old` to `New`, and set `worktree = Worktree` where `worktree IN (Old, '')`. When `(New, Worktree, label)` already exists, keep the newer `indexed_at`, and delete the older row with its chunks (both FTS tables).
@@ -577,6 +586,7 @@ The `ctx_index` description does not change.
     - One `x` is left: the newer one, with its chunks.
     - `stats_totals` for `/r` holds the sums.
     - The report is `{Keys:1, Sources:<moved>, Dropped:1, Missing:0}`.
+  - `TestPlanRemapSkipsRepoKeys` (cmd/cmgo): a submodule key `N(real(r/.git/modules/sub))` and a bare-repo key are not planned. A doctor run on the same DB reports `[OK] Project keys`.
   - `TestRemapKeepsOtherWorktree`: `/r/w1` and `/r/w2` both map to `/r`, with worktrees `/r/w1` and `/r/w2`, and both have label `x`. Both `x` rows remain (decision 5).
   - `TestBackup`: `Backup(p)` writes a DB that opens with the same `sources` count. A second `Backup(p)` errors.
   - **`TestInstallRemap`** (cmd/cmgo):
