@@ -131,9 +131,6 @@ func TestRRFRerankGolden(t *testing.T) {
 	checkHits(t, "source exact", search("connection", SearchOpts{Source: "docB", SourceExact: true}), []hit{
 		{"docB", "HTTP Server", Code, -0.03278688524590164},
 	})
-	checkHits(t, "code only", search("connection", SearchOpts{ContentType: Code}), []hit{
-		{"docB", "HTTP Server", Code, -0.03278688524590164},
-	})
 	checkHits(t, "pool limit 5", search("pool", SearchOpts{Limit: 5}), []hit{
 		{"log:run", "warn: pool exhausted", Prose, -0.03278688524590164},
 		{"docA", "Connection Pool", Prose, -0.03225806451612903},

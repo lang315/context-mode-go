@@ -7,8 +7,10 @@ tests skip or normalize exactly these cases and fail if a listed difference
 goes away (so this list cannot go stale silently).
 
 Case ID forms: `chunks:<path>`, `terms:<path>`, `sanitize:<query>`,
-`search:qNN`, `snippet:qNN#i@max` (store); `tNN` (tools.json step);
-`html:<path>` (fetch).
+`search:qNN`, `snippet:qNN#i@max` (store); `html:<path>` (fetch).
+The `tools.json` steps (TS `ctx_search` at the MCP level) and store case
+`search:q30` (`contentType`) are no longer compared: upstream surface spec §4
+replaced that tool's surface, and `v2-search.json` (v2.2.7) covers it.
 
 ## Bugs (parity bugs, not by design)
 
@@ -43,8 +45,6 @@ hard line breaks, blockquotes, and removal of script/style/nav/header/footer/nos
 
 No golden case differs because of a §2.2 item, so none is skipped:
 
-- Batch `NODE_OPTIONS` fs preload: batch commands in `tools.json`
-  never start `node`, so no `__CM_FS__` line appears on either side.
 - `executor:python-counters`: `ctx_execute` counts the bytes a Python run reads through
   `open()`/pathlib and receives on sockets (TS counts JS/TS only). No golden case runs
   Python through stats, so none is skipped. Spec: `2026-10-22-cmgo-python-sandbox-bytes-design.md`.
@@ -68,27 +68,10 @@ No golden case differs because of a §2.2 item, so none is skipped:
   window = the session) for the Bash results `cmgo-hook` compacted, counted in `stats_totals` too,
   so `ctx_stats` lists `bash-compact` and lifetime includes it. TS has no such tool. No golden case
   records one, so none is skipped. Its bytes count toward the session's processed total like the ctx_* tools. Spec: `2026-10-27-cmgo-bash-compact-design.md`.
-- Timeline sort (`t11`): differs on purpose, session memory spec §3.2. TS
-  keeps the best ranked matches and sorts them oldest first; cmgo ranks up to
-  200 matches, keeps the newest by `indexed_at` (ties: the later chunk) and
-  returns them oldest first. `t11` is soft-capped to 1 result per query and
-  all its chunks share one `indexed_at`, so cmgo returns the last-indexed
-  match (`batch:changelog,oversized`, Incident Report > Raw notes), TS the best
-  ranked (`batch:getting started,troubleshooting,unicode`). The Go output is
-  pinned in `goldenToolKnown`.
-- `search:strict-schema` (`t18`): differs on purpose, upstream surface spec §2.1 (S3).
-  `ctx_search` has a strict schema, so the legacy `query` field is refused with v2's one-line
-  error (`ctx_search: queries: Invalid input: expected array, received undefined; Unknown field
-  "query". ...`); TS stripped it and answered `Error: provide query or queries.`. Both are
-  errors and neither counts against the flood guard, so `t19` still matches. The Go output is
-  pinned in `goldenToolKnown`.
 - Fetch transport, one-DB layout, no mmap, busy handling, dropped platforms:
   not observable in these outputs.
 
 ## Not compared
 
-- `tools.json` masks (stored in the file, applied on both sides): dates
-  `YYYY-MM-DD HH:MM`, `<n>ms`, `<n.n>KB`, and the `search calls in <n>s`
-  window. KB sizes were checked once unmasked and matched.
 - HTML chunks: only the HTML → Markdown text is compared; its chunks follow
   from the Markdown chunker, which `chunks.json` covers.

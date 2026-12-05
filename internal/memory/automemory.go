@@ -34,13 +34,18 @@ func ProjectSlug(projectDir string) string {
 	}, projectDir)
 }
 
-// SearchAutoMemory ports searchAutoMemory (AM:57-188) for one query over
-// <projectDir>/CLAUDE.md, <claudeDir>/CLAUDE.md and the *.md files of
-// Claude Code's memory dir for the project, in that order, with at most one
-// hit per file and at most limit hits. claudeDir is config.Config.ClaudeDir
+// MemoryFile is one auto-memory file: its label, text and mtime.
+type MemoryFile struct {
+	Label, Text string
+	Mod         time.Time
+}
+
+// AutoMemoryFiles reads <projectDir>/CLAUDE.md, <claudeDir>/CLAUDE.md and the
+// *.md files of Claude Code's memory dir for the project, in that order,
+// skipping any that cannot be read. claudeDir is config.Config.ClaudeDir
 // ($CLAUDE_CONFIG_DIR, else ~/.claude). TS read <configDir>/memory/<hash>/,
 // a dir Claude Code does not write (spec §3.3).
-func SearchAutoMemory(query string, limit int, projectDir, claudeDir string) []MemoryHit {
+func AutoMemoryFiles(projectDir, claudeDir string) []MemoryFile {
 	type candidate struct{ path, label string }
 	cands := []candidate{{filepath.Join(projectDir, "CLAUDE.md"), "project/CLAUDE.md"}}
 	if claudeDir != projectDir { // AM:103, no duplicate label
@@ -53,19 +58,26 @@ func SearchAutoMemory(query string, limit int, projectDir, claudeDir string) []M
 			cands = append(cands, candidate{filepath.Join(memDir, e.Name()), "memory/" + e.Name()})
 		}
 	}
+	var out []MemoryFile
+	for _, c := range cands {
+		if b, mtime, ok := readMemoryFile(c.path); ok {
+			out = append(out, MemoryFile{Label: c.label, Text: string(b), Mod: mtime})
+		}
+	}
+	return out
+}
 
+// SearchAutoMemory ports searchAutoMemory (AM:57-188) for one query over the
+// AutoMemoryFiles, with at most one hit per file and at most limit hits.
+func SearchAutoMemory(query string, limit int, projectDir, claudeDir string) []MemoryHit {
 	terms := autoMemoryTerms(query)
 	var hits []MemoryHit
-	for _, c := range cands {
+	for _, f := range AutoMemoryFiles(projectDir, claudeDir) {
 		if len(hits) >= limit {
 			break
 		}
-		b, mtime, ok := readMemoryFile(c.path)
-		if !ok {
-			continue
-		}
-		if snippet, ok := autoMemorySnippet(string(b), terms); ok {
-			hits = append(hits, MemoryHit{Title: "[auto-memory] " + c.label, Content: snippet, Source: c.label, Timestamp: mtime})
+		if snippet, ok := autoMemorySnippet(f.Text, terms); ok {
+			hits = append(hits, MemoryHit{Title: "[auto-memory] " + f.Label, Content: snippet, Source: f.Label, Timestamp: f.Mod})
 		}
 	}
 	return hits

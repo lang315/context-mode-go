@@ -58,6 +58,28 @@ func hitLabels(hits []MemoryHit) string {
 	return strings.Join(out, ",")
 }
 
+func TestAutoMemoryFiles(t *testing.T) {
+	project, claudeDir, memDir := memoryFixture(t)
+	mtime := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	if err := os.Chtimes(filepath.Join(memDir, "a.md"), mtime, mtime); err != nil {
+		t.Fatal(err)
+	}
+	files := AutoMemoryFiles(project, claudeDir)
+	var labels []string
+	for _, f := range files {
+		labels = append(labels, f.Label)
+	}
+	if got := strings.Join(labels, ","); got != "project/CLAUDE.md,user/CLAUDE.md,memory/a.md,memory/b.md" {
+		t.Fatalf("labels = %s", got)
+	}
+	if files[2].Text != "Widget note A." || !files[2].Mod.Equal(mtime) {
+		t.Fatalf("a.md = %+v", files[2])
+	}
+	if got := AutoMemoryFiles(claudeDir, claudeDir); len(got) != 1 || got[0].Label != "project/CLAUDE.md" {
+		t.Fatalf("project = config dir: %+v", got)
+	}
+}
+
 func TestSearchAutoMemoryCandidates(t *testing.T) {
 	project, claudeDir, memDir := memoryFixture(t)
 	hits := SearchAutoMemory("WIDGET", 10, project, claudeDir)

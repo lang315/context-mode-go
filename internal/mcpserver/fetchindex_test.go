@@ -47,7 +47,7 @@ func newFetchSite(t *testing.T) *fetchSite {
 
 func searchSource(t *testing.T, h *harness, q, label string) []store.SearchResult {
 	t.Helper()
-	res, err := h.Deps.Store.SearchWithFallback(q, store.SearchOpts{Project: h.Deps.Cfg.ProjectKey, Source: label, SourceExact: true, Limit: 3, Mode: "relevance"})
+	res, err := h.Deps.Store.SearchWithFallback(q, store.SearchOpts{Project: h.Deps.Cfg.ProjectKey, Source: label, SourceExact: true, Limit: 3})
 	if err != nil {
 		t.Fatal(err)
 	}

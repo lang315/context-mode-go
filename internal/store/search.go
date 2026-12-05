@@ -15,13 +15,11 @@ import (
 // SearchOpts scopes a search. Project is always applied.
 type SearchOpts struct {
 	Project, Worktree, Session string
-	Scope                      string      // "session" | "worktree" | "project"; "" = "project"
-	Source                     string      // "" = all
-	SourceExact                bool        // true: label = ?, false: label LIKE %x% ESCAPE '\'
-	ContentType                ContentType // "" = any; goes with the 2a ctx_search (upstream surface plan Task 4)
+	Scope                      string // "session" | "worktree" | "project"; "" = "project"
+	Source                     string // "" = all
+	SourceExact                bool   // true: label = ?, false: label LIKE %x% ESCAPE '\'
 	Limit                      int
-	Offset                     int    // relevance: skip this many hits of the tier-sorted pool
-	Mode                       string // "relevance" | "timeline"
+	Offset                     int // skip this many hits of the tier-sorted pool
 }
 
 // SearchResult is one hit.
@@ -31,7 +29,7 @@ type SearchResult struct {
 	Highlighted            string // content with \x02/\x03 markers, "" if none
 	Rank                   float64
 	IndexedAt              time.Time
-	ChunkID                int64 // chunks rowid (a trigram hit is mapped to it); breaks indexed_at ties in timeline mode
+	ChunkID                int64 // chunks rowid (a trigram hit is mapped to it)
 	SourceID               int64
 	Ord                    int // 0-based chunk position in its source, by rowid
 	worktree, session      string
@@ -138,7 +136,7 @@ func likeParam(s string) string {
 }
 
 // scopeSQL is the shared WHERE tail and its args (after the MATCH arg).
-func scopeSQL(table string, o SearchOpts) (string, []any) {
+func scopeSQL(o SearchOpts) (string, []any) {
 	where, args := scopeWhere("sources.", o.Scope, Key{Project: o.Project, Worktree: o.Worktree, Session: o.Session})
 	where = " AND sources.project = ?" + where
 	args = append([]any{o.Project}, args...)
@@ -151,16 +149,12 @@ func scopeSQL(table string, o SearchOpts) (string, []any) {
 			args = append(args, likeParam(o.Source))
 		}
 	}
-	if o.ContentType != "" {
-		where += " AND " + table + ".content_type = ?"
-		args = append(args, string(o.ContentType))
-	}
 	return where, args
 }
 
 // ftsSearch runs one FTS table query (ST:638-831 plus the project filter).
 func (s *Store) ftsSearch(table, match string, limit int, o SearchOpts) ([]SearchResult, error) {
-	where, args := scopeSQL(table, o)
+	where, args := scopeSQL(o)
 	q := "SELECT " + table + ".title, " + table + ".content, " + table + ".content_type, sources.label, " +
 		"bm25(" + table + ", 5.0, 1.0) AS rank, highlight(" + table + ", 1, char(2), char(3)), sources.indexed_at, " + table + ".rowid, " + table + ".source_id, sources.worktree, sources.session_id " +
 		"FROM " + table + " JOIN sources ON sources.id = " + table + ".source_id " +

@@ -107,7 +107,7 @@ func TestPurgeProject(t *testing.T) {
 	if out, isErr := h.call("ctx_purge", `{"project":true,"confirm":true}`); isErr || out != purgeSummary(a+b+c, "project") {
 		t.Fatalf("isErr=%v %q, want %q", isErr, out, purgeSummary(a+b+c, "project"))
 	}
-	if out, isErr := h.call("ctx_search", `{"queries": ["gizmo"]}`); !isErr || out != emptyKBMessage {
+	if out, isErr := h.call("ctx_search", `{"queries": ["gizmo"]}`); isErr || out != `No hits in scope "worktree" across 0 source(s).` {
 		t.Fatalf("KB not empty: %q", out)
 	}
 	if n, _ := h.Deps.Store.ChunkCount(other); n != 1 {

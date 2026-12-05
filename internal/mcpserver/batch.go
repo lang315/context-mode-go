@@ -196,12 +196,12 @@ func answerQueries(d *Deps, label string, queries []string, share int, own map[i
 	seen := map[int64]bool{}
 	var lines []string
 	for qi, q := range queries {
-		hits, err := d.Store.SearchWithFallback(q, store.SearchOpts{Project: d.Cfg.ProjectKey, Source: label, SourceExact: true, Limit: batchSearchLimit, Mode: "relevance"})
+		hits, err := d.Store.SearchWithFallback(q, store.SearchOpts{Project: d.Cfg.ProjectKey, Source: label, SourceExact: true, Limit: batchSearchLimit})
 		if err != nil {
 			return nil, nil, err
 		}
 		if len(hits) == 0 {
-			if hits, err = d.Store.SearchWithFallback(q, store.SearchOpts{Project: d.Cfg.ProjectKey, Limit: batchSearchLimit, Mode: "relevance"}); err != nil {
+			if hits, err = d.Store.SearchWithFallback(q, store.SearchOpts{Project: d.Cfg.ProjectKey, Limit: batchSearchLimit}); err != nil {
 				return nil, nil, err
 			}
 		}
