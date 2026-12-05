@@ -1,6 +1,6 @@
 # cmgo upstream sync PR 2a and 2b: v2 tool surface and search: design
 
-Date: 2026-12-04. Status: decisions approved by the owner in the grilling session (Q4, Q9, Q12, Q13, Q17-Q20, Q24, Q25, Q27, Q32-Q36). This spec covers PR 2 of the upstream v2 sync, split in two stacked PRs (Q32): **2a** tool surface and routing, **2b** search, project identity and the Bash handle.
+Date: 2026-12-04. Status: decisions approved by the owner in the grilling session (Q4, Q9, Q12, Q13, Q17-Q20, Q24, Q25, Q27, Q32-Q39). This spec covers PR 2 of the upstream v2 sync, split in two stacked PRs (Q32): **2a** tool surface and routing, **2b** search, project identity and the Bash handle.
 
 ## 0. Context
 
@@ -252,10 +252,11 @@ The migration is idempotent: every `cmgo install` runs it, and a run with nothin
 
 ## 5. Rollout
 
+- **2a and 2b are installed together (Q38).** 2a merges on its own but is not installed until 2b is merged: 2a's empty-intent pointer `ctx_search({queries:[""], source:...})` needs 2b's ordered read, and 2a's `ctx_search` still has the flood guard.
 - Both PRs need `go install ./cmd/...` and `cmgo install`, on owner request only. `install` refreshes the embedded skills, and in 2b it also runs the key migration, which takes its own backup.
 - **Back up first.** Copy `cmgo.db` (after a WAL checkpoint) **before** `go install`. Both PRs add store migrations, and the first hook after `go install` runs them. The C13 backup in `cmgo install` comes too late to cover them.
 - **Mixed window:** once the new hook is installed, it names the new tools. A running `serve` still exposes the old ones until `/mcp` reconnects or a new session starts. Reconnect after installing.
-- **Success check** (Q23, Q27): one week after 2a, rerun the net accounting scripts and compare `ctx_*` adoption with the week before. If adoption drops, grow the instructions text before PR 3.
+- **Success check** (Q23, Q27): one week after the 2a+2b install, rerun the net accounting scripts and compare `ctx_*` adoption with the week before. If adoption drops, grow the instructions text before PR 3.
 
 ## 6. Order of work
 
@@ -285,4 +286,6 @@ The migration is idempotent: every `cmgo install` runs it, and a run with nothin
   - Every other source falls back to its chunks joined in rowid order, which is not exact.
   - Storing raw text for every source was rejected: it costs one more copy of the text and cuts against the low-disk-writes goal. 2a's span chunker (`store.ChunkSpans`, §2.2) already makes `ctx_execute` and `ctx_batch` sources exact spans, so the fallback (chunk contents joined with no separator, in rowid order) is exact for them too. URL and imported sources stay approximate until PR 6 brings the v2 chunker.
 - **Keys stay lowercased (Q36 correction, approved 2026-12-04).** Tested on this machine: `filepath.EvalSymlinks` returns `.../PROJ` for a dir created as `Proj`. It keeps the input case and does not give the canonical one. Unlowercased keys would split one project when `CLAUDE_PROJECT_DIR` is spelled in two cases.
+- **Install 2a with 2b (Q38, approved 2026-12-05).** See §5. The success check is measured after both are installed.
+- **Read and Grep leave the PreToolUse matcher (Q39, approved 2026-12-05).** With the tips dropped (D2) the hook does nothing for them. This saves one `cmgo-hook` process per Read or Grep call. Accepted cost: the statusline loses the `read-redirected` events, the "bytes avoided" of Reads over 50 KB.
 - **Agent PreToolUse matcher:** removed only when no other routing needs it. It is decided in the plan after a grep, and it needs no owner input.
