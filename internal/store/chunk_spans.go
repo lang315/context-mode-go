@@ -39,6 +39,9 @@ func ChunkSpans(text string, maxBytes int) []Chunk {
 			for cut > 0 && !utf8.RuneStart(line[cut]) {
 				cut--
 			}
+			if cut == 0 { // no rune start in reach (invalid UTF-8): cut at the limit so the loop moves on
+				cut = maxBytes
+			}
 			add(line[:cut])
 			line = line[cut:]
 			start += cut
