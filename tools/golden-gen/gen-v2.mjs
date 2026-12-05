@@ -1,9 +1,9 @@
 // Generates testdata/golden/v2-tools.json (case set "tools", the default),
-// v2-search.json (case set "search") or v2-index.json (case set "index") from
-// upstream context-mode v2.2.7 handlers, called directly (no MCP host). Run by
-// hand only, never from go test.
+// v2-search.json (case set "search"), v2-index.json (case set "index") or
+// v2-state.json (case set "state") from upstream context-mode v2.2.7 code,
+// called directly (no MCP host). Run by hand only, never from go test.
 //
-//   node gen-v2.mjs <scratch copy of the v2.2.7 clone> <output json> [tools|search|index]
+//   node gen-v2.mjs <scratch copy of the v2.2.7 clone> <output json> [tools|search|index|state]
 //
 // Setup (upstream surface spec §4, docs/.../pr2-facts-goldengen.md): Node
 // 24.16; the clone copied into scratch with node_modules (zod@^4, htmlparser2,
@@ -17,14 +17,100 @@ import { pathToFileURL } from "node:url";
 
 const [up, out] = process.argv.slice(2, 4).map((p) => resolve(p));
 const set = process.argv[4] ?? "tools";
-if (!up || !out || !["tools", "search", "index"].includes(set)) {
-  console.error("usage: node gen-v2.mjs <v2 scratch copy> <output json> [tools|search|index]");
+if (!up || !out || !["tools", "search", "index", "state"].includes(set)) {
+  console.error("usage: node gen-v2.mjs <v2 scratch copy> <output json> [tools|search|index|state]");
   process.exit(2);
 }
 const proj = process.env.CLAUDE_PROJECT_DIR;
 if (!proj) {
   console.error("CLAUDE_PROJECT_DIR must point at a scratch project dir");
   process.exit(2);
+}
+
+// The state set (PR 4 plan, Task 0): renderState from src/core/compaction/render.ts,
+// called on journal rows with no DB and no tool handler. A row in shorthand is
+// {seq, kind, key?, path?, body?, tool?, ok?}; it is filled to a full JournalRow
+// of session "s1" at turn 0. "bulk" is stored as {bulk: 10000} and rebuilt by
+// the Go test with the same formula.
+if (set === "state") {
+  const { renderState } = await import(pathToFileURL(join(up, "src/core/compaction/render.ts")).href);
+  const row = (r) => ({
+    seq: r.seq, session_id: "s1", worktree: null, agent: null, kind: r.kind, tool: r.tool ?? null,
+    key: r.key ?? null, path: r.path ?? null, ok: r.ok ?? 1, exit_code: null, bytes: null, body: r.body ?? "",
+    turn: 0, sandbox_bytes: null, returned_bytes: null, created_at: null, accessed_at: null,
+  });
+  const range = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => a + i);
+  const bulkRow = (i) => {
+    switch (i % 4) {
+      case 0: return { seq: i, kind: "prompt", body: `request number ${i} about module ${i % 37}` };
+      case 1: return { seq: i, kind: "edit", path: `internal/pkg${i % 23}/file${i % 41}.go` };
+      case 2: { const key = `Which option for item ${i % 19}?`; return { seq: i, kind: "decision", key, body: `Q: ${key} → A: choice ${i % 5}` }; }
+      default: return { seq: i, kind: "edit", path: `cmd/tool${i % 7}/main.go` };
+    }
+  };
+  const stateCases = [
+    ["formats", [
+      { seq: 1, kind: "prompt", body: "first ask\nmore text" },
+      { seq: 2, kind: "index", key: "docs-a" },
+      { seq: 3, kind: "edit", path: "b.ts" },
+      { seq: 4, kind: "edit", path: "a.ts" },
+      { seq: 5, kind: "edit", path: "b.ts" },
+      { seq: 6, kind: "cmd", tool: "Bash", key: "Bash:npm test", ok: 0 },
+      { seq: 7, kind: "prompt", body: "fix it\r\nnow" },
+    ]],
+    ["decisions", [
+      { seq: 1, kind: "decision", key: "deploy?", body: "Q: deploy? → A: Yes" },
+      { seq: 2, kind: "edit", path: "a.ts" },
+      { seq: 3, kind: "prompt", body: "first ask" },
+      { seq: 4, kind: "prompt", body: "go" },
+    ]],
+    ["repeats", [
+      { seq: 1, kind: "decision", key: "db?", body: "Q: db? → A: SQLite" },
+      { seq: 2, kind: "edit", path: "x.go" },
+      { seq: 3, kind: "edit", path: "x.go" },
+      { seq: 4, kind: "decision", key: "db?", body: "Q: db? → A: Postgres" },
+      { seq: 5, kind: "edit", path: "x.go" },
+      { seq: 6, kind: "edit", path: "x.go" },
+      { seq: 7, kind: "prompt", body: "\n\n  lead blank\nsecond" },
+    ]],
+    ["pointer-now", [
+      { seq: 1, kind: "edit", path: "a.ts" },
+      { seq: 2, kind: "prompt", body: "p" + "x".repeat(700) },
+    ]],
+    ["pointer-asked", [
+      { seq: 1, kind: "prompt", body: "é".repeat(1000) },
+      { seq: 2, kind: "prompt", body: "now" },
+    ]],
+    ["utf8", [
+      { seq: 1, kind: "prompt", body: "sửa lỗi đăng nhập 🙂" },
+      { seq: 2, kind: "edit", path: "dür/ü.go" },
+      { seq: 3, kind: "prompt", body: "检查 测试" },
+    ]],
+    ["more", [
+      ...range(1, 60).map((i) => ({ seq: i, kind: "edit", path: "src/" + "d".repeat(60) + `/file${i}.go` })),
+      ...range(61, 80).map((i) => {
+        const key = `Question number ${i} about a long topic name?`;
+        return { seq: i, kind: "decision", key, body: `Q: ${key} → A: choice ${i}` };
+      }),
+      { seq: 81, kind: "prompt", body: "go" },
+    ]],
+    ["bulk", { bulk: 10000 }],
+  ];
+  const results = [];
+  for (const [id, spec] of stateCases) {
+    const rows = Array.isArray(spec) ? spec : range(1, spec.bulk).map(bulkRow);
+    if (rows[rows.length - 1].kind === "index") throw new Error(id + ": last row is an index row; upto would differ from cmgo's");
+    const full = rows.map(row);
+    const plain = renderState(full, 0, undefined, "");
+    const prefixed = renderState(full, 0, undefined, "mcp__cmgo__");
+    for (const [name, text] of [["plain", plain], ["prefixed", prefixed]]) {
+      if (Buffer.byteLength(text, "utf8") > 2048) throw new Error(`${id}: ${name} is over 2,048 B`);
+    }
+    results.push(Array.isArray(spec) ? { id, rows, plain, prefixed } : { id, bulk: spec.bulk, plain, prefixed });
+  }
+  writeFileSync(out, JSON.stringify({ upstream: "v2.2.7", cases: results }, null, 2) + "\n");
+  console.log(`wrote ${results.length} cases to ${out}`);
+  process.exit(0);
 }
 
 // The prompt module v2's build/build.mjs writes (build.mjs:172-185), from the raw .md files.
