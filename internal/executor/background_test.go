@@ -106,3 +106,36 @@ func TestRunBackground(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 }
+
+// A background run that exits is forgotten: its pid leaves the registry, so
+// Shutdown cannot signal a reused pid, and its temp dir is removed.
+func TestBackgroundExitCleansUp(t *testing.T) {
+	e := newTestExec(t)
+	t.Cleanup(e.Shutdown)
+	marker := filepath.Join(t.TempDir(), "tmpdir")
+	res := run(t, e, Request{Language: Shell, Code: `echo "$TMPDIR" > ` + shQuote(marker), Background: true})
+	if !res.Backgrounded || res.Pid <= 0 {
+		t.Fatalf("got %+v", res)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for len(bgPgids(e)) != 0 {
+		if time.Now().After(deadline) {
+			t.Fatalf("pid %d still registered after exit: %v", res.Pid, bgPgids(e))
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	b, err := os.ReadFile(marker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := strings.TrimSpace(string(b))
+	for deadline := time.Now().Add(2 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if _, err := os.Stat(dir); os.IsNotExist(err) {
+			break
+		}
+		if time.Now().After(deadline) {
+			os.RemoveAll(dir)
+			t.Fatalf("temp dir %s left after exit", dir)
+		}
+	}
+}

@@ -87,7 +87,7 @@ func (e *Executor) Run(ctx context.Context, r Request) (Result, error) {
 	}
 
 	if r.Background {
-		res, err := e.detach(argv, cwd, env)
+		res, err := e.detach(argv, cwd, env, dir)
 		keep = err == nil
 		return res, err
 	}
@@ -165,9 +165,9 @@ func (e *Executor) spawn(ctx context.Context, argv []string, cwd string, env []s
 }
 
 // detach starts argv in its own process group with no output and returns at
-// once. The group is recorded for Shutdown, and a goroutine reaps the leader
-// so a finished run does not linger as a zombie.
-func (e *Executor) detach(argv []string, cwd string, env []string) (Result, error) {
+// once. The group is recorded for Shutdown until the leader exits; then a
+// goroutine reaps it, forgets the pid (it may be reused) and removes dir.
+func (e *Executor) detach(argv []string, cwd string, env []string, dir string) (Result, error) {
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir, cmd.Env = cwd, env
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -178,7 +178,13 @@ func (e *Executor) detach(argv []string, cwd string, env []string) (Result, erro
 	e.mu.Lock()
 	e.bg[pid] = struct{}{}
 	e.mu.Unlock()
-	go cmd.Wait()
+	go func() {
+		cmd.Wait()
+		e.mu.Lock()
+		delete(e.bg, pid)
+		e.mu.Unlock()
+		os.RemoveAll(dir)
+	}()
 	return Result{Backgrounded: true, Pid: pid}, nil
 }
 
