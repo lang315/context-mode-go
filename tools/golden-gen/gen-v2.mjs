@@ -1,7 +1,8 @@
-// Generates testdata/golden/v2-tools.json from upstream context-mode v2.2.7
+// Generates testdata/golden/v2-tools.json (case set "tools", the default) or
+// v2-search.json (case set "search") from upstream context-mode v2.2.7
 // handlers, called directly (no MCP host). Run by hand only, never from go test.
 //
-//   node gen-v2.mjs <scratch copy of the v2.2.7 clone> <output json>
+//   node gen-v2.mjs <scratch copy of the v2.2.7 clone> <output json> [tools|search]
 //
 // Setup (upstream surface spec §4, docs/.../pr2-facts-goldengen.md): Node
 // 24.16; the clone copied into scratch with node_modules (zod@^4, htmlparser2,
@@ -13,9 +14,10 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-const [up, out] = process.argv.slice(2).map((p) => resolve(p));
-if (!up || !out) {
-  console.error("usage: node gen-v2.mjs <v2 scratch copy> <output json>");
+const [up, out] = process.argv.slice(2, 4).map((p) => resolve(p));
+const set = process.argv[4] ?? "tools";
+if (!up || !out || (set !== "tools" && set !== "search")) {
+  console.error("usage: node gen-v2.mjs <v2 scratch copy> <output json> [tools|search]");
   process.exit(2);
 }
 const proj = process.env.CLAUDE_PROJECT_DIR;
@@ -45,7 +47,7 @@ const { TOOLS, checkCall } = await import(pathToFileURL(join(up, "src/core/tools
 const tool = (name) => TOOLS.find((t) => t.name === name);
 
 const sh = (code, extra = {}) => ({ language: "shell", code, ...extra });
-const cases = [
+const toolCases = [
   ["x-bare", "ctx_execute", sh("echo hi")],
   ["x-empty", "ctx_execute", sh("true")],
   ["x-fail", "ctx_execute", sh("echo out; echo err >&2; exit 3")],
@@ -72,36 +74,129 @@ const cases = [
   ["b-cwd", "ctx_batch", { commands: ["echo a"], queries: ["a"], cwd: "/" }],
 ];
 
-const results = [];
-for (const [id, name, input] of cases) {
-  // A fresh DB per case (tests/prd9-sandbox.test.mjs:114); code runs in the scratch project.
+// The search set (upstream surface 2b plan, Task 0). setup entries are stored
+// with v2's ctx_index {content, source} in session `session` (default "gen")
+// on the case's fresh DB before the call; a "hook" case records
+// REPLACE_HANDLE_LINE(...args). An input may be a function of the results so
+// far (q-ordered-2 pages on from q-ordered-1).
+let big = "";
+for (let i = 1; i <= 2500; i++) big += "line " + String(i).padStart(4, "0") + " alpha\n";
+big = big.slice(0, -1); // v2 stores a text without its final newline; the ordered read must join back to the input
+const docs = [{ source: "docs", content: "alpha beta\n" }];
+const bigSetup = [{ source: "big", content: big }];
+const moreOffset = (text) => {
+  const m = /\nMore: .*offset:(\d+)/.exec(text);
+  return m === null ? null : Number(m[1]);
+};
+const searchCases = [
+  ["q-zero", "ctx_search", { queries: ["qqqzzz"] }],
+  ["q-zero-offset", "ctx_search", { queries: ["qqqzzz"], offset: 5 }],
+  ["q-blank-source", "ctx_search", { queries: ["qqqzzz"], source: "  " }],
+  ["q-unknown", "ctx_search", { queries: ["alpha"], source: "nope" }],
+  ["q-unknown-empty", "ctx_search", { queries: ["alpha"], source: "nope" }, []],
+  ["q-wider", "ctx_search", { queries: ["alpha"], scope: "session", source: "docs" }, [{ ...docs[0], session: "other" }]],
+  ["q-collision", "ctx_search", { queries: [""], source: "s2" }, [{ source: "s2", content: "one\n" }, { source: "docs", content: "two\n" }]],
+  ["q-handle", "ctx_search", { queries: [""], source: "s1" }],
+  ["q-ordered-1", "ctx_search", { queries: [""], source: "big" }, bigSetup],
+  ["q-ordered-2", "ctx_search", (r) => ({ queries: [""], source: "big", offset: moreOffset(r.get("q-ordered-1").text) }), bigSetup],
+  ["q-past-end", "ctx_search", { queries: [""], source: "big", offset: 999999 }, bigSetup],
+  ["q-args-offset", "ctx_search", { queries: ["a"], sort: "timeline", offset: 3 }],
+  ["q-args-after", "ctx_search", { queries: ["a"], after: 5 }],
+  ["s-q-limit", "ctx_search", { queries: ["a"], limit: 3 }],
+  ["s-q-scope", "ctx_search", { queries: ["a"], scope: "all" }],
+  ["s-q-offset", "ctx_search", { queries: ["a"], offset: -1 }],
+  ["p-no-scope", "ctx_purge", {}],
+  ["p-many", "ctx_purge", { session: "a", source: "b" }],
+  ["h-line", "hook", ["ls -la", "s5", 17006]],
+];
+const { REPLACE_HANDLE_LINE } = await import(pathToFileURL(join(up, "src/core/contracts/constants.ts")).href);
+
+// fresh makes a new DB root (tests/prd9-sandbox.test.mjs:114) and a ctx maker
+// for it; code runs in the scratch project.
+const fresh = () => {
   const root = mkdtempSync(join(tmpdir(), "cm-v2gen-"));
   const key = "1".repeat(16);
   mkdirSync(join(root, "projects", key), { recursive: true });
-  const ctx = {
+  const ctxFor = (sessionId) => ({
     project: { projectKey: key, projectDir: proj, dbPath: join(root, "projects", key, "context.db"), worktree: proj, containmentRoot: proj, agent: "claude-code", source: "env:CLAUDE_PROJECT_DIR" },
-    sessionId: "gen",
+    sessionId,
     turn: 1,
     signal: new AbortController().signal,
-  };
-  const t = tool(name);
-  const checked = checkCall(t, input);
+  });
+  return { root, ctxFor };
+};
+const storeSetup = async (id, setup, ctxFor) => {
+  for (const e of setup) {
+    const r = await tool("ctx_index").handler({ content: e.content, source: e.source }, ctxFor(e.session ?? "gen"));
+    if (r.isError) throw new Error(id + ": setup failed: " + r.text);
+  }
+};
+
+const cases = set === "tools" ? toolCases : searchCases;
+const results = [];
+const byId = new Map();
+for (const [id, name, rawInput, setupArg] of cases) {
+  const input = typeof rawInput === "function" ? rawInput(byId) : rawInput;
+  const { root, ctxFor } = fresh();
+  const ctx = ctxFor("gen");
   let text, isError;
-  if (!checked.ok) {
-    text = checked.line;
-    isError = true;
+  if (name === "hook") {
+    text = REPLACE_HANDLE_LINE(...input);
+    isError = false;
   } else {
-    const reply = await t.handler(checked.data, ctx);
-    text = reply.text;
-    isError = reply.isError;
+    if (set === "search") await storeSetup(id, setupArg ?? docs, ctxFor);
+    const t = tool(name);
+    const checked = checkCall(t, input);
+    if (!checked.ok) {
+      text = checked.line;
+      isError = true;
+    } else {
+      const reply = await t.handler(checked.data, ctx);
+      text = reply.text;
+      isError = reply.isError;
+    }
   }
   const pid = /pid (\d+)/.exec(text);
   if (id === "x-bg" && pid) {
     try { process.kill(-Number(pid[1]), "SIGKILL"); } catch { try { process.kill(Number(pid[1]), "SIGKILL"); } catch {} }
   }
   text = text.split(proj).join("<PROJ>").replace(/pid \d+/g, "pid <PID>");
-  results.push({ id, tool: name, input, text, isError });
+  const result = { id, tool: name, input, text, isError };
+  if (setupArg !== undefined) result.setup = setupArg;
+  results.push(result);
+  byId.set(id, result);
   rmSync(root, { recursive: true, force: true });
+}
+
+// Spec §4: the ordered read is a golden only where its pages join back to the
+// stored text. Page through big from q-ordered-1, following each More: offset;
+// each page is a head line, the text, then "\nMore: ..." when more is left.
+if (set === "search") {
+  const { root, ctxFor } = fresh();
+  await storeSetup("ordered", bigSetup, ctxFor);
+  const s = tool("ctx_search");
+  let joined = "", offset = 0, pages = 0;
+  for (;;) {
+    const c = checkCall(s, { queries: [""], source: "big", offset });
+    if (!c.ok) throw new Error("ordered read: " + c.line);
+    const r = await s.handler(c.data, ctxFor("gen"));
+    pages++;
+    if (pages === 1 && r.text !== byId.get("q-ordered-1").text) throw new Error("ordered read: page 1 differs from q-ordered-1");
+    if (pages === 2 && r.text !== byId.get("q-ordered-2").text) throw new Error("ordered read: page 2 differs from q-ordered-2");
+    const body = r.text.slice(r.text.indexOf("\n") + 1);
+    const next = moreOffset(r.text);
+    joined += next === null ? body : body.slice(0, body.lastIndexOf("\nMore: "));
+    if (next === null) break;
+    offset = next;
+  }
+  rmSync(root, { recursive: true, force: true });
+  if (joined !== big) {
+    let i = 0;
+    while (i < joined.length && joined[i] === big[i]) i++;
+    console.error(`ordered read: ${pages} pages do not join back to the setup content: first difference at char ${i} (joined ${joined.length}, content ${big.length}): ${JSON.stringify(joined.slice(i - 20, i + 40))} vs ${JSON.stringify(big.slice(i - 20, i + 40))}`);
+    process.exit(1);
+  }
+  console.log(`ordered read: ${pages} pages join back to the setup content`);
 }
 
 writeFileSync(out, JSON.stringify({ upstream: "v2.2.7", cases: results }, null, 2) + "\n");
