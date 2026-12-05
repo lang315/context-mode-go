@@ -23,7 +23,7 @@
   - `MAX_CANDIDATES` = 85 per section, with a total of 340.
   - Weights: error 900, decision 700, prompt 500, edit 400, source 200.
   - Section decay is 0.7.
-  - The persisted cap is `2 << 20` B (spec §7, lowered from 4 MiB after the Task 6 benchmark).
+  - The persisted cap is `1 << 20` B (spec §7, lowered from 4 MiB after the Task 6 benchmarks).
   - The Bash label intent is at most 80 B.
 - **Pinned text, verbatim:**
   - The `ctx_resume` description and its five reply texts are in spec §5.
@@ -62,9 +62,9 @@ The owner approved all eight on 2026-12-05 (Q76-Q83).
 
 ## Review Focus
 
-1. **A 2 MiB persisted output with no newline.** The hook finishes, the replacement is smaller than the output, and every stored chunk is at most `store.ChunkMaxBytes`. Test: Task 6 `TestPersistedSingleLine`.
+1. **A 1 MiB persisted output with no newline.** The hook finishes, the replacement is smaller than the output, and every stored chunk is at most `store.ChunkMaxBytes`. Test: Task 6 `TestPersistedSingleLine`.
 2. **A persisted file deleted before the hook reads it.** There is no replacement and no log line, and Claude Code's own preview reaches the model. Test: Task 6 `TestPersistedMissing`.
-3. **A persisted file of exactly 2 MiB, and one of 2 MiB + 1 B.** The first is replaced and the second is not. Test: Task 6 `TestPersistedCapEdge`.
+3. **A persisted file of exactly 1 MiB, and one of 1 MiB + 1 B.** The first is replaced and the second is not. Test: Task 6 `TestPersistedCapEdge`.
 4. **A 1,000-event session whose every prompt is over 640 B.** Every taken prompt line is a pointer, and the block is at most 2,048 B. Test: Task 1 `TestRenderAllPointers`.
 5. **The same session id used in two projects.** SessionStart `compact` and `ctx_resume` show only this project's rows. Tests: Task 3 `TestHookSessionStartCompactProjectFilter` and Task 4 `TestResumeOtherProject`.
 
@@ -326,7 +326,7 @@ The owner approved all eight on 2026-12-05 (Q76-Q83).
 ### Task 6: Bash source label; persisted Bash output
 
 **Files:**
-- Modify: `internal/hookcmd/hookcmd.go` (`compactBash`), `internal/compact/compact.go`, `testdata/golden/HOOKS-KNOWN-DIFFS.md` (row `posttooluse:bash-compact`: the new label, and a persisted output read whole up to 2 MiB; `compact_test.go:219` checks only that the row exists)
+- Modify: `internal/hookcmd/hookcmd.go` (`compactBash`), `internal/compact/compact.go`, `testdata/golden/HOOKS-KNOWN-DIFFS.md` (row `posttooluse:bash-compact`: the new label, and a persisted output read whole up to 1 MiB; `compact_test.go:219` checks only that the row exists)
 - Create: `internal/hookcmd/persisted.go`, `internal/hookcmd/persisted_test.go`
 - Test: `internal/hookcmd/compact_test.go` (the label in `:90`)
 
@@ -355,11 +355,11 @@ The owner approved all eight on 2026-12-05 (Q76-Q83).
       - a session id holding `/`
 
       The outside, `..` and symlink cases add the log line and do not name the path. The FIFO and non-UTF-8 cases add no log line.
-    - **`TestPersistedCapEdge`** (Review Focus 3): a file of exactly `2<<20` B is replaced. One of `2<<20 + 1` B prints nothing and logs nothing.
+    - **`TestPersistedCapEdge`** (Review Focus 3): a file of exactly `1<<20` B is replaced. One of `1<<20 + 1` B prints nothing and logs nothing.
     - **`TestPersistedMissing`** (Review Focus 2): the path names no file. The hook prints nothing and logs nothing.
-    - **`TestPersistedSingleLine`** (Review Focus 1): a 2 MiB file with no newline is replaced. The replacement is under 4 KB, and every chunk of the source is at most `store.ChunkMaxBytes`.
+    - **`TestPersistedSingleLine`** (Review Focus 1): a 1 MiB file with no newline is replaced. The replacement is under 4 KB, and every chunk of the source is at most `store.ChunkMaxBytes`.
     - **`TestPersistedSkips`:** the persisted path does not bypass `isImage`, `# cmgo:full`, `routing.ReadsFiles` or `!MCPReady`.
-  - **`BenchmarkHookPersisted2MiB`:** the `posttooluse` handler in-process on a 2 MiB file of `seq` output, with a fresh `tool_use_id` each iteration (a real Bash call never reuses one).
+  - **`BenchmarkHookPersisted1MiB`:** the `posttooluse` handler in-process on a 1 MiB file of `seq` output, with a fresh `tool_use_id` each iteration (a real Bash call never reuses one).
 - [ ] **Step 2: Run** `go test ./internal/compact ./internal/hookcmd -count=1`. Expect FAIL.
 - [ ] **Step 3: Implement** spec §7 and §7.1.
   - When `tool_response.persistedOutputPath` is a non-empty string, take the persisted branch. Any failure returns with no output; never fall back to compacting the head.
