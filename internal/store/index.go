@@ -56,7 +56,23 @@ func vocabWords(text string) []string {
 // (ST:1085-1143). Vocabulary comes from the chunk contents because the raw
 // text is not passed in.
 func (s *Store) Index(project, label string, chunks []Chunk) (IndexResult, error) {
-	res := IndexResult{Label: label, TotalChunks: len(chunks)}
+	return s.index(project, func(*sql.Tx) (string, error) { return label, nil }, chunks)
+}
+
+// IndexSerial is Index under the label prefix+n, n being 1 + the largest
+// integer of a prefix label in project. n is picked inside the write
+// transaction (immediate, see Open), so concurrent calls, from this or
+// another process, never share a label. IndexResult.Label is the label.
+func (s *Store) IndexSerial(project, prefix string, chunks []Chunk) (IndexResult, error) {
+	return s.index(project, func(tx *sql.Tx) (string, error) {
+		n, err := nextLabelSerial(tx, project, prefix)
+		return prefix + strconv.Itoa(n), err
+	}, chunks)
+}
+
+// index is Index with the label computed by labelOf inside the transaction.
+func (s *Store) index(project string, labelOf func(*sql.Tx) (string, error), chunks []Chunk) (IndexResult, error) {
+	res := IndexResult{TotalChunks: len(chunks)}
 	for _, c := range chunks {
 		if c.HasCode {
 			res.CodeChunks++
@@ -69,6 +85,11 @@ func (s *Store) Index(project, label string, chunks []Chunk) (IndexResult, error
 		return res, err
 	}
 	defer tx.Rollback()
+	label, err := labelOf(tx)
+	if err != nil {
+		return res, err
+	}
+	res.Label = label
 	for _, q := range []string{
 		"DELETE FROM chunks WHERE source_id IN (SELECT id FROM sources WHERE project = ? AND label = ?)",
 		"DELETE FROM chunks_trigram WHERE source_id IN (SELECT id FROM sources WHERE project = ? AND label = ?)",
@@ -210,10 +231,10 @@ func (s *Store) SourceChunks(sourceID int64) ([]StoredChunk, error) {
 	return out, rows.Err()
 }
 
-// NextLabelSerial is 1 + the largest integer n of a label prefix+n in
+// nextLabelSerial is 1 + the largest integer n of a label prefix+n in
 // project, or 1 when there is none.
-func (s *Store) NextLabelSerial(project, prefix string) (int, error) {
-	rows, err := s.db.Query(`SELECT label FROM sources WHERE project = ? AND label LIKE ? ESCAPE '\'`, project, strings.TrimSuffix(likeParam(prefix), "%")[1:]+"%")
+func nextLabelSerial(tx *sql.Tx, project, prefix string) (int, error) {
+	rows, err := tx.Query(`SELECT label FROM sources WHERE project = ? AND label LIKE ? ESCAPE '\'`, project, strings.TrimSuffix(likeParam(prefix), "%")[1:]+"%")
 	if err != nil {
 		return 0, err
 	}

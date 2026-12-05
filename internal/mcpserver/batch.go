@@ -72,11 +72,6 @@ func batchTool(ctx context.Context, d *Deps, rawArgs []byte) (*mcp.CallToolResul
 	}
 	blocks, raw := runBatch(ctx, d.Exec, commands)
 
-	serial, err := d.Store.NextLabelSerial(d.Cfg.ProjectKey, "ctx_batch:")
-	if err != nil {
-		return reply("Index error: "+err.Error(), true), raw
-	}
-	label := "ctx_batch:" + strconv.Itoa(serial)
 	var chunks []store.Chunk
 	var heads []string // the head each block's first chunk starts with, or "" for its later chunks
 	for _, b := range blocks {
@@ -89,10 +84,11 @@ func batchTool(ctx context.Context, d *Deps, rawArgs []byte) (*mcp.CallToolResul
 			}
 		}
 	}
-	res, err := d.Store.Index(d.Cfg.ProjectKey, label, chunks)
+	res, err := d.Store.IndexSerial(d.Cfg.ProjectKey, "ctx_batch:", chunks)
 	if err != nil {
 		return reply("Index error: "+err.Error(), true), raw
 	}
+	label := res.Label
 	stored, err := d.Store.SourceChunks(res.SourceID)
 	if err != nil {
 		return reply("Index error: "+err.Error(), true), raw
