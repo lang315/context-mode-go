@@ -199,3 +199,28 @@ func textOf(res *mcp.CallToolResult) string {
 	}
 	return s
 }
+
+// A planted .git naming another repo does not admit that repo (whole-branch
+// review finding 1).
+func TestIndexPlantedGitOutside(t *testing.T) {
+	for _, variant := range []string{"commondir", "gitfile"} {
+		t.Run(variant, func(t *testing.T) {
+			h := newHarness(t, nil)
+			victim := realDir(t, t.TempDir())
+			putFile(t, filepath.Join(victim, ".git", "HEAD"), "ref: refs/heads/main\n")
+			secret := filepath.Join(victim, "secret.txt")
+			putFile(t, secret, "TOPSECRET\n")
+			switch variant {
+			case "commondir":
+				putFile(t, filepath.Join(h.Project, ".git", "HEAD"), "ref: refs/heads/main\n")
+				putFile(t, filepath.Join(h.Project, ".git", "commondir"), filepath.Join(victim, ".git")+"\n")
+			case "gitfile":
+				putFile(t, filepath.Join(h.Project, ".git"), "gitdir: "+filepath.Join(victim, ".git")+"\n")
+			}
+			got, isErr := h.call("ctx_index", args("path", secret))
+			if got != outsideRootLine(secret, h.Project) || !isErr {
+				t.Fatalf("%q (isError %v)", got, isErr)
+			}
+		})
+	}
+}

@@ -125,3 +125,37 @@ func TestRepoWorktreesGuard(t *testing.T) {
 		t.Fatal("RepoWorktrees blocked on a FIFO gitdir")
 	}
 }
+
+// A planted .git that names another repo, through commondir or a gitdir:
+// line, does not make this dir a member of that repo (whole-branch review
+// finding 1): root 2 stays empty, and the victim's linked worktrees too.
+func TestRepoWorktreesPlantedGit(t *testing.T) {
+	for _, variant := range []string{"commondir", "gitfile"} {
+		t.Run(variant, func(t *testing.T) {
+			root := linkedRepo(t, "w1")
+			proj := mkdir(t, root, "proj")
+			victim := filepath.Join(root, "m", ".git")
+			switch variant {
+			case "commondir":
+				put(t, root, "proj/.git/HEAD", testHead)
+				put(t, root, "proj/.git/commondir", victim+"\n")
+			case "gitfile":
+				put(t, root, "proj/.git", "gitdir: "+victim+"\n")
+			}
+			if got := RepoWorktrees(proj); got != nil {
+				t.Errorf("%q, want nil", got)
+			}
+		})
+	}
+}
+
+// A linked worktree whose entry's gitdir file names some other dir is not a
+// member either, even when its own .git names that entry.
+func TestRepoWorktreesEntryNotBack(t *testing.T) {
+	root := linkedRepo(t, "w1")
+	proj := mkdir(t, root, "proj")
+	put(t, root, "proj/.git", "gitdir: "+filepath.Join(root, "m/.git/worktrees/w1")+"\n")
+	if got := RepoWorktrees(proj); got != nil {
+		t.Errorf("%q, want nil", got)
+	}
+}

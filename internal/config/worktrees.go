@@ -24,7 +24,8 @@ func worktreeDir(projectDir, worktree string) string {
 // including itself, as realpaths: the main worktree, then the linked ones by
 // entry name (spec §4 root 2). It reads files only and never runs git. A
 // linked entry counts only when its worktree's .git points back at it, so a
-// planted gitdir file grants nothing. Nil outside a repo.
+// planted gitdir file grants nothing. Nil outside a repo, and nil when
+// worktreeDir is not a member of the repo its .git names.
 func RepoWorktrees(worktreeDir string) []string {
 	gitdir := gitDirOf(worktreeDir)
 	if gitdir == "" {
@@ -35,7 +36,7 @@ func RepoWorktrees(worktreeDir string) []string {
 		common = resolveIn(gitdir, c)
 	}
 	common, err := filepath.EvalSymlinks(common)
-	if err != nil {
+	if err != nil || !isMember(worktreeDir, gitdir, common) {
 		return nil
 	}
 	var out []string
@@ -62,4 +63,30 @@ func RepoWorktrees(worktreeDir string) []string {
 		out = append(out, r)
 	}
 	return out
+}
+
+// isMember reports whether worktreeDir belongs to the repo whose common dir
+// (a realpath) is common: it is the main worktree, dirname of a common dir
+// named .git, or its gitdir is the entry <common>/worktrees/<name> whose
+// gitdir file names worktreeDir/.git (spec §4 root 2, membership). Without
+// this a planted commondir or gitdir: line would admit another repo.
+func isMember(worktreeDir, gitdir, common string) bool {
+	wt, err := filepath.EvalSymlinks(worktreeDir)
+	if err != nil {
+		return false
+	}
+	if filepath.Base(common) == ".git" && wt == filepath.Dir(common) {
+		return true
+	}
+	entry, err := filepath.EvalSymlinks(gitdir)
+	if err != nil || filepath.Dir(entry) != filepath.Join(common, "worktrees") {
+		return false
+	}
+	dotGit := firstLine(filepath.Join(entry, "gitdir"))
+	if dotGit == "" {
+		return false
+	}
+	named, err1 := filepath.EvalSymlinks(resolveIn(entry, dotGit))
+	own, err2 := filepath.EvalSymlinks(filepath.Join(worktreeDir, ".git"))
+	return err1 == nil && err2 == nil && named == own
 }
