@@ -18,10 +18,10 @@ import (
 	"github.com/lang315/context-mode-go/internal/compact"
 	"github.com/lang315/context-mode-go/internal/config"
 	"github.com/lang315/context-mode-go/internal/hookio"
-	"github.com/lang315/context-mode-go/internal/memory"
 	"github.com/lang315/context-mode-go/internal/procinfo"
 	"github.com/lang315/context-mode-go/internal/routing"
 	"github.com/lang315/context-mode-go/internal/security"
+	"github.com/lang315/context-mode-go/internal/state"
 	"github.com/lang315/context-mode-go/internal/store"
 )
 
@@ -340,23 +340,26 @@ func preCompact(h *hookCtx) error {
 // surface spec §2.6), then
 // records the session's Claude Code pid (stats spec §1.2). Startup also
 // prunes old guidance markers and records the rule and session_start events;
-// compact and resume add the session's memory (spec §2.2).
+// resume records session_start; compact adds the state block (PR 4 spec §4).
 func sessionStart(h *hookCtx) error {
 	block := routing.SessionStartLine
 	src, _ := h.in.String("source")
 	if raw, ok := h.in.Get("source"); !ok || string(raw) == "null" {
 		src = "startup" // TS: input.source ?? "startup"
 	}
-	if src == "compact" || src == "resume" {
-		return h.sessionResume(src, block)
+	if src == "compact" {
+		return h.sessionCompact(block)
 	}
 	if err := h.printSessionStart(block); err != nil {
 		return err
 	}
 	var evs []store.Event
-	if src == "startup" {
+	switch src {
+	case "startup":
 		routing.PruneGuidance(h.runDir, h.now, guidanceMaxAge)
 		evs = append(capture.SessionStartRules(h.cfg.Home, h.cfg.ProjectDir), capture.SessionStartEvent(src, h.cfg.ProjectDir, h.now))
+	case "resume":
+		evs = []store.Event{capture.SessionStartEvent(src, h.cfg.ProjectDir, h.now)}
 	}
 	st, err := h.openStore()
 	if err != nil {
@@ -383,54 +386,31 @@ func (h *hookCtx) printSessionStart(context string) error {
 	return err
 }
 
-// sessionResume appends the directive (and, on compact, the auto-injection)
-// built from the session's events to block, then records the resume events,
-// as TS sessionstart.mjs:191-280 does. TS also indexed an events markdown;
-// cmgo does not (spec §2.3). The directive needs the events, so the read
-// comes before the output; a failed read prints block alone. Writes come
-// after the output.
-// hookContextMax is Claude Code's limit for a hook's additionalContext, as
-// measured in transcripts (largest kept 9,993, smallest saved 10,151): a
-// longer one is saved to a file and the model sees a 2 KB preview of it.
-const hookContextMax = 10000
-
-// resumeContext is block, the directive (and, on compact, the
-// auto-injection), with the fewest list items cut that keep it within
-// hookContextMax. When even one item per section does not fit, it is block
-// alone: a spilled context would show the model little more.
-func resumeContext(src, block string, evs []store.StoredEvent) string {
-	ai := ""
-	if src == "compact" {
-		if ai = memory.AutoInjection(evs); ai != "" {
-			ai = "\n\n" + ai
-		}
-	}
-	for _, n := range []int{10, 5, 2, 1} {
-		if c := block + memory.Directive(src, evs, n) + ai; hookio.JSLen(c) <= hookContextMax { // "" with no events
-			return c
-		}
-	}
-	return block
-}
-
-func (h *hookCtx) sessionResume(src, block string) error {
+// sessionCompact appends the state block of this project's session to block
+// (PR 4 spec §4), then records resume_completed (when the session has an
+// event) and session_start. The block needs the events, so the read comes
+// before the output; a failed read prints block alone. Writes come after.
+func (h *hookCtx) sessionCompact(block string) error {
 	st, err := h.openStore()
 	if err != nil {
 		return errors.Join(err, h.printSessionStart(block))
 	}
 	defer st.Close()
-	evs, err := st.SessionEvents(h.sid)
+	in, err := st.StateInput(h.cfg.ProjectKey, h.sid)
 	if err != nil {
 		return errors.Join(err, h.printSessionStart(block))
 	}
-	context := resumeContext(src, block, evs)
+	context := block
+	if !in.Empty() {
+		context += "\n" + state.Render(in, routing.ToolPrefix, state.CmgoMoreTail)
+	}
 	var add []store.Event
-	if len(evs) > 0 && src == "compact" {
+	if in.Upto > 0 {
 		add = append(add, store.Event{Type: "resume_completed", Category: "session-resume", Priority: 1,
 			Data: "Session resumed from compact. Prior events loaded."})
 	}
 	if err := h.printSessionStart(context); err != nil {
 		return err
 	}
-	return h.recordSession(st, append(add, capture.SessionStartEvent(src, h.cfg.ProjectDir, h.now)))
+	return h.recordSession(st, append(add, capture.SessionStartEvent("compact", h.cfg.ProjectDir, h.now)))
 }
