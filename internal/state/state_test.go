@@ -3,6 +3,7 @@ package state
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -202,5 +203,45 @@ func TestRenderFirstLine(t *testing.T) {
 func TestEmpty(t *testing.T) {
 	if !(Input{Session: "s1"}).Empty() || (Input{Upto: 1}).Empty() || (Input{Sources: []Source{{ID: 1}}}).Empty() {
 		t.Fatal("Empty")
+	}
+}
+
+// Spec §3.2 erratum: a source line is never a pointer; a long one is shown
+// whole when it fits and skipped otherwise.
+func TestRenderSourceNotPointer(t *testing.T) {
+	label := strings.Repeat("l", 700)
+	in := Input{Session: "s1", Sources: []Source{{ID: 1, Label: label}}}
+	got := Render(in, "mcp__cmgo__", CmgoMoreTail)
+	if !strings.Contains(got, "\nsource s1: "+label+"\n") || strings.Contains(got, "ctx_resume") {
+		t.Fatalf("700 B label:\n%s", got)
+	}
+	in.Sources[0].Label = strings.Repeat("l", 2000)
+	got = Render(in, "mcp__cmgo__", CmgoMoreTail)
+	if strings.Contains(got, "source s1") || strings.Contains(got, "ctx_resume") || len(got) > Budget {
+		t.Fatalf("2,000 B label:\n%s", got)
+	}
+}
+
+// Spec §3.2: the total cap keeps exactly 340 candidates, the pinned now line
+// included, even when a source id equals an event id (separate sequences).
+func TestRenderTotalCap(t *testing.T) {
+	in := Input{Session: "s1", Upto: 340}
+	for i := int64(1); i <= 85; i++ {
+		in.Events = append(in.Events,
+			ev(i, "error_tool", fmt.Sprintf("err %d", i)),
+			ev(85+i, "file_edit", fmt.Sprintf("f%d.go", i)),
+			ev(170+i, "decision_question", fmt.Sprintf("Q: q%d? → A: a", i)))
+		in.Sources = append(in.Sources, Source{ID: i, Label: fmt.Sprintf("src %d", i)}) // ids 1-85, as the errors
+	}
+	for i := int64(256); i <= 340; i++ { // 84 asked lines and the now line: 425 in all, so 85 go
+		in.Events = append(in.Events, ev(i, "user_prompt", fmt.Sprintf("ask %d", i)))
+	}
+	slices.SortFunc(in.Events, func(a, b Event) int { return int(a.ID - b.ID) })
+	cs := candidates(in)
+	if cs.now == nil || len(cs.rest)+1 != maxTotal {
+		t.Fatalf("%d candidates kept, want %d", len(cs.rest)+1, maxTotal)
+	}
+	if got := Render(in, "", CmgoMoreTail); len(got) > Budget {
+		t.Fatalf("%d B", len(got))
 	}
 }

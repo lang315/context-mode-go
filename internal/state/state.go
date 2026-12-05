@@ -199,18 +199,25 @@ func candidates(in Input) candSet {
 	if total <= maxTotal {
 		return set
 	}
-	// Drop the lowest ids among the non-pinned candidates. Event and source
-	// ids are compared raw, as v2 compares seqs (plan Task 1 Step 4).
-	ids := make([]int64, len(set.rest))
+	// Drop exactly total-maxTotal of the non-pinned candidates, lowest id
+	// first, by position: event and source ids are separate sequences, so an
+	// id can name two candidates (ties go by section order).
+	order := make([]int, len(set.rest))
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortStableFunc(order, func(a, b int) int { return cmpID(set.rest[a].id, set.rest[b].id) })
+	drop := make([]bool, len(set.rest))
+	for _, i := range order[:total-maxTotal] {
+		drop[i] = true
+	}
+	kept := set.rest[:0]
 	for i, c := range set.rest {
-		ids[i] = c.id
+		if !drop[i] {
+			kept = append(kept, c)
+		}
 	}
-	slices.Sort(ids)
-	drop := map[int64]bool{}
-	for _, id := range ids[:total-maxTotal] {
-		drop[id] = true
-	}
-	set.rest = slices.DeleteFunc(set.rest, func(c cand) bool { return drop[c.id] })
+	set.rest = kept
 	return set
 }
 
@@ -225,8 +232,10 @@ func score(c cand) int {
 
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }
 
+// lineOf is the rendered line: a pointer when the text is over PointerMin,
+// except for a source, whose id ctx_resume cannot read (spec §3.2 erratum).
 func lineOf(c cand, prefix string) string {
-	if n := len(c.text); n > PointerMin {
+	if n := len(c.text); n > PointerMin && c.section != secSource {
 		id := itoa(c.id)
 		return "#" + id + " (" + strconv.Itoa(n) + " B) " + prefix + "ctx_resume(seq:" + id + ")"
 	}
