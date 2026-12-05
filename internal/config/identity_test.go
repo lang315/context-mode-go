@@ -5,7 +5,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 const testHead = "ref: refs/heads/main\n"
@@ -159,5 +161,57 @@ func TestLoadIdentity(t *testing.T) {
 	r := real(t, filepath.Join(root, "r"))
 	if c.ProjectDir != a || c.ProjectKey != NormalizeProject(r) || c.Worktree != NormalizeProject(r) {
 		t.Fatalf("%+v", c)
+	}
+}
+
+// ownIdentity is the non-git result for dir.
+func ownIdentity(t *testing.T, dir string) Identity {
+	t.Helper()
+	r, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return Identity{Key: NormalizeProject(r), Worktree: NormalizeProject(r)}
+}
+
+// A FIFO named .git must not block Resolve, which runs on every hook.
+func TestResolveFIFOGit(t *testing.T) {
+	dir := t.TempDir()
+	fifo := filepath.Join(dir, ".git")
+	if err := syscall.Mkfifo(fifo, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan Identity, 1)
+	go func() { done <- Resolve(dir) }()
+	select {
+	case got := <-done:
+		if want := ownIdentity(t, dir); got != want {
+			t.Fatalf("got %+v, want %+v", got, want)
+		}
+	case <-time.After(5 * time.Second):
+		// Unblock the reader so the goroutine ends.
+		if f, err := os.OpenFile(fifo, os.O_WRONLY|syscall.O_NONBLOCK, 0); err == nil {
+			f.Close()
+		}
+		t.Fatal("Resolve blocked on a FIFO .git")
+	}
+}
+
+// A .git file over 4096 B is not read, even when it names a real gitdir.
+func TestResolveOversizeGitFile(t *testing.T) {
+	dir := t.TempDir()
+	gitdir := filepath.Join(dir, "real.git")
+	if err := os.MkdirAll(gitdir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(gitdir, "HEAD"), []byte("ref: refs/heads/main\n"), 0o644)
+	wt := filepath.Join(dir, "wt")
+	os.MkdirAll(wt, 0o755)
+	body := "gitdir: " + gitdir + "\n" + strings.Repeat("x", 4096)
+	if err := os.WriteFile(filepath.Join(wt, ".git"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := Resolve(wt), ownIdentity(t, wt); got != want {
+		t.Fatalf("got %+v, want %+v", got, want)
 	}
 }

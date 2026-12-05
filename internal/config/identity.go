@@ -77,8 +77,17 @@ func gitDirOf(dir string) string {
 	return gitdir
 }
 
+// gitFileMax caps the .git and commondir files Resolve reads.
+const gitFileMax = 4096
+
 // firstLine is the trimmed first line of a file, or "" when it cannot be read.
+// Only a regular file of at most gitFileMax bytes is read: a FIFO or a link
+// to a device would block or never end, and Resolve runs on every hook.
 func firstLine(path string) string {
+	fi, err := os.Stat(path)
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() > gitFileMax {
+		return ""
+	}
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return ""
