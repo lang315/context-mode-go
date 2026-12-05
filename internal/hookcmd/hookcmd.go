@@ -238,8 +238,11 @@ func postToolUse(h *hookCtx) error {
 }
 
 // compactBash replaces a large main-session Bash result with compact.Text
-// after indexing the original as "bash:<tool_use_id>" (bash-compact spec
-// §1-§2). It prints nothing whenever a condition fails or the store write
+// after indexing the original as "bash:<intent>#<tool_use_id>" (bash-compact
+// spec §1-§2, PR 4 spec §7.1). A result Claude Code persisted to a file is
+// read whole from that file instead (PR 4 spec §7); if the file fails a
+// check, nothing is printed, so Claude Code's own preview and path reach the
+// model. It prints nothing whenever a condition fails or the store write
 // fails.
 func compactBash(h *hookCtx, tool string, input *hookio.Object) error {
 	if tool != "Bash" || input == nil || notNull(h.in, "agent_id") || notNull(h.in, "agent_type") {
@@ -255,8 +258,9 @@ func compactBash(h *hookCtx, tool string, input *hookio.Object) error {
 	}
 	stdout, _ := resp.String("stdout")
 	stderr, _ := resp.String("stderr")
+	persisted, _ := resp.String("persistedOutputPath")
 	output := compact.Output(stdout, stderr)
-	if len(output) <= threshold || len(output) > compact.MaxBytes {
+	if persisted == "" && (len(output) <= threshold || len(output) > compact.MaxBytes) {
 		return nil
 	}
 	command, _ := input.String("command")
@@ -264,13 +268,30 @@ func compactBash(h *hookCtx, tool string, input *hookio.Object) error {
 	if id == "" || strings.Contains(command, compact.FullMarker) || routing.ReadsFiles(command) || !routing.MCPReady(h.runDir) {
 		return nil
 	}
+	pointer := compact.Pointer
+	if persisted != "" {
+		// The file holds stdout only; stderr comes from the payload.
+		text, ok, outside := readPersisted(persisted, h.cfg.ClaudeDir, h.sid)
+		if outside {
+			return errPersistedOutside
+		}
+		if !ok {
+			return nil
+		}
+		if output = compact.Output(text, stderr); len(output) <= threshold {
+			return nil
+		}
+		pointer = func(intent, handle string, n int) string {
+			return compact.HandleLine(intent, handle, n) + compact.PersistedLine(persisted)
+		}
+	}
 	intent, _ := input.String("description")
 	if intent = hookio.JSTrim(intent); intent == "" {
 		intent, _, _ = strings.Cut(command, "\n")
 	}
 	// The size check and the stats use the longest handle, so the stats write
 	// stays in the index transaction; the printed text names the real one.
-	worst := compact.Text(output, compact.Pointer(intent, "s"+strings.Repeat("z", 10), len(output)))
+	worst := compact.Text(output, pointer(intent, "s"+strings.Repeat("z", 10), len(output)))
 	if len(worst) >= len(output) {
 		return nil
 	}
@@ -280,12 +301,15 @@ func compactBash(h *hookCtx, tool string, input *hookio.Object) error {
 	}
 	defer st.Close()
 	kept := min(int64(len(output)-len(worst)), compact.MaxBytes)
+	if persisted != "" {
+		kept = 0 // the model would otherwise see only Claude Code's 2 KB preview (PR 4 plan decision 7)
+	}
 	k := store.Key{Project: h.cfg.ProjectKey, Worktree: h.cfg.Worktree, Session: h.sid}
-	sid, err := st.IndexBashOutput(k, "bash:"+id, output, store.ChunkPlainText(output, 20), int64(len(worst)), kept)
+	sid, err := st.IndexBashOutput(k, compact.Label(intent, id), output, store.ChunkPlainText(output, 20), int64(len(worst)), kept)
 	if err != nil {
 		return err
 	}
-	text := compact.Text(output, compact.Pointer(intent, store.SourceHandle(sid), len(output)))
+	text := compact.Text(output, pointer(intent, store.SourceHandle(sid), len(output)))
 	interrupted, _ := resp.Bool("interrupted")
 	_, err = io.WriteString(h.out, `{"hookSpecificOutput":{"hookEventName":"PostToolUse","updatedToolOutput":{"stdout":`+
 		string(hookio.QuoteString(text))+`,"stderr":"","interrupted":`+strconv.FormatBool(interrupted)+`,"isImage":false}}}`+"\n")

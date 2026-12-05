@@ -40,7 +40,7 @@ func bigStdout() string {
 }
 
 // compactEnv is a hook env with a live MCP sentinel and no DB yet.
-func compactEnv(t *testing.T) map[string]string {
+func compactEnv(t testing.TB) map[string]string {
 	t.Helper()
 	env := hookEnv(t)
 	remove, err := routing.WriteSentinel(filepath.Join(env["CMGO_DIR"], "run"), os.Getpid())
@@ -87,7 +87,7 @@ func TestHookPostToolUseBashCompact(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	hits, err := st.SearchWithFallback("zebra", store.SearchOpts{Project: config.Resolve(env["CLAUDE_PROJECT_DIR"]).Key, Source: "bash:tu1", SourceExact: true})
+	hits, err := st.SearchWithFallback("zebra", store.SearchOpts{Project: config.Resolve(env["CLAUDE_PROJECT_DIR"]).Key, Source: "bash:go test ./...#tu1", SourceExact: true})
 	if err != nil || len(hits) == 0 || !strings.Contains(hits[0].Content, "zebra-marker-77") {
 		t.Fatalf("search = %+v, %v", hits, err)
 	}

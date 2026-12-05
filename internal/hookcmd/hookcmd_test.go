@@ -19,7 +19,7 @@ import (
 )
 
 // hookEnv is a temp HOME, CMGO_DIR and project dir, never the real ones.
-func hookEnv(t *testing.T) map[string]string {
+func hookEnv(t testing.TB) map[string]string {
 	t.Helper()
 	root := t.TempDir()
 	project := filepath.Join(root, "project")

@@ -119,3 +119,27 @@ func TestOutput(t *testing.T) {
 		}
 	}
 }
+
+// PR 4 spec §7.1: bash:<intent>#<tool_use_id>, the intent's first line with
+// \r as a space, cut to 80 bytes at a UTF-8 boundary.
+func TestLabel(t *testing.T) {
+	cases := []struct{ intent, want string }{
+		{"Run tests", "bash:Run tests#tu1"},
+		{"first line\nsecond", "bash:first line#tu1"},
+		{"a\rb", "bash:a b#tu1"},
+		{strings.Repeat("a", 79) + "é", "bash:" + strings.Repeat("a", 79) + "#tu1"},
+		{strings.Repeat("b", 80), "bash:" + strings.Repeat("b", 80) + "#tu1"},
+	}
+	for _, c := range cases {
+		if got := Label(c.intent, "tu1"); got != c.want {
+			t.Errorf("Label(%q) = %q, want %q", c.intent, got, c.want)
+		}
+	}
+}
+
+func TestPersistedLine(t *testing.T) {
+	want := ` The whole output is also in "/c/projects/-p/s1/tool-results/a \"b\".txt"; Read it with offset and limit.`
+	if got := PersistedLine(`/c/projects/-p/s1/tool-results/a "b".txt`); got != want {
+		t.Fatalf("got %q", got)
+	}
+}
