@@ -2,6 +2,7 @@
 package mcpserver
 
 import (
+	"sync"
 	"time"
 
 	"github.com/lang315/context-mode-go/internal/config"
@@ -25,6 +26,9 @@ type Deps struct {
 	// Session is the current Claude session id; nil asks the store for the
 	// session linked to Stats.CCPID (upstream surface plan decision 4).
 	Session func() string
+
+	scratchMu   sync.Mutex
+	scratchDirs map[string]string // session id -> scratchpad dir found (upstream index plan decision 5)
 }
 
 // session is the current session id, "" when unknown.

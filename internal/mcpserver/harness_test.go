@@ -30,6 +30,18 @@ type harness struct {
 // newHarness builds Deps rooted in t.TempDir(). now may be nil (time.Now).
 func newHarness(t *testing.T, now func() time.Time) *harness {
 	t.Helper()
+	h, _ := newHarnessWith(t, nil)
+	if now != nil { // New already set time.Now
+		h.Deps.Now = now
+	}
+	return h
+}
+
+// newHarnessWith is newHarness with client options (nil: the SDK default,
+// which declares roots) and host roots, each added to the client as a
+// file:// URI. It also returns the server, for middleware.
+func newHarnessWith(t *testing.T, opts *mcp.ClientOptions, roots ...string) (*harness, *mcp.Server) {
+	t.Helper()
 	root := t.TempDir()
 	project := filepath.Join(root, "project")
 	home := filepath.Join(root, "home")
@@ -39,13 +51,14 @@ func newHarness(t *testing.T, now func() time.Time) *harness {
 		}
 	}
 	cfg := config.Config{
-		DataDir:    filepath.Join(root, "data"),
-		DBPath:     filepath.Join(root, "data", "cmgo.db"),
-		ProjectDir: project,
-		ProjectKey: config.NormalizeProject(project),
-		Worktree:   config.NormalizeProject(project),
-		Home:       home,
-		ClaudeDir:  filepath.Join(home, ".claude"),
+		DataDir:     filepath.Join(root, "data"),
+		DBPath:      filepath.Join(root, "data", "cmgo.db"),
+		ProjectDir:  project,
+		ProjectKey:  config.NormalizeProject(project),
+		Worktree:    config.NormalizeProject(project),
+		WorktreeDir: project,
+		Home:        home,
+		ClaudeDir:   filepath.Join(home, ".claude"),
 	}
 	st, err := store.Open(cfg.DBPath)
 	if err != nil {
@@ -53,7 +66,7 @@ func newHarness(t *testing.T, now func() time.Time) *harness {
 	}
 	ex := executor.New(project)
 	t.Cleanup(func() { ex.Shutdown(); st.Close() })
-	d := &Deps{Cfg: cfg, Store: st, Exec: ex, Policy: security.NewPolicy(project, home), Fetch: fetch.New(false), Now: now}
+	d := &Deps{Cfg: cfg, Store: st, Exec: ex, Policy: security.NewPolicy(project, home), Fetch: fetch.New(false)}
 
 	srv := New(d, "test")
 	ct, stt := mcp.NewInMemoryTransports()
@@ -62,12 +75,16 @@ func newHarness(t *testing.T, now func() time.Time) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "0"}, nil).Connect(ctx, ct, nil)
+	client := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "0"}, opts)
+	for _, r := range roots {
+		client.AddRoots(&mcp.Root{URI: "file://" + r})
+	}
+	cs, err := client.Connect(ctx, ct, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { cs.Close(); ss.Close() })
-	return &harness{t: t, Deps: d, Session: cs, Project: project, Home: home}
+	return &harness{t: t, Deps: d, Session: cs, Project: project, Home: home}, srv
 }
 
 // call invokes a tool with arguments given as a JSON object literal and

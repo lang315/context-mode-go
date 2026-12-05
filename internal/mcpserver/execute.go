@@ -65,13 +65,13 @@ func registerExecute(s *mcp.Server, d *Deps) {
 		var raw int64
 		var unmeasured bool
 		defer func() { d.Stats.RecordExec(d, "ctx_execute", raw, res, unmeasured) }()
-		return executeTool(ctx, d, req.Params.Arguments, &raw, &unmeasured), nil
+		return executeTool(ctx, d, req.Params.Arguments, callRootsOf(req), &raw, &unmeasured), nil
 	})
 }
 
-// executeTool is U:tools/execute.ts:113-170 on cmgo's executor. raw and
-// unmeasured feed tool_stats.
-func executeTool(ctx context.Context, d *Deps, rawArgs []byte, raw *int64, unmeasured *bool) *mcp.CallToolResult {
+// executeTool is U:tools/execute.ts:113-170 on cmgo's executor. cr is the
+// call's host roots state; raw and unmeasured feed tool_stats.
+func executeTool(ctx context.Context, d *Deps, rawArgs []byte, cr callRoots, raw *int64, unmeasured *bool) *mcp.CallToolResult {
 	a, line := executeSpec.check(rawArgs)
 	if line != "" {
 		return reply(line, true)
@@ -90,8 +90,10 @@ func executeTool(ctx context.Context, d *Deps, rawArgs []byte, raw *int64, unmea
 	// Deny checks run before anything (PR 1, H10): the path, then the code.
 	ctxFile := ""
 	if strings.TrimSpace(file) != "" { // a blank file is absent, as a blank search source is
-		if _, err := d.Policy.CheckReadPath(file, []string{d.Cfg.ProjectDir}); errors.Is(err, security.ErrOutside) {
-			return reply(outsideRootLine(file, d.Cfg.ProjectDir), true)
+		if _, ask, err := d.checkPath(file, cr); ask != nil {
+			return ask
+		} else if errors.Is(err, security.ErrOutside) {
+			return reply(outsideRootLine(file, d.rootDir()), true)
 		} else if err != nil {
 			return reply(err.Error(), true)
 		}
