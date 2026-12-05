@@ -99,7 +99,7 @@ Each installed `SKILL.md` ends with a `cmgo-skill` line that holds the sha256 of
 | `ctx_stats` | Bytes kept out of context, per tool, for this session and lifetime |
 | `ctx_doctor`, `ctx_upgrade`, `ctx_purge` | Diagnostics, upgrade instructions, delete a session's or project's data |
 
-While `cmgo serve` is running, the PreToolUse hook blocks `curl`/`wget`, inline HTTP, build tools and `WebFetch`, and points the model at these tools instead. SessionStart adds one line pointing at these tools. Hooks fail open: a hook error never blocks Claude Code.
+While `cmgo serve` is running, the PreToolUse hook blocks `curl`/`wget`, inline HTTP, build tools and `WebFetch`, and points the model at these tools instead. SessionStart adds one line pointing at these tools; after a compaction it also adds this session's state block (at most 2 KB). Hooks fail open: a hook error never blocks Claude Code.
 
 ## Data
 
