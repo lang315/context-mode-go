@@ -155,7 +155,7 @@ Each is a correction found while planning, not a new decision. They are already 
   - Add `TestReadDenied`: a deny rule gives its glob; no rule gives `false`.
   - In `internal/mcpserver`, `TestExecuteFileOutside`: `file:"/etc/hosts"` replies `outsideRootLine("/etc/hosts", <project>)` with `isError`.
 - [ ] **Step 2: Run** `go test ./internal/security ./internal/mcpserver -count=1`. Expect compile errors, then FAIL.
-- [ ] **Step 3: Implement.** Resolve the raw path against the project dir first (`rawJoin`, so `..` keeps its OS meaning), then try each root. In `execute.go`, call `d.Policy.CheckReadPath(file, []string{d.Cfg.ProjectDir})`. On `ErrOutside`, reply `outsideRootLine(file, d.Cfg.ProjectDir)`; on any other error, reply its text. Task 3 replaces the roots list.
+- [ ] **Step 3: Implement.** Resolve the raw path against the project dir first (`rawJoin`, so `..` keeps its OS meaning), then try each root. `insideRoot` replaces `isPathInsideProject`. If an existing test pins the old lexical pre-check, do not change its assertion; report it at the checkpoint. In `execute.go`, call `d.Policy.CheckReadPath(file, []string{d.Cfg.ProjectDir})`. On `ErrOutside`, reply `outsideRootLine(file, d.Cfg.ProjectDir)`; on any other error, reply its text. Task 3 replaces the roots list.
 - [ ] **Step 4: Run** the Step 2 command. Expect PASS.
 - [ ] **Step 5: Commit**: `feat(security): read-path check over a list of allowed roots`.
 
