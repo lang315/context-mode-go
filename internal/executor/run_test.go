@@ -237,3 +237,41 @@ func TestRunForegroundKillsLeftoverGrandchildren(t *testing.T) {
 		t.Fatalf("%q still running after Run returned", marker)
 	}
 }
+
+func TestRunCtxFile(t *testing.T) {
+	res := run(t, newTestExec(t), Request{Language: Shell, Code: `printf '%s|%s' "$CTX_FILE" "${FILE_CONTENT-unset}"`, CtxFile: "/tmp/x.txt"})
+	if res.Stdout != "/tmp/x.txt|unset" {
+		t.Fatalf("stdout = %q", res.Stdout)
+	}
+	res = run(t, newTestExec(t), Request{Language: Shell, Code: `printf '%s' "${CTX_FILE-unset}"`})
+	if res.Stdout != "unset" {
+		t.Fatalf("no CtxFile: stdout = %q", res.Stdout)
+	}
+}
+
+func TestRunHeld(t *testing.T) {
+	start := time.Now()
+	res := run(t, newTestExec(t), Request{Language: Shell, Code: `(sleep 5 &); echo hi`})
+	if res.Stdout != "hi\n" || !res.Held || res.ExitCode != 0 {
+		t.Fatalf("got %+v", res)
+	}
+	if d := time.Since(start); d > 4*time.Second {
+		t.Fatalf("took %v", d)
+	}
+	if res := run(t, newTestExec(t), Request{Language: Shell, Code: `echo hi`}); res.Held {
+		t.Fatal("Held set for a plain run")
+	}
+}
+
+func TestRunNoRuntime(t *testing.T) {
+	e := newTestExec(t)
+	e.lookPath = func(string) (string, error) { return "", errors.New("not found") }
+	_, err := e.Run(context.Background(), Request{Language: CSharp, Code: `x`})
+	if !errors.Is(err, ErrNoRuntime) || err.Error() != missing[CSharp] {
+		t.Fatalf("csharp: err = %v", err)
+	}
+	_, err = newTestExec(t).Run(context.Background(), Request{Language: Language("cobol"), Code: `x`})
+	if !errors.Is(err, ErrNoRuntime) || err.Error() != "Unsupported language: cobol" {
+		t.Fatalf("cobol: err = %v", err)
+	}
+}

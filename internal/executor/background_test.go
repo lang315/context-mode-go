@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -134,5 +135,29 @@ func TestIsSoftFail(t *testing.T) {
 		if got := IsSoftFail(c.lang, c.code, c.stdout); got != c.want {
 			t.Errorf("IsSoftFail(%s, %d, %q) = %v; want %v", c.lang, c.code, c.stdout, got, c.want)
 		}
+	}
+}
+
+func TestRunDetach(t *testing.T) {
+	e := newTestExec(t)
+	t.Cleanup(e.Shutdown)
+	start := time.Now()
+	res, err := e.Run(context.Background(), Request{Language: Shell, Code: `sleep 30`, Detach: true})
+	if err != nil || !res.Backgrounded || res.Pid <= 0 {
+		t.Fatalf("got %+v, %v", res, err)
+	}
+	if d := time.Since(start); d > time.Second {
+		t.Fatalf("Detach took %v", d)
+	}
+	if err := syscall.Kill(res.Pid, 0); err != nil {
+		t.Fatalf("detached pid %d not running: %v", res.Pid, err)
+	}
+	e.Shutdown()
+	deadline := time.Now().Add(2 * time.Second)
+	for syscall.Kill(res.Pid, 0) != syscall.ESRCH {
+		if time.Now().After(deadline) {
+			t.Fatalf("pid %d still running 2 s after Shutdown", res.Pid)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }

@@ -3,6 +3,7 @@ package executor
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -21,6 +22,8 @@ type Request struct {
 	Background bool
 	Cwd        string // "" = project dir
 	FilePath   string // non-empty for ctx_execute_file: inject FILE_CONTENT prefix (absolute path)
+	Detach     bool   // start the process, detach at once and return its pid; stdout/stderr go to /dev/null
+	CtxFile    string // absolute path exported as env CTX_FILE; "" = not set
 }
 
 // Result is what the run produced. ExitCode is 1 on timeout and 0 when backgrounded.
@@ -30,6 +33,8 @@ type Result struct {
 	TimedOut, Backgrounded bool
 	SandboxBytes           int64 // bytes a ctx_execute JS/TS or Python run read through files or the network
 	Measured               bool  // the run was instrumented and exited, so SandboxBytes is a real count (0 may be true)
+	Pid                    int   // the detached process's pid (Detach only)
+	Held                   bool  // the process exited while a child still held stdout/stderr open
 }
 
 // Run writes the script to a fresh temp dir, runs it, and removes the dir unless the
@@ -50,7 +55,7 @@ func (e *Executor) Run(ctx context.Context, r Request) (Result, error) {
 			os.RemoveAll(dir)
 		}
 	}()
-	code := prepareCode(r.Language, r.Code, file, e.projectDir, r.Background)
+	code := prepareCode(r.Language, r.Code, file, e.projectDir, r.Background || r.Detach)
 	script, err := writeScript(dir, r.Language, code, os.Getenv("PATH"))
 	if err != nil {
 		return Result{}, err
@@ -64,9 +69,12 @@ func (e *Executor) Run(ctx context.Context, r Request) (Result, error) {
 		cwd = e.projectDir
 	}
 	env := buildEnv(os.Environ(), dir)
+	if r.CtxFile != "" {
+		env = append(env, "CTX_FILE="+r.CtxFile)
+	}
 
 	countsFile := ""
-	if r.Language == Python && file == "" && !r.Background && e.getenv("CMGO_PY_COUNTERS") != "0" {
+	if r.Language == Python && file == "" && !r.Background && !r.Detach && e.getenv("CMGO_PY_COUNTERS") != "0" {
 		countsFile = filepath.Join(dir, ".counts")
 		argv = pyArgv(argv[0], countsFile, script)
 	}
@@ -88,6 +96,11 @@ func (e *Executor) Run(ctx context.Context, r Request) (Result, error) {
 		argv = []string{bin}
 	}
 
+	if r.Detach {
+		res, err := e.detach(argv, cwd, env)
+		keep = err == nil
+		return res, err
+	}
 	res := e.spawn(ctx, argv, cwd, env, r.Timeout, r.Background)
 	keep = res.Backgrounded
 	if countsFile != "" {
@@ -147,9 +160,11 @@ func (e *Executor) spawn(ctx context.Context, argv []string, cwd string, env []s
 		defer t.Stop()
 		expired = t.C
 	}
-	timedOut := false
+	timedOut, held := false, false
 	select {
-	case <-done:
+	case err := <-done:
+		// shortcut: Go reports a cut pipe (ErrWaitDelay) only for a zero exit; a held pipe after a non-zero exit is not flagged.
+		held = errors.Is(err, exec.ErrWaitDelay)
 		if !background {
 			syscall.Kill(-pgid, syscall.SIGKILL) // leftover grandchildren; ESRCH when none, ignored
 		}
@@ -178,7 +193,25 @@ func (e *Executor) spawn(ctx context.Context, argv []string, cwd string, env []s
 	if out.exceeded {
 		stderr += fmt.Sprintf("\n[output capped at %.0fMB — process killed]", float64(e.hardCap)/1024/1024)
 	}
-	return Result{Stdout: out.stdout.String(), Stderr: stderr, ExitCode: code, TimedOut: timedOut}
+	return Result{Stdout: out.stdout.String(), Stderr: stderr, ExitCode: code, TimedOut: timedOut, Held: held}
+}
+
+// detach starts argv in its own process group with no output and returns at
+// once. The group is recorded for Shutdown, and a goroutine reaps the leader
+// so a finished run does not linger as a zombie.
+func (e *Executor) detach(argv []string, cwd string, env []string) (Result, error) {
+	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd.Dir, cmd.Env = cwd, env
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		return Result{}, err
+	}
+	pid := cmd.Process.Pid
+	e.mu.Lock()
+	e.bg[pid] = struct{}{}
+	e.mu.Unlock()
+	go cmd.Wait()
+	return Result{Backgrounded: true, Pid: pid}, nil
 }
 
 // capture collects stdout and stderr under one combined byte cap.
