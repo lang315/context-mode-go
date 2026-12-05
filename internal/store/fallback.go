@@ -25,12 +25,15 @@ func (s *Store) SearchWithFallback(query string, o SearchOpts) ([]SearchResult, 
 	if o.Limit <= 0 {
 		o.Limit = defaultSearchLimit
 	}
+	if o.Mode != "timeline" && (o.Scope != "" || o.Offset > 0) {
+		return s.pooled(query, o)
+	}
 	if o.Mode != "timeline" {
 		res, err := s.relevance(query, o)
 		if err != nil {
 			return nil, err
 		}
-		return res[:min(len(res), o.Limit)], nil
+		return s.withOrd(res[:min(len(res), o.Limit)])
 	}
 	pool := o
 	pool.Limit = max(o.Limit, timelineCandidates)
@@ -52,6 +55,47 @@ func (s *Store) SearchWithFallback(query string, o SearchOpts) ([]SearchResult, 
 	res = slices.DeleteFunc(res, func(r SearchResult) bool { return !keep[r.ChunkID] })
 	// Stable, so equal times keep relevance order.
 	slices.SortStableFunc(res, func(a, b SearchResult) int { return a.IndexedAt.Compare(b.IndexedAt) })
+	return res, nil
+}
+
+// searchPool is how many candidates a scoped or paged relevance search ranks
+// (upstream surface plan decision 3). The pool does not depend on Offset, so
+// pages never overlap or skip.
+const searchPool = 200
+
+// pooled ranks the pool, sorts it by tier (current session, then current
+// worktree, ” included, then score; stable) and returns the page at Offset.
+func (s *Store) pooled(query string, o SearchOpts) ([]SearchResult, error) {
+	p := o
+	p.Limit = searchPool
+	res, err := s.relevance(query, p)
+	if err != nil {
+		return nil, err
+	}
+	tier := func(r SearchResult) int {
+		t := 0
+		if o.Session != "" && r.session == o.Session {
+			t -= 2
+		}
+		if r.worktree == o.Worktree || r.worktree == "" {
+			t--
+		}
+		return t
+	}
+	slices.SortStableFunc(res, func(a, b SearchResult) int { return cmp.Compare(tier(a), tier(b)) })
+	if o.Offset >= len(res) {
+		return nil, nil
+	}
+	return s.withOrd(res[o.Offset:min(len(res), o.Offset+o.Limit)])
+}
+
+// withOrd fills Ord: the hit's chunk position in its source, by rowid.
+func (s *Store) withOrd(res []SearchResult) ([]SearchResult, error) {
+	for i := range res {
+		if err := s.db.QueryRow("SELECT count(*) FROM chunks WHERE source_id = ? AND rowid < ?", res[i].SourceID, res[i].ChunkID).Scan(&res[i].Ord); err != nil {
+			return nil, err
+		}
+	}
 	return res, nil
 }
 

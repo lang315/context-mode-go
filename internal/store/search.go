@@ -14,12 +14,14 @@ import (
 
 // SearchOpts scopes a search. Project is always applied.
 type SearchOpts struct {
-	Project     string
-	Source      string      // "" = all
-	SourceExact bool        // true: label = ?, false: label LIKE %x% ESCAPE '\'
-	ContentType ContentType // "" = any
-	Limit       int
-	Mode        string // "relevance" | "timeline"
+	Project, Worktree, Session string
+	Scope                      string      // "session" | "worktree" | "project"; "" = "project"
+	Source                     string      // "" = all
+	SourceExact                bool        // true: label = ?, false: label LIKE %x% ESCAPE '\'
+	ContentType                ContentType // "" = any; goes with the 2a ctx_search (upstream surface plan Task 4)
+	Limit                      int
+	Offset                     int    // relevance: skip this many hits of the tier-sorted pool
+	Mode                       string // "relevance" | "timeline"
 }
 
 // SearchResult is one hit.
@@ -30,6 +32,23 @@ type SearchResult struct {
 	Rank                   float64
 	IndexedAt              time.Time
 	ChunkID                int64 // chunks rowid (a trigram hit is mapped to it); breaks indexed_at ties in timeline mode
+	SourceID               int64
+	Ord                    int // 0-based chunk position in its source, by rowid
+	worktree, session      string
+}
+
+// scopeWhere is the sources filter of a scope (upstream surface plan Task 3):
+// session matches k.Session only when it is known, worktree matches k.Worktree
+// and rows an old binary wrote with worktree ”, project adds nothing. col
+// prefixes the column names ("sources." or "").
+func scopeWhere(col, scope string, k Key) (string, []any) {
+	switch scope {
+	case "session":
+		return " AND " + col + "session_id = ? AND ? <> ''", []any{k.Session, k.Session}
+	case "worktree":
+		return " AND " + col + "worktree IN (?, '')", []any{k.Worktree}
+	}
+	return "", nil
 }
 
 // rrfK: standard RRF constant (ST:1304).
@@ -120,8 +139,9 @@ func likeParam(s string) string {
 
 // scopeSQL is the shared WHERE tail and its args (after the MATCH arg).
 func scopeSQL(table string, o SearchOpts) (string, []any) {
-	where := " AND sources.project = ?"
-	args := []any{o.Project}
+	where, args := scopeWhere("sources.", o.Scope, Key{Project: o.Project, Worktree: o.Worktree, Session: o.Session})
+	where = " AND sources.project = ?" + where
+	args = append([]any{o.Project}, args...)
 	if o.Source != "" {
 		if o.SourceExact {
 			where += " AND sources.label = ?"
@@ -142,7 +162,7 @@ func scopeSQL(table string, o SearchOpts) (string, []any) {
 func (s *Store) ftsSearch(table, match string, limit int, o SearchOpts) ([]SearchResult, error) {
 	where, args := scopeSQL(table, o)
 	q := "SELECT " + table + ".title, " + table + ".content, " + table + ".content_type, sources.label, " +
-		"bm25(" + table + ", 5.0, 1.0) AS rank, highlight(" + table + ", 1, char(2), char(3)), sources.indexed_at, " + table + ".rowid, " + table + ".source_id " +
+		"bm25(" + table + ", 5.0, 1.0) AS rank, highlight(" + table + ", 1, char(2), char(3)), sources.indexed_at, " + table + ".rowid, " + table + ".source_id, sources.worktree, sources.session_id " +
 		"FROM " + table + " JOIN sources ON sources.id = " + table + ".source_id " +
 		"WHERE " + table + " MATCH ?" + where + " ORDER BY rank LIMIT ?"
 	args = append(append([]any{match}, args...), limit)
@@ -157,7 +177,7 @@ func (s *Store) ftsSearch(table, match string, limit int, o SearchOpts) ([]Searc
 		var r SearchResult
 		var ct, at string
 		var sourceID int64
-		if err := rows.Scan(&r.Title, &r.Content, &ct, &r.Source, &r.Rank, &r.Highlighted, &at, &r.ChunkID, &sourceID); err != nil {
+		if err := rows.Scan(&r.Title, &r.Content, &ct, &r.Source, &r.Rank, &r.Highlighted, &at, &r.ChunkID, &sourceID, &r.worktree, &r.session); err != nil {
 			return nil, err
 		}
 		r.ContentType = ContentType(ct)
@@ -165,6 +185,7 @@ func (s *Store) ftsSearch(table, match string, limit int, o SearchOpts) ([]Searc
 			r.Highlighted = ""
 		}
 		r.IndexedAt, _ = time.Parse(sqliteTime, at)
+		r.SourceID = sourceID
 		out = append(out, r)
 		ids = append(ids, sourceID)
 	}
