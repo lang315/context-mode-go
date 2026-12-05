@@ -23,6 +23,7 @@ func Report(ctx context.Context, e Env) (text string, failed bool) {
 		checkVersion(ctx, e, hookBin),
 		checkStorage(e.DataDir),
 		checkDatabase(e.DBPath),
+		checkProjectKeys(e.DBPath),
 		checkExecutor(ctx, e.Exec, execTimeout),
 		checkRuntimes(e.Exec),
 		checkHooks(e.SettingsPath, st, serr),

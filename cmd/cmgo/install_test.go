@@ -4,8 +4,13 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/lang315/context-mode-go/internal/config"
+	"github.com/lang315/context-mode-go/internal/store"
 )
 
 // installEnv points HOME at a temp dir and PATH at a dir holding only a fake
@@ -21,6 +26,7 @@ func installEnv(t *testing.T) (home, claudeLog string) {
 	}
 	t.Setenv("HOME", home)
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("CMGO_DIR", "") // install remaps keys in the DB: never the live one
 	t.Setenv("PATH", bin)
 	return home, claudeLog
 }
@@ -224,5 +230,99 @@ func TestInstallHookBinaryMustExist(t *testing.T) {
 	}
 	if code, _, _ := runCmd(t, "uninstall", "--hook-binary", missing); code != 2 {
 		t.Fatalf("uninstall --hook-binary: exit %d", code)
+	}
+}
+
+// remapFixture sets a scratch CMGO_DIR and a repo r with subdir r/a, and seeds
+// the DB with a row keyed N(r/a) (the old cwd key) and one keyed by a gone path.
+func remapFixture(t *testing.T) (db, oldKey, repoKey string) {
+	t.Helper()
+	installEnv(t)
+	dir := filepath.Join(t.TempDir(), "cmgo")
+	t.Setenv("CMGO_DIR", dir)
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "r", ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(root, "r", ".git", "HEAD"), []byte("ref: refs/heads/main\n"), 0o644)
+	os.MkdirAll(filepath.Join(root, "r", "a"), 0o755)
+	real, err := filepath.EvalSymlinks(filepath.Join(root, "r"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	db = filepath.Join(dir, "cmgo.db")
+	oldKey = config.NormalizeProject(filepath.Join(root, "r", "a"))
+	seedKeys(t, db, "x", oldKey, "/gone/remap/path")
+	return db, oldKey, config.NormalizeProject(real)
+}
+
+func seedKeys(t *testing.T, db, label string, keys ...string) {
+	t.Helper()
+	st, err := store.Open(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	for _, k := range keys {
+		if _, err := st.Index(store.Key{Project: k, Worktree: k}, label, []store.Chunk{{Title: "T", Content: "c"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func storedKeys(t *testing.T, db string) string {
+	t.Helper()
+	st, err := store.Open(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	keys, err := st.ProjectKeys()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Join(keys, ",")
+}
+
+func backups(t *testing.T, db string) int {
+	t.Helper()
+	m, _ := filepath.Glob(db + ".bak-c13-*")
+	return len(m)
+}
+
+var backupLine = regexp.MustCompile(`cmgo: backed up (\S+) to (\S+\.bak-c13-\d{8}T\d{6}Z)\n`)
+
+func TestInstallRemap(t *testing.T) {
+	db, oldKey, repoKey := remapFixture(t)
+	code, out, errs := runCmd(t, "install", "--binary", fakeBinaries(t))
+	m := backupLine.FindStringSubmatch(out)
+	if code != 0 || m == nil || m[1] != db || !strings.HasPrefix(m[2], db+".bak-c13-") ||
+		!strings.Contains(out, "cmgo: remapped 1 project key(s); 1 key(s) left as they are (path gone)\n") {
+		t.Fatalf("exit %d\nstdout %q\nstderr %q", code, out, errs)
+	}
+	if got := storedKeys(t, db); got != "/gone/remap/path,"+repoKey {
+		t.Fatalf("keys %q (old %q)", got, oldKey)
+	}
+	if storedKeys(t, m[2]) != "/gone/remap/path,"+oldKey {
+		t.Fatal("backup does not hold the old keys")
+	}
+}
+
+func TestRemapAgainAfterOldWrites(t *testing.T) {
+	db, oldKey, repoKey := remapFixture(t)
+	cmgo := fakeBinaries(t)
+	runCmd(t, "install", "--binary", cmgo)
+	code, out, _ := runCmd(t, "install", "--binary", cmgo)
+	if code != 0 || strings.Contains(out, "backed up") || strings.Contains(out, "remapped") || backups(t, db) != 1 {
+		t.Fatalf("second run: exit %d, %d backups\n%s", code, backups(t, db), out)
+	}
+	seedKeys(t, db, "y", oldKey)        // an old serve still writes the old key
+	time.Sleep(1100 * time.Millisecond) // the backup name has second resolution
+	code, out, _ = runCmd(t, "install", "--binary", cmgo)
+	if code != 0 || !strings.Contains(out, "cmgo: remapped 1 project key(s)") || backups(t, db) != 2 {
+		t.Fatalf("third run: exit %d, %d backups\n%s", code, backups(t, db), out)
+	}
+	if got := storedKeys(t, db); got != "/gone/remap/path,"+repoKey {
+		t.Fatalf("keys %q", got)
 	}
 }
