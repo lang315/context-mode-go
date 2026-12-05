@@ -57,7 +57,7 @@ func TestSessionEventsForSearch(t *testing.T) {
 		{"   ", "", 2, "rate 500 commits|alpha beta second session"},
 	}
 	for _, c := range cases {
-		evs, err := s.SessionEventsForSearch("/p", c.query, c.source, c.limit)
+		evs, err := s.SessionEventsForSearch("/p", "", c.query, c.source, c.limit)
 		if err != nil {
 			t.Fatalf("%q/%q: %v", c.query, c.source, err)
 		}
@@ -66,7 +66,7 @@ func TestSessionEventsForSearch(t *testing.T) {
 		}
 	}
 
-	evs, err := s.SessionEventsForSearch("/p", "deci", "decision", 1)
+	evs, err := s.SessionEventsForSearch("/p", "", "deci", "decision", 1)
 	if err != nil || len(evs) != 1 {
 		t.Fatalf("full row: %v %v", evs, err)
 	}

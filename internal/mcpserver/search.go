@@ -199,10 +199,19 @@ func (s *searcher) relevance() (string, error) {
 
 // sessionEvents lists up to searchReplyHits matching events per query, newest
 // first, paged like relevance (upstream surface plan decision 7).
+// scope:"session" narrows them to this session (PR 4 spec §8); with no
+// session id it gives zero hits, never the whole project.
 func (s *searcher) sessionEvents() (string, error) {
 	fetched := make([][]hit, len(s.queries))
+	session := ""
+	if s.scope == "session" {
+		if s.k.Session == "" {
+			return s.hitsReply(fetched)
+		}
+		session = s.k.Session
+	}
 	for i, q := range s.queries {
-		evs, err := s.d.Store.SessionEventsForSearch(s.k.Project, q, "", s.offset+searchReplyHits+1)
+		evs, err := s.d.Store.SessionEventsForSearch(s.k.Project, session, q, "", s.offset+searchReplyHits+1)
 		if err != nil {
 			return "", err
 		}
