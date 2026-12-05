@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -144,13 +145,25 @@ func itoa(n int) string {
 // the label "batch:<labels>".
 func seedOldBatch(t *testing.T, h *harness, raw json.RawMessage) {
 	t.Helper()
-	a, err := ParseArgs(raw)
-	if err != nil {
+	var a struct{ Commands json.RawMessage }
+	var list []json.RawMessage
+	if err := json.Unmarshal(raw, &a); err != nil {
 		t.Fatal(err)
 	}
-	cmds, _, err := a.Commands("commands")
-	if err != nil {
-		t.Fatal(err)
+	if err := json.Unmarshal(a.Commands, &list); err != nil { // TS also took the array as a JSON string
+		var js string
+		if json.Unmarshal(a.Commands, &js) != nil || json.Unmarshal([]byte(js), &list) != nil {
+			t.Fatal(err)
+		}
+	}
+	type command struct{ Label, Command string }
+	cmds := make([]command, len(list))
+	for i, m := range list {
+		if err := json.Unmarshal(m, &cmds[i].Command); err == nil { // a bare string, as TS coerceCommandsArray took it
+			cmds[i].Label = "cmd_" + strconv.Itoa(i+1)
+		} else if err := json.Unmarshal(m, &cmds[i]); err != nil {
+			t.Fatal(err)
+		}
 	}
 	outputs := make([]string, len(cmds))
 	labels := make([]string, len(cmds))

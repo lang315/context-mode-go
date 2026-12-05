@@ -81,6 +81,9 @@ func invalidType(expected string, v json.RawMessage) string {
 	return "Invalid input: expected " + expected + ", received " + jsType(v)
 }
 
+// Args is a checked arguments object: string, bool, int64 or []string values.
+type Args map[string]any
+
 // validate checks o against the fields in schema order, then names the first
 // unknown key last, as zod v4's strict object does.
 func (t *toolSpec) validate(o *hookio.Object) (Args, []issue) {

@@ -75,12 +75,6 @@ func TestRunCwd(t *testing.T) {
 	if strings.TrimSpace(res.Stdout) != want {
 		t.Errorf("default cwd = %q; want %q", res.Stdout, want)
 	}
-	other := t.TempDir()
-	want, _ = filepath.EvalSymlinks(other)
-	res = run(t, e, Request{Language: Python, Code: "import os; print(os.path.realpath(os.getcwd()))", Cwd: other})
-	if strings.TrimSpace(res.Stdout) != want {
-		t.Errorf("cwd override = %q; want %q", res.Stdout, want)
-	}
 }
 
 func TestRunTempDirRemoved(t *testing.T) {
@@ -182,34 +176,6 @@ func TestRunChildEnvFiltered(t *testing.T) {
 		Code: `type cmgofn >/dev/null 2>&1 && echo IMPORTED; echo "no=[$NODE_OPTIONS] keep=$CMGO_KEEP color=$NO_COLOR lang=$LANG"`})
 	if strings.TrimSpace(res.Stdout) != "no=[] keep=kept color=1 lang=en_US.UTF-8" {
 		t.Fatalf("stdout = %q", res.Stdout)
-	}
-}
-
-func TestRunFileContent(t *testing.T) {
-	e := newTestExec(t)
-	f := filepath.Join(e.projectDir, "it's data.txt")
-	os.WriteFile(f, []byte("alpha beta"), 0o644)
-	progs := map[Language]string{
-		Shell:      `printf '%s|%s' "$FILE_CONTENT" "$file_path"`,
-		Python:     `print(FILE_CONTENT + "|" + file_path, end="")`,
-		JavaScript: `process.stdout.write(FILE_CONTENT + "|" + file_path)`,
-		Go:         `fmt.Print(FILE_CONTENT + "|" + file_path)`,
-	}
-	for lang, code := range progs {
-		t.Run(string(lang), func(t *testing.T) {
-			if e.runtime(lang) == "" {
-				t.Skipf("%s runtime not installed", lang)
-			}
-			res := run(t, e, Request{Language: lang, Code: code, FilePath: f, Timeout: 60 * time.Second})
-			if res.Stdout != "alpha beta|"+f {
-				t.Fatalf("got %+v", res)
-			}
-		})
-	}
-	// A relative FilePath resolves against the project dir.
-	res := run(t, e, Request{Language: Shell, Code: `printf '%s' "$FILE_CONTENT"`, FilePath: "it's data.txt"})
-	if res.Stdout != "alpha beta" {
-		t.Fatalf("relative path: %+v", res)
 	}
 }
 

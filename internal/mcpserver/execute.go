@@ -102,7 +102,7 @@ func executeTool(ctx context.Context, d *Deps, rawArgs []byte, raw *int64, unmea
 		return reply(denied, true)
 	}
 
-	r, err := d.Exec.Run(ctx, executor.Request{Language: lang, Code: code, Timeout: time.Duration(timeoutMS) * time.Millisecond, Detach: background, CtxFile: ctxFile})
+	r, err := d.Exec.Run(ctx, executor.Request{Language: lang, Code: code, Timeout: time.Duration(timeoutMS) * time.Millisecond, Background: background, CtxFile: ctxFile})
 	switch {
 	case errors.Is(err, executor.ErrNoRuntime):
 		return reply("No "+string(lang)+" runtime on PATH. Fix: install it or pick another language.", true)

@@ -240,20 +240,6 @@ func TestStatsEmptyDB(t *testing.T) {
 	}
 }
 
-func TestSourceBytes(t *testing.T) {
-	s := openTest(t)
-	r, err := s.Index("/p", "x", []Chunk{{Title: "A", Content: "héllo"}, {Title: "B", Content: "abc"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if n, err := s.SourceBytes(r.SourceID); err != nil || n != 9 {
-		t.Fatalf("SourceBytes = %d, %v", n, err)
-	}
-	if n, err := s.SourceBytes(r.SourceID + 1); err != nil || n != 0 {
-		t.Fatalf("missing source = %d, %v", n, err)
-	}
-}
-
 // sessionTools is the tools a session's window holds.
 func sessionTools(t *testing.T, s *Store, sid string) []ToolStat {
 	t.Helper()

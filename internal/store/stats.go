@@ -285,13 +285,3 @@ func (s *Store) categories(sessionID string) (map[string]int, int, error) {
 	}
 	return cats, total, rows.Err()
 }
-
-// SourceBytes is the UTF-8 size of a source's chunk contents: the raw bytes a
-// ctx_fetch_and_index cache hit keeps out (stats spec §1.3).
-// shortcut: source_id is UNINDEXED in FTS5, so this scans every chunk; add a
-// bytes column to sources if cache hits on a large knowledge base get slow.
-func (s *Store) SourceBytes(sourceID int64) (int64, error) {
-	var n int64
-	err := s.db.QueryRow("SELECT COALESCE(SUM(length(CAST(content AS BLOB))), 0) FROM chunks WHERE source_id = ?", sourceID).Scan(&n)
-	return n, err
-}

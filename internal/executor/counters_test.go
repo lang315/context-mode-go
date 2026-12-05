@@ -70,22 +70,11 @@ func TestTakeCounters(t *testing.T) {
 }
 
 // Only the instrumented ctx_execute JS/TS wrapper reports counts: the same
-// line from another language, or from ctx_execute_file, is plain stderr.
+// line from another language is plain stderr.
 func TestRunCountsOnlyInstrumentedRuns(t *testing.T) {
 	e := newTestExec(t)
 	res := run(t, e, Request{Language: Shell, Code: `echo __CM_FS__:99 >&2`, Timeout: 10 * time.Second})
 	if res.SandboxBytes != 0 || res.Stderr != "__CM_FS__:99\n" {
 		t.Fatalf("shell: %+v", res)
-	}
-	if e.runtime(JavaScript) == "" {
-		t.Skip("no JS runtime")
-	}
-	file := filepath.Join(t.TempDir(), "f.txt")
-	if err := os.WriteFile(file, []byte("abc"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	res = run(t, e, Request{Language: JavaScript, Code: `console.error("__CM_NET__:7")`, FilePath: file, Timeout: 30 * time.Second})
-	if res.SandboxBytes != 0 || res.Stderr != "__CM_NET__:7\n" {
-		t.Fatalf("execute_file: %+v", res)
 	}
 }
