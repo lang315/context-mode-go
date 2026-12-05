@@ -15,10 +15,13 @@ type Identity struct {
 // Resolve reads files only; it never spawns git and never fails, since it
 // runs on every hook (spec §3.4 steps 2-5).
 func Resolve(dir string) Identity {
-	start := dir
-	for d := dir; ; d = filepath.Dir(d) { // a deleted cwd: its nearest existing parent
+	// A deleted cwd: the .git search starts at its nearest existing parent,
+	// and tail is the missing part below it.
+	start, tail := dir, ""
+	for d := filepath.Clean(dir); ; d = filepath.Dir(d) {
 		if r, err := filepath.EvalSymlinks(d); err == nil {
 			start = r
+			tail, _ = filepath.Rel(d, filepath.Clean(dir))
 			break
 		}
 		if filepath.Dir(d) == d {
@@ -46,7 +49,10 @@ func Resolve(dir string) Identity {
 			break
 		}
 	}
-	return Identity{Key: NormalizeProject(start), Worktree: NormalizeProject(start)}
+	// No repo: the dir keys as itself, never as the existing parent, so a
+	// deleted cwd does not merge into its parent's key.
+	own := NormalizeProject(filepath.Join(start, tail))
+	return Identity{Key: own, Worktree: own}
 }
 
 // gitDirOf is the gitdir named by dir/.git (a directory, or a file holding

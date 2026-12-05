@@ -98,6 +98,14 @@ func TestResolveMissingDir(t *testing.T) {
 	checkIdentity(t, "gone", Resolve(filepath.Join(r, "a", "gone", "deeper")), real(t, r), real(t, r))
 }
 
+// A deleted cwd outside any repo keeps its own key: the realpath of its
+// nearest existing parent joined with the missing tail, never the parent.
+func TestResolveMissingNonGit(t *testing.T) {
+	root := t.TempDir()
+	want := filepath.Join(real(t, root), "gone", "deeper")
+	checkIdentity(t, "gone/deeper", Resolve(filepath.Join(root, "gone", "deeper")), want, want)
+}
+
 // Resolving a key again gives the same key, except a submodule's: its key is
 // a git dir holding HEAD, which upstream surface plan decision 9 relies on.
 func TestResolveStable(t *testing.T) {

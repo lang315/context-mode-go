@@ -23,8 +23,12 @@ func TestLoadDefaults(t *testing.T) {
 	if c.ProjectDir != "/work/Proj" {
 		t.Fatalf("project dir: %q", c.ProjectDir)
 	}
-	// A dir that does not exist keys as its nearest existing parent (spec §3.4 step 2).
-	if want := NormalizeProject(real(t, "/")); c.ProjectKey != want || c.Worktree != want {
+	// A missing dir outside any repo keys as itself, lowercased on darwin.
+	want := "/work/Proj"
+	if runtime.GOOS == "darwin" {
+		want = "/work/proj"
+	}
+	if c.ProjectKey != want || c.Worktree != want {
 		t.Fatalf("project key: %q worktree %q want %q", c.ProjectKey, c.Worktree, want)
 	}
 	// A non-git dir keys as its realpath, lowercased on darwin.
@@ -36,7 +40,7 @@ func TestLoadDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := real(t, dir)
+	want = real(t, dir)
 	if runtime.GOOS == "darwin" {
 		want = strings.ToLower(want)
 	}
