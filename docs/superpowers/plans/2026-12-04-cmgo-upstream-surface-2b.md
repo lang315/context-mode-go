@@ -357,7 +357,7 @@ END;
 ### Task 4: `ctx_search` on the v2 surface
 
 **Files:**
-- Modify: `internal/mcpserver/search.go` (rewrite). Delete the flood guard (`floodGuard`, its constants and tests), `limit` and `contentType`.
+- Modify: `internal/mcpserver/search.go` (rewrite). Delete the flood guard (`floodGuard`, its constants and tests), `limit`, `contentType` and `emptyKBMessage`. After this task, `grep -n 'ctx_batch_execute\|ctx_fetch_and_index\|ctx_execute_file' internal/mcpserver/search.go` prints nothing.
 - Modify: `internal/memory/automemory.go`: add `func AutoMemoryFiles(projectDir, claudeDir string) []MemoryFile`, which `SearchAutoMemory` then uses for its candidates. `type MemoryFile struct{ Label, Text string; Mod time.Time }`.
 - Modify: `internal/mcpserver/golden_test.go` and `testdata/golden/KNOWN-DIFFS.md`: delete the TS `ctx_search` MCP-level cases and their rows.
 - Test: `search_test.go` (rewrite)
