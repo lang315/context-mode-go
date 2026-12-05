@@ -89,7 +89,7 @@ func executeTool(ctx context.Context, d *Deps, rawArgs []byte, raw *int64, unmea
 
 	// Deny checks run before anything (PR 1, H10): the path, then the code.
 	ctxFile := ""
-	if _, ok := a["file"]; ok {
+	if strings.TrimSpace(file) != "" { // a blank file is absent, as a blank search source is
 		if err := d.Policy.CheckReadPath(file); err != nil {
 			return reply(err.Error(), true)
 		}

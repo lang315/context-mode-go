@@ -140,6 +140,22 @@ func TestStatsExecuteFileMeasured(t *testing.T) {
 	}
 }
 
+// A blank file is no file: no CTX_FILE, and no directory size in the stats.
+func TestExecuteBlankFile(t *testing.T) {
+	h := newHarness(t, nil)
+	row := h.recordStats()
+	h.writeProjectFile("big.txt", strings.Repeat("x", 3000))
+	for _, f := range []string{"", "  "} {
+		text, isErr := h.call("ctx_execute", args("file", f, "language", "shell", "code", `printf '%s' "${CTX_FILE-unset}"`))
+		if isErr || text != "unset" {
+			t.Fatalf("file %q: %v %q", f, isErr, text)
+		}
+	}
+	if got := row("ctx_execute"); got.BytesKept != 0 || got.BytesReturned != 10 {
+		t.Fatalf("%+v, want 10 returned and nothing kept", got)
+	}
+}
+
 // ctx_batch: raw is the sum of every command's stdout, plus its stderr when
 // it exited non-zero (U:batch.ts).
 func TestStatsBatchKept(t *testing.T) {
