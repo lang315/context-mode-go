@@ -32,6 +32,7 @@ type goldenCase struct {
 var renames = [][2]string{
 	{"ctx_fetch_and_index(url: ", "ctx_index(url: "},
 	{"ctx_fetch_and_index(url, source)", "ctx_index(url, source)"},
+	{"ctx_batch_execute(commands, queries)", "ctx_batch(commands, queries)"},
 }
 
 // renamed applies renames to s and marks the pairs it used.
@@ -167,9 +168,9 @@ func TestGoldenPreToolUse(t *testing.T) {
 	checkRenamesUsed(t, used)
 }
 
-// droppedTexts are hooks-strings.json texts cmgo no longer emits: the tips
-// (upstream surface spec §2.6, D2), rows strings:<key> of HOOKS-KNOWN-DIFFS.
-var droppedTexts = map[string]bool{"guidance-bash": true, "guidance-read": true, "guidance-grep": true}
+// droppedTexts are hooks-strings.json texts cmgo no longer emits: the Read
+// and Grep tips (upstream surface spec §2.6, D2), rows strings:<key> of HOOKS-KNOWN-DIFFS.
+var droppedTexts = map[string]bool{"guidance-read": true, "guidance-grep": true}
 
 // TestGoldenStrings checks the redirect texts in
 // ../../testdata/golden/hooks-strings.json, taken from TS routePreToolUse
@@ -192,6 +193,7 @@ func TestGoldenStrings(t *testing.T) {
 		t.Fatalf("hooks-strings.json: commit %q", g.TSCommit)
 	}
 	got := map[string]string{
+		"guidance-bash":              bashGuidance,
 		"deny-curl-wget":             curlMessage,
 		"deny-inline-http":           inlineMessage,
 		"deny-build-gradlew-example": buildMessage("./gradlew build"),

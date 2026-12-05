@@ -134,6 +134,52 @@ func TestRouteBashSecurity(t *testing.T) {
 	check(t, "no policy", Route("Bash", bash("sudo ls"), false, d), "", "")
 }
 
+// nudgeEnv sets CMGO_BASH_NUDGE_MIN_COMMAND_BYTES to v.
+func nudgeEnv(v string) func(string) string {
+	return func(k string) string {
+		if k == "CMGO_BASH_NUDGE_MIN_COMMAND_BYTES" {
+			return v
+		}
+		return ""
+	}
+}
+
+// The Bash tip is off by default; the nudge env var turns it on, once per session.
+func TestRouteBashGuidance(t *testing.T) {
+	check(t, "off by default", Route("Bash", bash("npm install"), false, testDeps(t)), "", "")
+	d := testDeps(t)
+	d.Getenv = nudgeEnv("1")
+	check(t, "bounded", Route("Bash", bash("git status"), false, d), "", "")
+	check(t, "first", Route("Bash", bash("npm install"), false, d), "context", bashGuidance)
+	check(t, "second", Route("Bash", bash("find /"), false, d), "", "")
+	check(t, "subagent", Route("Bash", bash("find ."), true, func() Deps { d := testDeps(t); d.Getenv = nudgeEnv("1"); return d }()), "context", bashGuidance)
+	if strings.Contains(bashGuidance, "ctx_batch_execute") || !strings.Contains(bashGuidance, "mcp__cmgo__ctx_batch(commands, queries)") {
+		t.Errorf("bash tip names: %s", bashGuidance)
+	}
+}
+
+func TestRouteBashNudgeThreshold(t *testing.T) {
+	for _, c := range []struct{ env, cmd, want string }{
+		{"", "find / -type f", ""}, // unset: off
+		{"64", "ps aux", ""},
+		{"16", "find / -type f -name '*.log' -exec cat {} +", "context"},
+		{"7", "ps aux", ""},           // 6 bytes, below the threshold
+		{"6", "ps aux", "context"},    // at the threshold
+		{"5abc", "ps aux", "context"}, // parseInt
+		{"0", "ps", ""},
+		{"-5", "ps", ""},
+		{"abc", "ps", ""},
+		{"100001", "ps", ""},
+		{"4096", "curl https://x.io", "modify"}, // redirects are never relaxed
+	} {
+		d := testDeps(t)
+		d.Getenv = nudgeEnv(c.env)
+		if got := Route("Bash", bash(c.cmd), false, d).Action; got != c.want {
+			t.Errorf("env %q cmd %q: action %q, want %q", c.env, c.cmd, got, c.want)
+		}
+	}
+}
+
 func TestRouteWebFetch(t *testing.T) {
 	d := testDeps(t)
 	for i := 0; i < 2; i++ { // never throttled

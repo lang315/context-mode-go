@@ -124,7 +124,33 @@ func routeBash(in *hookio.Object, subagent bool, d Deps) Decision {
 	if text, ok := bashReadGuidance(command, d); ok {
 		return Decision{Action: "context", AdditionalContext: text}
 	}
-	return Decision{} // the Bash tip is dropped (upstream surface spec §2.6, D2)
+	// The Bash tip is off by default (upstream surface spec §2.6, D2); the
+	// command nudge env var turns it on for commands of at least N bytes.
+	if n := nudgeMinBytes(d.Getenv); n == 0 || len(command) < n {
+		return Decision{}
+	}
+	return guidance(d, "bash", bashGuidance)
+}
+
+// nudgeMinBytes ports getBashNudgeMinCommandBytes (routing.mjs:97-108):
+// an int in [1, 100000], else 0 (off).
+func nudgeMinBytes(getenv func(string) string) int {
+	if getenv == nil {
+		return 0
+	}
+	n, ok := jsParseInt(getenv("CMGO_BASH_NUDGE_MIN_COMMAND_BYTES"))
+	if !ok || n <= 0 || n > 100_000 {
+		return 0
+	}
+	return int(n)
+}
+
+// guidance returns text as context the first time typ is due this session.
+func guidance(d Deps, typ, text string) Decision {
+	if !guidanceOnce(d.RunDir, d.SessionID, typ) {
+		return Decision{}
+	}
+	return Decision{Action: "context", AdditionalContext: text}
 }
 
 // redirectTo is the TS Bash redirect: a modify whose command echoes msg.

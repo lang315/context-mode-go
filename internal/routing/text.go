@@ -16,9 +16,11 @@ func named(s string) string {
 // (upstream surface spec §2.6).
 const SessionStartLine = "cmgo: for large output use " + ToolPrefix + "ctx_execute, " + ToolPrefix + "ctx_batch and " + ToolPrefix + "ctx_search (load them with ToolSearch)."
 
-// The redirect messages (routing.mjs:771, 802, 815, 879), with the v2 tool
-// names (upstream surface spec §2.6).
+// The Bash tip (routing-block.mjs:82-92), shown only past the env-gated
+// command nudge, and the redirect messages (routing.mjs:771, 802, 815, 879),
+// with the v2 tool names (upstream surface spec §2.6).
 var (
+	bashGuidance  = named("<context_guidance>\n  <tip>\n    When you intend to PROCESS the output (filter, count, parse, aggregate), use $Tctx_batch(commands, queries) for multiple commands or $Tctx_execute(language: \"javascript\", code: \"...\") for one — the raw output stays in the sandbox and only what you print enters your conversation. Shell stays the right surface when you intend to OBSERVE a short fixed output or when you are mutating state (git, mkdir, rm, mv, navigation); if you use $Tctx_execute(language: \"shell\"), write syntax for the host shell.\n  </tip>\n</context_guidance>")
 	curlMessage   = named(`context-mode: curl/wget redirected. Call $Tctx_execute(language, code) to fetch the URL, derive your answer in code, and print only the result — the raw HTTP body stays in the sandbox instead of entering your conversation. Or call $Tctx_index(url, source) when you want to query the response later via $Tctx_search. Both have full network access. Retry the same call on a transient DNS error (EAI_AGAIN, ETIMEDOUT, ENETUNREACH).`)
 	inlineMessage = named(`context-mode: Inline HTTP redirected. Call $Tctx_execute(language, code) to fetch, derive your answer in code, and console.log() only the result — the raw response body stays in the sandbox instead of entering your conversation. Full network access. Retry the same call on a transient DNS error (EAI_AGAIN, ETIMEDOUT, ENETUNREACH).`)
 	buildHead     = named(`context-mode: Build tool redirected. Call $Tctx_execute(language: \"shell\", code: \"`)
