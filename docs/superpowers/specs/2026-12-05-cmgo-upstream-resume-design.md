@@ -1,11 +1,12 @@
 # cmgo upstream sync PR 4: state block, ctx_resume, decisions, persisted Bash output: design
 
-Date: 2026-12-05. Status: decisions approved by the owner (Q55-Q70, §11). This spec covers PR 4 of the upstream v2 sync:
+Date: 2026-12-05. Status: decisions approved by the owner (Q55-Q75, §11). This spec covers PR 4 of the upstream v2 sync:
 
 - After a compaction, the ~10,000-character directive is replaced by v2's state block of at most 2,048 B (T3, H15), with `source sN` lines (H7).
 - A new `ctx_resume` tool returns the same block on demand, or one whole event (T3).
-- Decision capture gains every question of an `AskUserQuestion` call and v2's option-echo rule (H9).
+- Decision capture gains every question of an `AskUserQuestion` call (H9). v2's option-echo rule is not ported (Q72).
 - A Bash output that Claude Code persisted to a file is read and indexed whole (H5).
+- A Bash source's label names what it holds (Q71).
 
 It is stacked on PR 3 (#24).
 
@@ -37,8 +38,9 @@ Facts checked for this spec:
 | `source sN: <label>` lines for this session's sources | H7 |
 | `ctx_resume({session?, seq?})` | T3 |
 | `ctx_search` `source:"session-events"` honours `scope:"session"` | follow-up of T3 |
-| `AskUserQuestion`: every question; option echo | H9 |
+| `AskUserQuestion`: every question | H9 |
 | Persisted Bash output read, indexed and replaced | H5 |
+| Bash source label `bash:<intent>#<tool_use_id>` | follow-up of H7 |
 
 Not in scope: v2's per-prompt recall (H4, not ported), v2's line units in `ctx_resume`, PreCompact changes (`CompactSession` stays as it is), the event categories the old directive read but the block does not (they stay captured and reachable through `ctx_search`).
 
@@ -56,11 +58,11 @@ Each line kind comes from these rows:
 | `asked` (earlier requests) | every other `user_prompt` | none | 1 |
 | `error` (open errors) | `error_tool` | first line of `data` | rows with that key |
 | `edited` (changed files) | `file_edit`, `file_write` | `data` (the path) | rows with that path |
-| `decided` (decisions) | `decision_question`, `decision_option` (§6) | `decision_question`: the question; `decision_option`: the literal `option` | rows with that key |
+| `decided` (decisions) | `decision_question` (§6) | the question | rows with that key |
 | `source` (indexed sources) | `sources` rows of this project with `session_id` = the session | none | 1 |
 
 - The line for a key takes the newest row of that key.
-- A `decision` event (the prompt-shape heuristic in `capture/user.go`) is not a decision line: its text is the user's prompt, which is already an `asked` or `now` line. Spec decision S1.
+- A `decision` event (the prompt-shape heuristic in `capture/user.go`) is not a decision line: its text is the user's prompt, which is already an `asked` or `now` line (Q73).
 - Every `error_tool` row counts as open (Q66). cmgo has no success row to match, and v2 never resolves a Claude Code Bash error either.
 - Rows with empty `data` give no line.
 - Counts run lower than v2's in real use. The store drops an event that repeats one of the session's last 5 rows with the same type and data, so `xN` and the error repeat bonus undercount. At the 1,000-event cap, eviction drops priority-2 rows (errors, decisions) before priority-1 rows (prompts, file events). Tests of counts call the renderer with event slices; hook-level tests do not assert v2 counts.
@@ -100,7 +102,7 @@ Section order: open tag, `now`, then errors, edited, decided, asked, source (eac
 - `budget = 2048 - (bytes(openTag) + 1 + bytes(emptyMoreLine) + 1 + bytes(closeTag))`, where `emptyMoreLine` is the `more:` line with `[]`.
 - The `now` line is always taken first. `used` starts at its rendered bytes + 1.
 - Greedy loop over the rest: pick the highest `score × 0.7^k / bytes(text)`, where `k` is the number of lines already taken from that section; ties go to the higher id. Take the line if `used + bytes(rendered line) + 1 <= budget`, else skip it. A skipped line does not stop smaller lines from being taken.
-- `more:` queries come from the skipped lines, in id order: the error's key, the edited path, or the decision key (for a `decision_option` row, its label). Skip duplicates and lines with no query (`now`, `asked`, `source`). Stop at the first query that would push the line past `budget - used`.
+- `more:` queries come from the skipped lines, in id order: the error's key, the edited path, or the decision's question. Skip duplicates and lines with no query (`now`, `asked`, `source`). Stop at the first query that would push the line past `budget - used`.
 - The whole block is at most 2,048 B. A test asserts this for a 1,000-event session, the per-session event cap.
 
 ## 4. SessionStart (Q60)
@@ -131,22 +133,17 @@ The 10,000-unit fitting loop (`hookContextMax`, `resumeContext`), `memory.Direct
   - Otherwise: the block of §3 with `<P>` empty.
 - Stats: recorded with raw 0, as `ctx_stats` and `ctx_search` are.
 
-## 6. Decisions (H9, Q61)
+## 6. Decisions (H9, Q61, Q72)
 
-The `AskUserQuestion` extractor in `internal/capture/decision.go` changes in two ways.
+The `AskUserQuestion` extractor in `internal/capture/decision.go` changes as follows (rule 1 of v2).
 
-**Rule 1.**
 - Write one `decision_question` event (category `decision`, priority 2) per question of `tool_input.questions`, in order, whose answer is not empty. Data is `Q: <question> → A: <answer>`, where the answer is found as today (`answerText`).
 - A question with an empty answer gives no event. The old `answer: <answer>` form and the empty-answer event go away.
 - `capture/golden_test.go` cases that pinned first-question-only or empty-answer output move to the capture known-diff list (`internal/capture/golden_test.go`, documented in `HOOKS-KNOWN-DIFFS.md`) in the same change.
 
-**Rule 2.**
-- When rule 1 writes nothing and `tool_input.questions[].options[].label` holds labels, store them for this session in `meta`. The key is `decision-option:<session id>`. The value is JSON `{"ref": <id of the session's newest user_prompt event>, "labels": [...]}`.
-- With no `user_prompt` event yet, store nothing. A later `AskUserQuestion` overwrites the value.
-- On the next `UserPromptSubmit` of that session, read the value and delete it. This happens whether or not the prompt matches. Then fold both sides with trim and lower-case, and match the whole prompt against the labels. On the first match, record a `decision_option` event (category `decision`, priority 2) with data `A: <label as offered>\nref: #<ref>`.
-- The `user_prompt` event is recorded as today. The decision event is extra.
+v2's rule 2 (option echo: store the offered labels when no answer came back, and match the next prompt against them) is not ported (Q72). It fires only when rule 1 writes nothing, and on Claude Code that does not happen: in local transcripts none of 839 answered `AskUserQuestion` results has an empty answer, and the other 13 results (user declines, input errors) never reach a PostToolUse hook. The live DB has 580 `error_tool` rows and none from a decline.
 
-## 7. Persisted Bash output (H5, Q62, Q63, Q70)
+## 7. Persisted Bash output (H5, Q62, Q63, Q70, Q71)
 
 In `compactBash`, when `tool_response.persistedOutputPath` is a non-empty string:
 
@@ -158,10 +155,14 @@ In `compactBash`, when `tool_response.persistedOutputPath` is a non-empty string
    - A containment failure is logged to `hook-errors.log` as `persisted output path is outside this session's tool-results dir`, without the path. A size over the cap is not logged.
 2. **Read.** Open with `O_RDONLY|O_NONBLOCK`, fstat to require a regular file, and read at most 4 MiB + 1 bytes. Over 4 MiB, non-UTF-8 content, or a read error: no replacement.
 3. **Compact the text.** The output is `compact.Output(<file text>, stderr)`. The persisted file holds stdout only: in 12 persisted results with a non-empty `stderr` whose files still exist, each file starts with the payload's `stdout` and its size equals `persistedOutputSize`, and `stderr` is not in it. The other skips stay as they are: `isImage`, empty `tool_use_id`, `# cmgo:full`, `routing.ReadsFiles`, `!MCPReady`, and a compact text not smaller than the output. The 30,000-B `MaxBytes` skip does not apply to a persisted output.
-4. **Index.** Same pipeline as Bash compaction (Q70): label `bash:<tool_use_id>`, `ChunkPlainText(text, 20)`, raw text in `source_text`, 48 h retention, one `bash-compact` stats row.
-5. **Reply.** `compact.Text` over the whole text, ending in `HandleLine` + ` The whole output is also in <JS-quoted path>; Read it with offset and limit.` (`U:constants.ts:77-79`). There is no ` Verbatim: …` re-run line, because the file already is the verbatim output (spec decision S2). The `updatedToolOutput` keeps today's four fields (`stdout`, `stderr` `""`, `interrupted`, `isImage` `false`) and never echoes the persisted fields.
+4. **Index.** Same pipeline as Bash compaction (Q70): the label of §7.1, `ChunkPlainText(text, 20)`, raw text in `source_text`, 48 h retention, one `bash-compact` stats row.
+5. **Reply.** `compact.Text` over the whole text, ending in `HandleLine` + ` The whole output is also in <JS-quoted path>; Read it with offset and limit.` (`U:constants.ts:77-79`). There is no ` Verbatim: …` re-run line, because the file already is the verbatim output (Q74). The `updatedToolOutput` keeps today's four fields (`stdout`, `stderr` `""`, `interrupted`, `isImage` `false`) and never echoes the persisted fields.
 
 The plan measures this hook on a 4 MiB persisted file. If p50 is over 1 s, the plan lowers the cap and records the new value here (Q62).
+
+### 7.1 Bash source label (Q71)
+
+Every Bash compaction, persisted or not, indexes under `bash:<intent>#<tool_use_id>`. `<intent>` is the intent of the handle line (the trimmed `description`, else the command's first line), cut to its first line, with `\r` replaced by a space, then cut to at most 80 bytes at a UTF-8 boundary. The label stays unique through the id, and the 48 h retention (`label LIKE 'bash:%'`, `store.go:339`) still matches. No migration: existing sources keep `bash:<tool_use_id>`. `ctx_batch:<n>` and `ctx_execute:<…>` labels do not change. The `source` line of the block (§3.1) then reads, for example, `source s4f: bash:Run the store tests#toolu_01AB…`.
 
 ## 8. `ctx_search` follow-up (Q67)
 
@@ -178,7 +179,7 @@ Added:
 - `testdata/golden/v2-state.json`, generated by hand by a new `gen-v2.mjs` phase in the scratch v2 copy (same rules as PR 2 and 3). Each case holds v2 journal rows and `renderState(rows, 0, undefined, P)` output for `P` = `""` and `mcp__cmgo__`. The cases follow `D:tests/0009-compaction-memory.test.mjs`: line formats and order, decisions, pinned oversize pointer, a 10,000-row journal within budget, `more:` queries.
 - `TestGoldenV2State` maps each v2 row to a cmgo event (`prompt` to `user_prompt`, `edit` to `file_edit`, `decision` to `decision_question`) and renders with `<M>` = `, scope:"session"`, v2's `more:` form, so line lengths and the budget match v2 byte for byte.
 - Budget-bound cases (the 10,000-row journal, the `more:` query cases) hold only prompt, edit and decision rows, whose line forms are the same in both. Rows of kinds whose lines differ (`toolerr`, `index`) appear only in small cases with no budget pressure. Those cases are listed in `V2-KNOWN-DIFFS.md` (error line form, `indexed` against `source`) and compared after their differing lines are removed. A case whose difference is not listed fails.
-- Unit tests for §2 mapping, §3.3 selection (block ≤ 2,048 B at 1,000 events, a skipped line lets a smaller one in), §5 reply texts, §6 both rules, §7 every refusal (other session, outside dir, link, `..`, over 4 MiB, FIFO, non-UTF-8) and the replacement text, and §8 scope.
+- Unit tests for §2 mapping, §3.3 selection (block ≤ 2,048 B at 1,000 events, a skipped line lets a smaller one in), §5 reply texts, §6 rule 1 (several questions, one empty answer), §7 every refusal (other session, outside dir, link, `..`, over 4 MiB, FIFO, non-UTF-8) and the replacement text, and §8 scope, and §7.1 labels (description, command first line, 80-byte cut inside a multi-byte rune).
 
 Updated:
 - `internal/hookcmd` SessionStart tests.
@@ -202,7 +203,7 @@ No `ctx_resume` reference exists in the tree today (grep of `internal`, `testdat
 - **Q58.** `ctx_resume {session?, seq?}`, with v2's texts and no recall units. It is the 9th tool.
 - **Q59.** Port v2's scoring as it is, with no age decay.
 - **Q60.** Only `compact` prints the block. No resume hint.
-- **Q61.** Rule 1 covers every question. Rule 2 does option echo through `meta`.
+- **Q61.** Rule 1 covers every question. (Its rule 2 part was withdrawn by Q72.)
 - **Q62.** Persisted files of at most 4 MiB. The plan measures; lower the cap if p50 is over 1 s.
 - **Q63.** Spike first. Done: `pr4-persisted-spike.md`.
 - **Q64.** v2 goldens replace the TS memory goldens.
@@ -213,11 +214,8 @@ No `ctx_resume` reference exists in the tree today (grep of `internal`, `testdat
 - **Q69.** `edited <path> xN` from `file_edit` and `file_write` only.
 - **Q70.** Persisted output uses the Bash compaction pipeline.
 
-Spec decisions, made while writing this spec, to be confirmed with the plan:
-- **S1.** Prompt-shape `decision` events are not decision lines.
-- **S2.** The persisted pointer has no ` Verbatim:` re-run line.
-- **S3.** With no event and no source, `compact` prints no block.
-
-Open, found after the advisor review (2026-12-05), to put to the owner:
-- Source labels: Bash sources are `bash:<tool_use_id>` and batch sources `ctx_batch:<n>`, so a `source` line does not say what the source holds. Proposed: a Bash label `bash:<intent, at most 80 chars>#<tool_use_id>`.
-- Rule 2 never fires on Claude Code. In local transcripts, none of 839 answered `AskUserQuestion` results has an empty answer, and the other 13 results are user declines or input errors. Claude Code also delivers none of them to a hook: the live DB has 580 `error_tool` rows, none from a decline. Proposed: drop rule 2.
+- **Q71.** Bash sources are labelled `bash:<intent, at most 80 B>#<tool_use_id>` (§7.1).
+- **Q72.** Rule 2 (option echo) is not ported: it never fires on Claude Code.
+- **Q73.** Prompt-shape `decision` events are not decision lines.
+- **Q74.** The persisted pointer has no ` Verbatim:` re-run line.
+- **Q75.** With no event and no source, `compact` prints no block.
