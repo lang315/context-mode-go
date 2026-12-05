@@ -57,7 +57,8 @@ These need the owner's yes before the hand-off.
 4. **Sources in the block** are the session's newest 85 `sources` rows of this project, passed in id order. 85 is the per-section cap, so more rows can never be shown.
 5. **The 4 MiB latency measurement** (spec §7) is a Go benchmark that runs the `posttooluse` handler in-process. Process start-up is a few ms and does not change a 1 s verdict.
 6. **`ctx_resume` title:** `Resume Session State`. cmgo's v2 tools keep cmgo titles (PR 3 erratum 3).
-7. **`CLAUDE.md`, README and the ctx-search skill** are edited in Task 7, with the text listed there. Spec §10 asks for the owner's yes before the `CLAUDE.md` edit.
+7. **Stats for a persisted output:** `IndexBashOutput` gets `kept` = 0 and `returned` = the replacement's length. Without cmgo the model would see only Claude Code's 2 KB preview, so the current formula would book about 30,000 B of savings that did not happen.
+8. **`CLAUDE.md`, README and the ctx-search skill** are edited in Task 7, with the text listed there. Spec §10 asks for the owner's yes before the `CLAUDE.md` edit.
 
 ## Review Focus
 
@@ -200,6 +201,7 @@ These need the owner's yes before the hand-off.
   - Port `U:compaction/candidates.ts`, `score.ts` and `render.ts`. Read them, and follow spec §3 for cmgo's line forms.
   - Write the ratio exactly as v2 does: `score * 0.7^k / bytes`, with `math.Pow(0.7, float64(k))`. If the `bulk` golden differs, first compare the pick order with v2's `0.7 ** k`.
   - The `more:` array is `[` + `QuoteString(q)` joined with `,` + `]`.
+  - Source ids and event ids come from different tables. The total cap and the tie-break compare them as raw ids, as if they were seqs.
 - [ ] **Step 5: Run** the Step 3 command. Expect PASS. Then run `go list -deps ./internal/state | grep context-mode-go`. It prints only `internal/state` and `internal/hookio`.
 - [ ] **Step 6: Commit**: `feat(state): v2 state block renderer`.
 
@@ -217,7 +219,7 @@ These need the owner's yes before the hand-off.
     - `Events` are the rows of types `user_prompt`, `error_tool`, `file_edit`, `file_write` and `decision_question`, in id order.
     - `Sources` are the newest 85 `sources` rows with this `project` and `session_id`, returned in id order.
   - `func (s *Store) EventData(project, session string, id int64) (data string, ok bool, err error)`
-  - `SessionEventsForSearch(project, session, query, source string, limit int)`. A non-empty `session` adds `AND session_id = ?`.
+  - `SessionEventsForSearch(project, session, query, source string, limit int)`. A non-empty `session` adds `AND session_id = ?`; `""` means every session of the project.
 
 - [ ] **Step 1: Write failing tests.**
   - **`TestStateInputFilters`:**
@@ -230,9 +232,9 @@ These need the owner's yes before the hand-off.
     - The id of another session gives `ok` false.
     - The id of another project gives `ok` false.
   - **`TestSessionEventsForSearchSession`:** with `session` `s1`, rows of `s2` are left out. An unknown session gives zero rows.
-  - **`TestSearchSessionEventsScope`** (mcpserver): `ctx_search {queries:["boom"], source:"session-events", scope:"session"}` lists this session's event and not the other session's. Without `scope` it lists both (spec §8).
+  - **`TestSearchSessionEventsScope`** (mcpserver): `ctx_search {queries:["boom"], source:"session-events", scope:"session"}` lists this session's event and not the other session's. Without `scope` it lists both (spec §8). With `scope:"session"` and `d.session()` returning `""`, it lists nothing.
 - [ ] **Step 2: Run** `go test ./internal/store ./internal/mcpserver -run 'TestStateInput|TestEventData|TestSessionEventsForSearch|TestSearchSessionEventsScope' -count=1`. Expect FAIL.
-- [ ] **Step 3: Implement.** In `search.go` `sessionEvents()`, pass `s.k.Session` when `s.scope == "session"`, else `""`. Update the two other callers to pass `""`.
+- [ ] **Step 3: Implement.** In `search.go` `sessionEvents()`, pass `s.k.Session` when `s.scope == "session"`, else `""`. With `scope:"session"` and an empty `s.k.Session`, it returns zero hits without a query, so an unknown session never widens to the whole project. Update the two other callers to pass `""`.
 - [ ] **Step 4: Run** the Step 2 command, then `go test ./internal/store ./internal/mcpserver ./internal/tsimport -count=1`. Expect PASS.
 - [ ] **Step 5: Commit**: `feat(store): state block input and per-session event search`.
 
@@ -267,7 +269,7 @@ These need the owner's yes before the hand-off.
   - `resume` takes the startup-like path, which prints the line only, but still records the `session_start` event as today.
   - Remove `hookContextMax`, `resumeContext` and the `memory` import.
   - In `bench/hook-latency.py`, the compact check looks for `<context_mode_state`.
-- [ ] **Step 4: Run** the Step 2 command, then `go test ./... -count=1`. Expect PASS. `grep -rn 'Directive\|AutoInjection\|gen-memory\|MEMORY-KNOWN' --include=*.go --include=*.md --include=*.py . | grep -v docs/superpowers` prints nothing.
+- [ ] **Step 4: Run** the Step 2 command, then `go test ./... -count=1`. Expect PASS. Then run `grep -rn -e Directive -e AutoInjection -e gen-memory -e MEMORY-KNOWN internal cmd tools bench testdata`. It prints nothing. `CLAUDE.md` still names them until Task 7.
 - [ ] **Step 5: Commit**: `feat(hookcmd): SessionStart compact injects the v2 state block; drop the directive`.
 
 **Checkpoint B** after Task 3. Show the block output of `TestHookSessionStartCompactBlockBudget`.
@@ -280,7 +282,7 @@ These need the owner's yes before the hand-off.
 
 **Interfaces:**
 - Consumes: `Store.StateInput` and `Store.EventData` (Task 2), and `state.Render` (Task 1).
-- Produces: `var resumeSpec toolSpec`, with the fields `session` (string) and `seq` (`kindInt`, min 1). `func registerResume(s *mcp.Server, d *Deps)`.
+- Produces: `var resumeSpec toolSpec`, with the fields `session` (`kindString`) and `seq` (`kindInt`, `Gt0: true`). `func registerResume(s *mcp.Server, d *Deps)`.
 
 - [ ] **Step 1: Write failing tests.**
   - **`TestResumeBlock`:** with events in session `s1`, `ctx_resume({})` returns `state.Render(in, "", state.CmgoMoreTail)` with isError false.
@@ -324,7 +326,7 @@ These need the owner's yes before the hand-off.
 ### Task 6: Bash source label; persisted Bash output
 
 **Files:**
-- Modify: `internal/hookcmd/hookcmd.go` (`compactBash`), `internal/compact/compact.go`
+- Modify: `internal/hookcmd/hookcmd.go` (`compactBash`), `internal/compact/compact.go`, `testdata/golden/HOOKS-KNOWN-DIFFS.md` (row `posttooluse:bash-compact`: the new label, and a persisted output read whole up to 4 MiB; `compact_test.go:219` checks only that the row exists)
 - Create: `internal/hookcmd/persisted.go`, `internal/hookcmd/persisted_test.go`
 - Test: `internal/hookcmd/compact_test.go` (the label in `:90`)
 
@@ -332,7 +334,7 @@ These need the owner's yes before the hand-off.
 - Produces:
   - `func compact.Label(intent, toolUseID string) string`: spec §7.1.
   - `func compact.PersistedLine(path string) string`: ` The whole output is also in ` + `QuoteString(path)` + `; Read it with offset and limit.`
-  - `func readPersisted(path, claudeDir, sid string) (text string, ok bool, outside bool)` in `persisted.go`. `outside` is true only for a containment failure, which the caller logs.
+  - `func readPersisted(path, claudeDir, sid string) (text string, ok bool, outside bool)` in `persisted.go`. `outside` is true, and the caller logs, only for these failures: the session id check, the 4-component lexical check, an `Lstat` mode with `ModeSymlink`, and the realpath containment. A missing file, any other non-regular mode, a size over the cap, a read error and non-UTF-8 content all fail silently.
 
 - [ ] **Step 1: Write failing tests.**
   - **`TestLabel`** (compact):
@@ -364,6 +366,7 @@ These need the owner's yes before the hand-off.
   - The `MaxBytes` skip is not applied there.
   - The intent is computed once and used for both the handle line and the label.
   - `compact.Pointer` is still used for the non-persisted path.
+  - Stats: decision 7. `TestPersistedReplaced` asserts the `bash-compact` `tool_stats` row has `bytes_kept` 0.
 - [ ] **Step 4: Run** the Step 2 command, then `go test ./... -count=1`. Expect PASS.
 - [ ] **Step 5: Measure.** Run `go test ./internal/hookcmd -run '^$' -bench BenchmarkHookPersisted4MiB -benchtime 10x -count 3`.
   - Report ns/op at the checkpoint.
@@ -375,12 +378,13 @@ These need the owner's yes before the hand-off.
 ### Task 7: Docs and the final evidence
 
 **Files:**
-- Modify: `CLAUDE.md` (only after the owner's yes, decision 7), `README.md:94-99`, `internal/install/skills/ctx-search/SKILL.md`, `testdata/golden/V2-KNOWN-DIFFS.md` (check)
+- Modify: `CLAUDE.md` (only after the owner's yes, decision 8), `README.md:94-99`, `internal/install/skills/ctx-search/SKILL.md`, `testdata/golden/V2-KNOWN-DIFFS.md` (check)
 
 - [ ] **Step 1: `CLAUDE.md` edits.**
   - In *Data flow, MCP tools*, add `ctx_resume`: the state block on demand, or one event by `seq`.
   - In *Hooks*, change the `posttooluse` text: it compacts a large main-session Bash result, or reads a persisted one whole. It indexes it as `bash:<intent>#<tool_use_id>`.
   - In *Hooks*, replace the `sessionstart` sentence and the 10,000-character sentence with: "`sessionstart` with source `compact` prints the SessionStart line and the v2 state block (`internal/state`, at most 2,048 B) built from the session's events and sources."
+  - In *Commands*, change `# also gen-hooks.mjs, gen-memory.mjs` to `# also gen-hooks.mjs`.
   - In *Parity tests*, remove `memory` from the golden list and the `MEMORY-KNOWN-DIFFS.md` and `gen-memory.mjs` mentions. Add `state` `TestGoldenV2State` (`v2-state.json`, rows in `V2-KNOWN-DIFFS.md`, the generator's `state` set).
 - [ ] **Step 2: README.** Add a `ctx_resume` row after `ctx_search`: `| ctx_resume | This session's state block (≤ 2 KB) after a compaction, or one earlier event in full |`.
 - [ ] **Step 3: ctx-search skill.** Add one step: "After a compaction or resume, call `mcp__cmgo__ctx_resume` first; its `more:` line lists the `ctx_search` queries for what did not fit."
@@ -391,6 +395,7 @@ These need the owner's yes before the hand-off.
   - `go test -race ./... -count=1 2>&1 | tail -30` shows exit 0 and no `DATA RACE`.
   - `go list -deps ./cmd/cmgo-hook | grep -E 'mcpserver|executor|fetch|walk'` prints nothing.
   - Build `bin/` and run `python3 -I bench/hook-latency.py bin/cmgo-hook` with the load average noted.
-- [ ] **Step 5: Commit**: `docs: ctx_resume, the state block and persisted Bash output`.
+- [ ] **Step 5: Run** `grep -rn -e Directive -e AutoInjection -e gen-memory -e MEMORY-KNOWN CLAUDE.md README.md internal cmd tools bench testdata`. It prints nothing.
+- [ ] **Step 6: Commit**: `docs: ctx_resume, the state block and persisted Bash output`.
 
 **Checkpoint D** after Task 7: the whole-branch review.
