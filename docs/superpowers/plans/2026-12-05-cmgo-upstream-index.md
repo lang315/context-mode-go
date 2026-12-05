@@ -37,7 +37,7 @@
 
 ## Spec errata this plan applies
 
-Each is a correction found while planning, not a new decision. Task 8 copies them into the spec.
+Each is a correction found while planning, not a new decision. They are already in the spec (commit after this plan's first version).
 
 1. **`WorktreeDir`** (spec §4 root 1): it is the nearest ancestor of `ProjectDir`, as given, whose **realpath**'s `NormalizeProject` form equals `Worktree`, else `ProjectDir`. `Worktree` comes from a realpath, so a project under a symlink (`/tmp` → `/private/tmp`) never matches without the realpath.
 2. **The roots capability** (spec §4 root 3) is `InitializeParams().Capabilities.RootsV2 != nil`. In go-sdk v1.8.0, `Capabilities.Roots` is a struct, never nil (#607).
@@ -58,7 +58,7 @@ Each is a correction found while planning, not a new decision. Task 8 copies the
 2. **`path: "."` from a subdir of the worktree, and the worktree itself.** It walks that folder, skips `.git` and ignored files, and labels files relative to the worktree. Test: Task 6 `TestIndexPathDot`.
 3. **The same file indexed twice.** The second call replaces the first source and gets a new handle. It does not add a second source. Test: Task 6 `TestIndexPathTwiceReplaces`.
 4. **A relative path with `..` after a symlink that leads out of the worktree.** It is outside, judged in OS order as today. Test: Task 2 `TestCheckReadPathRootsDotDotAfterSymlink`.
-5. **An empty file, and `content: ""`.** Each stores one source with 0 chunks and replies in the handle form, as v2 does. Tests: Task 0 cases `p-empty-file` and `c-empty`, replayed by Task 7.
+5. **An empty file, and `content: ""`.** cmgo replies as the Task 0 golden shows, and stores what that reply says. Tests: Task 0 cases `p-empty-file` and `c-empty`, replayed by Task 7.
 
 ---
 
@@ -139,7 +139,8 @@ Each is a correction found while planning, not a new decision. Task 8 copies the
 **Interfaces:**
 - Produces:
   - `var ErrOutside = errors.New("outside the allowed roots")`
-  - `func (p *Policy) CheckReadPath(path string, roots []string) (root string, err error)`. A relative `path` joins the project dir. It is inside when `isPathInsideProject` holds for any root in order; `root` is the first such root. Otherwise a `Read()` allow match admits it with `root == ""`. Otherwise `ErrOutside`. Then the deny rules apply, with the PR 1 text. An empty project dir still disables the boundary.
+  - `func insideRoot(rawAbs, root string) bool`: spec §4, realpath against realpath. `root` must be absolute and resolve (`EvalSymlinks`), else it admits nothing; an empty root admits nothing. The path's realpath (`realpathNearest` of the cleaned path) must be `within` the root's realpath, case folded on darwin. When `rawAbs` holds `..`, it must also resolve in OS order inside the root's realpath (today's check). There is no lexical gate: `/tmp/x` is inside a root spelled `/private/tmp`.
+  - `func (p *Policy) CheckReadPath(path string, roots []string) (root string, err error)`. A relative `path` joins the project dir (`rawJoin`). It is inside when `insideRoot` holds for any root in order; `root` is the first such root. Otherwise a `Read()` allow match admits it with `root == ""`. Otherwise `ErrOutside`. Then the deny rules apply, with the PR 1 text. An empty project dir still disables the boundary.
   - `func (p *Policy) ReadDenied(path string) (glob string, denied bool)`: the deny check alone, for files met in a walk.
   - `func outsideRootLine(p, root string) string` in `internal/mcpserver`, the pinned `OUTSIDE_ROOT` text.
 
@@ -148,6 +149,8 @@ Each is a correction found while planning, not a new decision. Task 8 copies the
   - `TestBoundaryAdviceWorks` becomes `TestAllowRuleAdmitsOutside`: an outside file with a `Read(//<abs>)` allow rule gives `root == ""` and no error.
   - Add `TestCheckReadPathRoots`: with roots `[a, b]`, a file in `b` returns `b`; a file in neither gives `ErrOutside`; a missing file under `a` returns `a` (nearest existing ancestor).
   - Add `TestCheckReadPathRootsRelative`: a relative path joins the project dir, not the root being tried.
+  - Add `TestInsideRootSpellings`: a root spelled through a symlink (`<tmp>/ln` → `<tmp>/real`) admits a path given by its realpath, and a root given by its realpath admits a path spelled through the link. On darwin, `/tmp/<x>` is inside a root `/private/tmp/<x>`.
+  - Add `TestInsideRootRejectsBadRoots`: roots `""`, `"rel/dir"` and a missing dir admit nothing. `CheckReadPath(p, []string{""})` gives `ErrOutside` while the project dir is set.
   - Add `TestCheckReadPathRootsDotDotAfterSymlink` (Review Focus 4): `<proj>/ln -> <outside>/x`, path `ln/../secret` is `ErrOutside` when `<outside>/secret` exists.
   - Add `TestReadDenied`: a deny rule gives its glob; no rule gives `false`.
   - In `internal/mcpserver`, `TestExecuteFileOutside`: `file:"/etc/hosts"` replies `outsideRootLine("/etc/hosts", <project>)` with `isError`.
@@ -166,7 +169,7 @@ Each is a correction found while planning, not a new decision. Task 8 copies the
 **Interfaces:**
 - Consumes: Task 1 `Config.WorktreeDir`, `Config.ClaudeTmpDir`, `config.RepoWorktrees`; Task 2 `CheckReadPath`, `ErrOutside`, `outsideRootLine`.
 - Produces:
-  - `func (d *Deps) localRoots() []string`: roots 1, 2 and 4, in that order. Root 1 is `WorktreeDir`. Root 2 is `RepoWorktrees(WorktreeDir)` minus root 1. Root 4 is the scratchpad when found.
+  - `func (d *Deps) localRoots() []string`: roots 1, 2 and 4, in that order, never holding `""`. Root 1 is `WorktreeDir`, else `ProjectDir` when `WorktreeDir` is empty. Root 2 is `RepoWorktrees(WorktreeDir)` minus root 1. Root 4 is the scratchpad when found.
   - `func scratchpadDir(base string, uid int, sessionID string) string`: spec §4 root 4. Every step is `lstat`ed: a real dir, not a link, owned by `uid`. The session id must be non-empty, not `.` or `..`, and contain no `/`. It returns `""` when not found.
   - `type callRoots struct { canAsk bool; answered bool; host []string }`
   - `func callRootsOf(req *mcp.CallToolRequest) callRoots`. A nil request, a nil session or nil `InitializeParams` gives the zero value. `canAsk` is true when the client declared roots (erratum 2) and the call has no `inputResponses.roots` key. `host` holds the `file://` URIs of a `*mcp.ListRootsResult` answer, as paths. Any other answer means no host roots. A host other than `""` or `localhost` is skipped.
@@ -209,7 +212,7 @@ Each is a correction found while planning, not a new decision. Task 8 copies the
   - `TestWalkNestedGitignore`: a child `.gitignore` re-includes what its parent ignores, and its rules are based at the child.
   - `TestWalkSkips`: `.git` by name; an ignored dir is not entered; an unreadable dir (mode `000`) is skipped.
   - `TestWalkLinks`: a dangling link and a link outside `contain` are skipped. A loop (`a/l -> ..`) is not entered twice. A link inside `contain` is followed.
-  - `TestWalkSkipsNonRegular` (Review Focus 1): a FIFO made with `syscall.Mkfifo` is not listed, and the walk returns.
+  - `TestWalkSkipsNonRegular` (Review Focus 1): a FIFO made with `syscall.Mkfifo` is not listed, and the walk returns. A `.gitignore` that is a FIFO is not read (rule files are read only when they are regular files), and the walk returns.
   - `TestWalkOrder` (`U:index/walk.ts:77-84 compareFound`): the shared dir segments are compared one by one; when one dir list is a prefix of the other, the shorter one comes first; then the file name. Comparison is JS string order (UTF-16 code units). Files `z.txt`, `a/b.txt`, `a/c/d.txt`, `b/a.txt` come out as `z.txt`, `a/b.txt`, `a/c/d.txt`, `b/a.txt`.
 - [ ] **Step 2: Run** `go test ./internal/walk -count=1`. Expect FAIL.
 - [ ] **Step 3: Implement** as a port of `U:index/walk.ts`, standard library only.
@@ -296,13 +299,9 @@ Each is a correction found while planning, not a new decision. Task 8 copies the
 - [ ] **Step 4: Run** the Step 2 command, then `go test ./... -count=1`. Expect PASS.
 - [ ] **Step 5: Commit**: `test: v2 ctx_index goldens; search zero-hit hint; docs`.
 
-### Task 8: Spec errata and evidence
+### Task 8: Evidence
 
-**Files:**
-- Modify: `docs/superpowers/specs/2026-12-05-cmgo-upstream-index-design.md`
-
-- [ ] **Step 1: Copy errata 1-4 into the spec** (§2.1, §4 root 1, §4 root 3, §7), then commit: `docs: PR 3 spec errata from the plan`.
-- [ ] **Step 2: Run:**
+- [ ] **Step 1: Run:**
   ```bash
   gofmt -l .                                    # nothing
   go vet ./...                                  # ok
@@ -311,8 +310,8 @@ Each is a correction found while planning, not a new decision. Task 8 copies the
   go list -deps ./cmd/cmgo-hook | grep -E 'internal/(mcpserver|executor|fetch|walk)$|^os/exec$'   # nothing
   go build -o bin/ ./cmd/cmgo ./cmd/cmgo-hook
   ```
-- [ ] **Step 3: Bench**, because `internal/security` and `internal/config` are linked into the hook. Build the 2b tip (`e0c0077`) hook in a detached worktree in the scratchpad. Check `sysctl -n vm.loadavg` (1-minute value under 5). Run `python3 -I bench/hook-latency.py <hook>` alternately, twice on each binary.
-- [ ] **Step 4: Paste** all output at the checkpoint.
+- [ ] **Step 2: Bench**, because `internal/security` and `internal/config` are linked into the hook. Build the 2b tip (`e0c0077`) hook in a detached worktree in the scratchpad. Check `sysctl -n vm.loadavg` (1-minute value under 5). Run `python3 -I bench/hook-latency.py <hook>` alternately, twice on each binary.
+- [ ] **Step 3: Paste** all output at the checkpoint.
 
 ## Checkpoints for the reviewer session
 

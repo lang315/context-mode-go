@@ -48,7 +48,7 @@ Example: `ctx_index({path:"docs/api.md"})`. Required: one of path, content, url.
 Stores content so it can be searched later: a local file or folder (nested .gitignore files are respected), raw text, or a URL, which is fetched and converted to Markdown. Use it for documentation or large files you will query more than once, then use ctx_search instead of reading the content again. Returns the source label and how many chunks were stored.
 ```
 
-Title: v2's, from the 2a facts file.
+Title: v2 tools have none, so `ctx_index` keeps a cmgo title, now `Index File, Folder, Text or URL`.
 
 ### 2.2 Handler, in order (`U:index.ts:146-190`)
 
@@ -103,12 +103,12 @@ Title: v2's, from the 2a facts file.
 
 ## 4. Allowed roots (C14, Q44, Q45)
 
-One check serves `ctx_index` `path` and `ctx_execute` `file`. A path is inside when its realpath has every component of an allowed root's realpath, in order. The comparison folds case on darwin, as `isPathInsideProject` does today. It is never a string-prefix check.
+One check serves `ctx_index` `path` and `ctx_execute` `file`. A path is inside when its realpath has every component of an allowed root's realpath, in order. There is no lexical pre-check, so a path spelled `/tmp/...` is inside a root spelled `/private/tmp/...`. An empty, relative or unresolvable root admits nothing. The comparison folds case on darwin, as `isPathInsideProject` does today. It is never a string-prefix check.
 
 Allowed roots, numbered below. They are checked in the order 1, 2, 4, then the `Read()` allow exception. Root 3 is asked last, only when all of those miss:
 1. **The worktree.** This is the dir holding `.git`, else the project dir.
    - `config.Identity.Worktree` is lowercased on darwin (it is a store key), so it is not used as a path.
-   - `Config` gains `WorktreeDir`: the same dir in its on-disk spelling. It is the nearest ancestor of `ProjectDir`, as given, whose `NormalizeProject` form equals `Worktree`, else `ProjectDir`.
+   - `Config` gains `WorktreeDir`: the same dir in its on-disk spelling. It is the nearest ancestor of `ProjectDir`, as given, whose realpath's `NormalizeProject` form equals `Worktree`, else `ProjectDir`. (`Worktree` comes from a realpath, so a project under `/tmp` → `/private/tmp` needs the realpath to match.)
    - Labels (§2.3 step 4) and the `<root>` of the error line use `WorktreeDir`.
 2. **The other worktrees of the same repo.** No git process runs.
    - The main worktree: `dirname(commondir)`, when the common dir's base name is `.git`. This matters when working from a linked worktree.
@@ -117,7 +117,7 @@ Allowed roots, numbered below. They are checked in the order 1, 2, 4, then the `
    - Every file is read with the 2b `firstLine` guard: a regular file of at most 4096 B.
    - This replaces v2's containment root (the repo's parent dir), which would admit sibling repos (Q45).
 3. **Host roots**, asked through a multi round-trip tool result (spike, §0).
-   - When: a path falls outside roots 1, 2 and 4 and outside the `Read()` allow exception, the call carries no `inputResponses.roots`, and the client declared `roots` (`req.Session.InitializeParams().Capabilities.Roots != nil`).
+   - When: a path falls outside roots 1, 2 and 4 and outside the `Read()` allow exception, the call carries no `inputResponses.roots`, and the client declared `roots` (`req.Session.InitializeParams().Capabilities.RootsV2 != nil`; in go-sdk v1.8.0 `Capabilities.Roots` is a struct and never nil).
    - Then the handler returns `CallToolResult{InputRequests: {"roots": &ListRootsParams{}}, RequestState: "roots"}` and nothing else. The client calls the tool again with the answer.
    - On that second call, the handler runs from the start, with `inputResponses.roots` as the host roots. Only `file://` URIs are used, converted to paths. A missing or malformed answer counts as no host roots. The handler never asks a second time in one call.
    - Nothing runs before the roots decision: no fetch, no index, no exec. The first round is not recorded in `tool_stats`, so one tool call counts once.
@@ -175,7 +175,7 @@ The `V2-KNOWN-DIFFS.md` row `unknown-no-sources` is removed, and `q-unknown-empt
 - A folder of small files with a nested `.gitignore` (negation, a dir-only rule, `**`), a non-UTF-8 file and a link outside. Each file is one chunk in both engines, so the source and chunk counts compare.
 - An empty folder.
 
-`TestGoldenV2Index` replays them as `TestGoldenV2Search` does. `q-unknown-empty` in the search set now matches.
+`TestGoldenV2Index` replays them through the in-memory harness client, as `TestGoldenV2Search` does. That client declares `roots` with an empty list, so an outside path asks once, then gives `OUTSIDE_ROOT`. `q-unknown-empty` in the search set now matches.
 
 **Unit tests:**
 - Walker:
@@ -189,7 +189,7 @@ The `V2-KNOWN-DIFFS.md` row `unknown-no-sources` is removed, and `q-unknown-empt
   - A project dir spelled in mixed case gives labels and `<root>` in that spelling.
   - Host roots, with an in-memory go-sdk client that has a roots handler: an outside path in a host root is indexed (the client retries once); an outside path not in any host root gives `OUTSIDE_ROOT` with no second ask; a path inside root 1 asks nothing.
   - A client without `roots` gets `OUTSIDE_ROOT` and no `InputRequests`.
-  - A handler called with no session (the golden tests call `indexTool` and `executeTool` with raw args) gives `OUTSIDE_ROOT`, with no ask and no nil dereference.
+  - A handler called with a nil request (no session) gives `OUTSIDE_ROOT`, with no ask and no nil dereference.
   - `tool_stats` counts one call for a two-round call.
   - Scratchpad found for the current session, and refused when a step is a symlink, not owned by this uid, or belongs to another session.
 - `ctx_execute` `file` gives the same results through the shared check.
