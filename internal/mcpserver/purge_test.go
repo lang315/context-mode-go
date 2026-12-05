@@ -100,7 +100,7 @@ func TestPurgeProject(t *testing.T) {
 	h := newHarness(t, nil)
 	seed(h)
 	other := "/other/project"
-	if _, err := h.Deps.Store.Index(other, "notes", []store.Chunk{{Title: "B", Content: "gizmo elsewhere"}}); err != nil {
+	if _, err := h.Deps.Store.Index(store.Key{Project: other, Worktree: other}, "notes", []store.Chunk{{Title: "B", Content: "gizmo elsewhere"}}); err != nil {
 		t.Fatal(err)
 	}
 	h.events("s9", other, store.Event{Type: "decision", Category: "decision", Priority: 2, Data: "gizmo foreign"})

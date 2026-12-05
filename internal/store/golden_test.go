@@ -87,7 +87,7 @@ func goldenStore(t *testing.T, files []goldenFile) (*Store, map[string]int64) {
 	s := openTest(t)
 	ids := map[string]int64{}
 	for _, f := range files {
-		r, err := s.Index("p", f.Path, chunkCorpusFile(t, f.Path, f.Kind))
+		r, err := s.Index(tk("p"), f.Path, chunkCorpusFile(t, f.Path, f.Kind))
 		if err != nil {
 			t.Fatal(err)
 		}

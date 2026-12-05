@@ -10,6 +10,25 @@ import (
 	"time"
 )
 
+// Key says where a source row belongs. Every writer fills all three.
+type Key struct{ Project, Worktree, Session string }
+
+// replaceSource deletes the source with k's (project, worktree) and label,
+// with its chunks; its source_text row goes with it (trigger).
+func replaceSource(tx *sql.Tx, k Key, label string) error {
+	ids := "SELECT id FROM sources WHERE project = ? AND worktree = ? AND label = ?"
+	for _, q := range []string{
+		"DELETE FROM chunks WHERE source_id IN (" + ids + ")",
+		"DELETE FROM chunks_trigram WHERE source_id IN (" + ids + ")",
+		"DELETE FROM sources WHERE project = ? AND worktree = ? AND label = ?",
+	} {
+		if _, err := tx.Exec(q, k.Project, k.Worktree, label); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // IndexResult reports one Index call.
 type IndexResult struct {
 	SourceID                int64
@@ -51,27 +70,27 @@ func vocabWords(text string) []string {
 	return out
 }
 
-// Index replaces the (project, label) source with chunks in one transaction
+// Index replaces the (project, worktree, label) source with chunks in one transaction
 // and adds their words to the vocabulary. Port of #insertChunks
 // (ST:1085-1143). Vocabulary comes from the chunk contents because the raw
 // text is not passed in.
-func (s *Store) Index(project, label string, chunks []Chunk) (IndexResult, error) {
-	return s.index(project, func(*sql.Tx) (string, error) { return label, nil }, chunks)
+func (s *Store) Index(k Key, label string, chunks []Chunk) (IndexResult, error) {
+	return s.index(k, func(*sql.Tx) (string, error) { return label, nil }, chunks)
 }
 
 // IndexSerial is Index under the label prefix+n, n being 1 + the largest
-// integer of a prefix label in project. n is picked inside the write
+// integer of a prefix label in k's project. n is picked inside the write
 // transaction (immediate, see Open), so concurrent calls, from this or
 // another process, never share a label. IndexResult.Label is the label.
-func (s *Store) IndexSerial(project, prefix string, chunks []Chunk) (IndexResult, error) {
-	return s.index(project, func(tx *sql.Tx) (string, error) {
-		n, err := nextLabelSerial(tx, project, prefix)
+func (s *Store) IndexSerial(k Key, prefix string, chunks []Chunk) (IndexResult, error) {
+	return s.index(k, func(tx *sql.Tx) (string, error) {
+		n, err := nextLabelSerial(tx, k.Project, prefix)
 		return prefix + strconv.Itoa(n), err
 	}, chunks)
 }
 
 // index is Index with the label computed by labelOf inside the transaction.
-func (s *Store) index(project string, labelOf func(*sql.Tx) (string, error), chunks []Chunk) (IndexResult, error) {
+func (s *Store) index(k Key, labelOf func(*sql.Tx) (string, error), chunks []Chunk) (IndexResult, error) {
 	res := IndexResult{TotalChunks: len(chunks)}
 	for _, c := range chunks {
 		if c.HasCode {
@@ -90,16 +109,10 @@ func (s *Store) index(project string, labelOf func(*sql.Tx) (string, error), chu
 		return res, err
 	}
 	res.Label = label
-	for _, q := range []string{
-		"DELETE FROM chunks WHERE source_id IN (SELECT id FROM sources WHERE project = ? AND label = ?)",
-		"DELETE FROM chunks_trigram WHERE source_id IN (SELECT id FROM sources WHERE project = ? AND label = ?)",
-		"DELETE FROM sources WHERE project = ? AND label = ?",
-	} {
-		if _, err := tx.Exec(q, project, label); err != nil {
-			return res, err
-		}
+	if err := replaceSource(tx, k, label); err != nil {
+		return res, err
 	}
-	id, added, err := insertSource(tx, project, label, "", chunks, true)
+	id, added, err := insertSource(tx, k, label, "", chunks, true)
 	if err != nil {
 		return res, err
 	}
@@ -126,7 +139,7 @@ func (s *Store) index(project string, labelOf func(*sql.Tx) (string, error), chu
 // when vocab is true, their words, inside tx. indexedAt "" means
 // datetime('now'). It returns the source id and the number of new
 // vocabulary words.
-func insertSource(tx *sql.Tx, project, label, indexedAt string, chunks []Chunk, vocab bool) (int64, int64, error) {
+func insertSource(tx *sql.Tx, k Key, label, indexedAt string, chunks []Chunk, vocab bool) (int64, int64, error) {
 	code := 0
 	contents := make([]string, len(chunks))
 	for i, c := range chunks {
@@ -135,8 +148,8 @@ func insertSource(tx *sql.Tx, project, label, indexedAt string, chunks []Chunk, 
 		}
 		contents[i] = c.Content
 	}
-	r, err := tx.Exec("INSERT INTO sources (project, label, chunk_count, code_chunk_count, indexed_at) VALUES (?, ?, ?, ?, COALESCE(NULLIF(?, ''), datetime('now')))",
-		project, label, len(chunks), code, indexedAt)
+	r, err := tx.Exec("INSERT INTO sources (project, worktree, session_id, label, chunk_count, code_chunk_count, indexed_at) VALUES (?, ?, ?, ?, ?, ?, COALESCE(NULLIF(?, ''), datetime('now')))",
+		k.Project, k.Worktree, k.Session, label, len(chunks), code, indexedAt)
 	if err != nil {
 		return 0, 0, err
 	}

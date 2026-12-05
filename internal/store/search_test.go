@@ -22,12 +22,12 @@ func seedCorpus(t *testing.T, s *Store, project string) {
 		{"docD", "# Deploy\nKubernetes deployment rollout strategy.\n## Rollback\nRollback the deployment when the connection check fails."},
 	}
 	for _, d := range docs {
-		if _, err := s.Index(project, d[0], ChunkMarkdown(d[1], ChunkMaxBytes)); err != nil {
+		if _, err := s.Index(tk(project), d[0], ChunkMarkdown(d[1], ChunkMaxBytes)); err != nil {
 			t.Fatal(err)
 		}
 	}
 	log := "error: connection refused\nretrying connection pool\n\nwarn: pool exhausted\n\nfatal: giving up"
-	if _, err := s.Index(project, "log:run", ChunkPlainText(log, 20)); err != nil {
+	if _, err := s.Index(tk(project), "log:run", ChunkPlainText(log, 20)); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -189,7 +189,7 @@ func TestSanitizeStripsNUL(t *testing.T) {
 
 func TestSearchWithNULInQuery(t *testing.T) {
 	s := openTest(t)
-	if _, err := s.Index("p", "notes", []Chunk{{Title: "Alpha", Content: "gizmo text"}}); err != nil {
+	if _, err := s.Index(tk("p"), "notes", []Chunk{{Title: "Alpha", Content: "gizmo text"}}); err != nil {
 		t.Fatal(err)
 	}
 	res, err := s.SearchWithFallback("\x00gizmo", SearchOpts{Project: "p", Limit: 3})
@@ -205,10 +205,10 @@ func TestSearchResultChunkID(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A second source first, so chunk rowids and per-source positions differ.
-	if _, err := s.Index("p", "other", []Chunk{{Content: "filler one"}, {Content: "filler two"}}); err != nil {
+	if _, err := s.Index(tk("p"), "other", []Chunk{{Content: "filler one"}, {Content: "filler two"}}); err != nil {
 		t.Fatal(err)
 	}
-	res, err := s.Index("p", "src", []Chunk{{Title: "t1", Content: "zeta words"}, {Title: "t2", Content: "alpha words"}})
+	res, err := s.Index(tk("p"), "src", []Chunk{{Title: "t1", Content: "zeta words"}, {Title: "t2", Content: "alpha words"}})
 	if err != nil {
 		t.Fatal(err)
 	}

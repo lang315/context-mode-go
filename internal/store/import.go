@@ -94,8 +94,9 @@ func existingEvents(tx *sql.Tx, sessionID string) (map[eventKey]struct{}, error)
 }
 
 // ImportSource writes a TS source with its chunks as stored (no re-chunking),
-// keeping label and indexedAt, the same way Index does. An existing
-// (project, label) source wins: nothing is written and false is returned.
+// keeping label and indexedAt, the same way Index does, with worktree =
+// project and no session. An existing (project, project, label) source wins:
+// nothing is written and false is returned.
 func (s *Store) ImportSource(project, label, indexedAt string, chunks []Chunk) (bool, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -103,13 +104,13 @@ func (s *Store) ImportSource(project, label, indexedAt string, chunks []Chunk) (
 	}
 	defer tx.Rollback()
 	var n int
-	if err := tx.QueryRow("SELECT count(*) FROM sources WHERE project = ? AND label = ?", project, label).Scan(&n); err != nil {
+	if err := tx.QueryRow("SELECT count(*) FROM sources WHERE project = ? AND worktree = ? AND label = ?", project, project, label).Scan(&n); err != nil {
 		return false, err
 	}
 	if n > 0 {
 		return false, nil
 	}
-	_, added, err := insertSource(tx, project, label, indexedAt, chunks, true)
+	_, added, err := insertSource(tx, Key{Project: project, Worktree: project}, label, indexedAt, chunks, true)
 	if err != nil {
 		return false, err
 	}

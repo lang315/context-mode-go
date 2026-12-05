@@ -16,7 +16,7 @@ const throttle1 = "\n\n> Throttle: call #1/8 in this window. 2 call(s) before so
 // index stores chunks under label in the harness project.
 func (h *harness) index(label string, chunks ...store.Chunk) {
 	h.t.Helper()
-	if _, err := h.Deps.Store.Index(h.Deps.Cfg.ProjectKey, label, chunks); err != nil {
+	if _, err := h.Deps.Store.Index(h.Deps.key(), label, chunks); err != nil {
 		h.t.Fatal(err)
 	}
 }

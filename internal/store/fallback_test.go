@@ -140,7 +140,7 @@ func TestSearchTimelineKeepsNewestMatches(t *testing.T) {
 		{"middle", "gizmo gizmo notes", "2026-01-02 00:00:00"},
 		{"weak", "a long unrelated paragraph about many other things and only once the word gizmo", "2026-01-03 00:00:00"},
 	} {
-		if _, err := s.Index("p", c.label, []Chunk{{Title: c.label, Content: c.content}}); err != nil {
+		if _, err := s.Index(tk("p"), c.label, []Chunk{{Title: c.label, Content: c.content}}); err != nil {
 			t.Fatal(err)
 		}
 		s.db.Exec("UPDATE sources SET indexed_at = ? WHERE label = ?", c.at, c.label)

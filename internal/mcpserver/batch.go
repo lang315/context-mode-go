@@ -84,7 +84,7 @@ func batchTool(ctx context.Context, d *Deps, rawArgs []byte) (*mcp.CallToolResul
 			}
 		}
 	}
-	res, err := d.Store.IndexSerial(d.Cfg.ProjectKey, "ctx_batch:", chunks)
+	res, err := d.Store.IndexSerial(d.key(), "ctx_batch:", chunks)
 	if err != nil {
 		return reply("Index error: "+err.Error(), true), raw
 	}

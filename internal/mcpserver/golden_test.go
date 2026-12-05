@@ -191,7 +191,7 @@ func seedOldBatch(t *testing.T, h *harness, raw json.RawMessage) {
 		labels[i] = c.Label
 	}
 	source := "batch:" + oldJSPrefix(strings.Join(labels, ","), 80)
-	if _, err := h.Deps.Store.Index(h.Deps.Cfg.ProjectKey, source, store.ChunkMarkdown(strings.Join(outputs, "\n"), store.ChunkMaxBytes)); err != nil {
+	if _, err := h.Deps.Store.Index(h.Deps.key(), source, store.ChunkMarkdown(strings.Join(outputs, "\n"), store.ChunkMaxBytes)); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -275,7 +275,8 @@ func compactBash(h *hookCtx, tool string, input *hookio.Object) error {
 	}
 	defer st.Close()
 	kept := min(int64(len(output)-len(text)), compact.MaxBytes)
-	if err := st.IndexBashOutput(h.cfg.ProjectKey, label, h.sid, store.ChunkPlainText(output, 20), int64(len(text)), kept); err != nil {
+	k := store.Key{Project: h.cfg.ProjectKey, Worktree: h.cfg.Worktree, Session: h.sid}
+	if _, err := st.IndexBashOutput(k, label, output, store.ChunkPlainText(output, 20), int64(len(text)), kept); err != nil {
 		return err
 	}
 	interrupted, _ := resp.Bool("interrupted")

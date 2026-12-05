@@ -64,7 +64,7 @@ func indexTool(ctx context.Context, d *Deps, rawArgs []byte) (*mcp.CallToolResul
 	default:
 		chunks = store.ChunkPlainText(res.Body, 20)
 	}
-	ir, err := d.Store.Index(d.Cfg.ProjectKey, label, chunks)
+	ir, err := d.Store.Index(d.key(), label, chunks)
 	if err != nil {
 		return reply("Fetch error: "+err.Error(), true), int64(len(res.Body))
 	}
