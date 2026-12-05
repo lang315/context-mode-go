@@ -33,7 +33,7 @@ func New(d *Deps, version string) *mcp.Server {
 	registerExecute(s, d)
 	registerBatch(s, d)
 	registerSearch(s, d)
-	registerFetchAndIndex(s, d)
+	registerIndex(s, d)
 	registerPurge(s, d)
 	registerStats(s, d, version)
 	registerDoctor(s, d, version)

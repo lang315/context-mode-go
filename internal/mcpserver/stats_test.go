@@ -135,8 +135,7 @@ func TestStatsBatchKept(t *testing.T) {
 	}
 }
 
-// ctx_fetch_and_index: raw is the fetched body bytes, or on a cache hit the
-// cached source's content bytes.
+// ctx_index: raw is the fetched body bytes.
 func TestStatsFetchKept(t *testing.T) {
 	body := strings.Repeat("zebrafish line of text\n", 2000)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -147,26 +146,11 @@ func TestStatsFetchKept(t *testing.T) {
 	h := newHarness(t, nil)
 	row := h.recordStats()
 
-	first, isErr := h.call("ctx_fetch_and_index", args("url", srv.URL+"/a", "source", "big"))
+	first, isErr := h.call("ctx_index", args("url", srv.URL+"/a", "source", "big"))
 	raw := int64(len(strings.TrimSpace(body)))
-	want := store.ToolStat{Tool: "ctx_fetch_and_index", Calls: 1, BytesReturned: int64(len(first)), BytesKept: min(raw-int64(len(first)), MaxKeptPerCall)}
-	if got := row("ctx_fetch_and_index"); isErr || got != want {
+	want := store.ToolStat{Tool: "ctx_index", Calls: 1, BytesReturned: int64(len(first)), BytesKept: min(raw-int64(len(first)), MaxKeptPerCall)}
+	if got := row("ctx_index"); isErr || got != want {
 		t.Fatalf("fetch: %+v, want %+v (isErr %v)", got, want, isErr)
-	}
-
-	cached, isErr := h.call("ctx_fetch_and_index", args("url", srv.URL+"/a", "source", "big"))
-	src, err := h.Deps.Store.SourceByLabel(h.Deps.Cfg.ProjectKey, fetchCacheKey("big", true, srv.URL+"/a"))
-	if err != nil || src == nil {
-		t.Fatal(src, err)
-	}
-	content, err := h.Deps.Store.SourceBytes(src.ID)
-	if err != nil || content < 40000 {
-		t.Fatalf("SourceBytes = %d, %v", content, err)
-	}
-	want.Calls, want.BytesReturned = 2, want.BytesReturned+int64(len(cached))
-	want.BytesKept += min(content-int64(len(cached)), MaxKeptPerCall)
-	if got := row("ctx_fetch_and_index"); isErr || !strings.Contains(cached, "cached") || got != want {
-		t.Fatalf("cache hit: %+v, want %+v\n%s", got, want, cached)
 	}
 }
 
