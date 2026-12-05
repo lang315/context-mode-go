@@ -1,6 +1,6 @@
 # cmgo upstream sync PR 3: ctx_index path and content, host roots: design
 
-Date: 2026-12-05. Status: decisions approved by the owner (Q44-Q51, §9). This spec covers PR 3 of the upstream v2 sync: `ctx_index` gains `path` (file or folder) and `content` (T1, T2), and the path checks of `ctx_index` and `ctx_execute` accept the folders the host granted the session (C14). It is stacked on PR 2b (#23).
+Date: 2026-12-05. Status: decisions approved by the owner (Q44-Q52, §10). This spec covers PR 3 of the upstream v2 sync: `ctx_index` gains `path` (file or folder) and `content` (T1, T2), and the path checks of `ctx_index` and `ctx_execute` accept the folders the host granted the session (C14). It is stacked on PR 2b (#23).
 
 ## 0. Context
 
@@ -223,3 +223,4 @@ The `V2-KNOWN-DIFFS.md` row `unknown-no-sources` is removed, and `q-unknown-empt
 - **Q49.** v2's `OUTSIDE_ROOT` and `INVALID_ARGS` lines replace the TS #852 text for both tools.
 - **Q50.** Relative paths join to the project dir. Labels are relative to the worktree with `/`. A single file with `source` adds `(file: ...)`.
 - **Q51.** A denied single file is an error. A denied file in a folder is skipped without a word.
+- **Q52.** After the spike, host roots are asked through the input-request form (`InputRequests{roots}`), only for a path outside the other roots, with no cache and no timeout. A client without `roots` gets no ask (§4 root 3).
