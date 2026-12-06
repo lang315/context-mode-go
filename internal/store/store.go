@@ -159,7 +159,30 @@ CREATE TABLE source_text (source_id INTEGER PRIMARY KEY, body TEXT NOT NULL);
 CREATE TRIGGER sources_text_ad AFTER DELETE ON sources BEGIN
   DELETE FROM source_text WHERE source_id = old.id;
 END;`,
+	// 8: one row per ctx_* call with a Claude Code tool use id, and the
+	// subagent type the PostToolUse hook saw for that id (PR 5 spec §2.2).
+	`CREATE TABLE tool_calls (
+  call_id TEXT PRIMARY KEY,
+  server_id TEXT NOT NULL,
+  cc_pid INTEGER NOT NULL DEFAULT 0,
+  started_at TEXT NOT NULL DEFAULT '',
+  window TEXT NOT NULL DEFAULT '',
+  project TEXT NOT NULL,
+  tool TEXT NOT NULL,
+  returned INTEGER NOT NULL,
+  kept INTEGER NOT NULL,
+  at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX tool_calls_window ON tool_calls(window);
+CREATE TABLE call_agents (
+  call_id TEXT PRIMARY KEY,
+  agent_type TEXT NOT NULL,
+  at TEXT NOT NULL DEFAULT (datetime('now'))
+);`,
 }
+
+// LatestSchema is the user_version this binary migrates a DB to.
+func LatestSchema() int { return len(migrations) }
 
 // defaultBusyTimeout is how long a statement or the WAL switch waits for
 // another connection's lock. The server keeps it; hooks use a shorter one.
@@ -358,6 +381,18 @@ func (s *Store) CleanupIfDue(now time.Time, retention, every time.Duration) (int
 		return 0, err
 	}
 	if _, err := tx.Exec("DELETE FROM session_meta WHERE last_event_at < ?", inactive); err != nil {
+		return 0, err
+	}
+	// Per-call rows live as long as sessions do (PR 5 spec §2.5). A call's
+	// agent row goes with the call, whatever its own age.
+	oldCalls := "SELECT call_id FROM tool_calls WHERE at < ?"
+	if _, err := tx.Exec("DELETE FROM call_agents WHERE call_id IN ("+oldCalls+")", inactive); err != nil {
+		return 0, err
+	}
+	if _, err := tx.Exec("DELETE FROM tool_calls WHERE at < ?", inactive); err != nil {
+		return 0, err
+	}
+	if _, err := tx.Exec("DELETE FROM call_agents WHERE at < ?", inactive); err != nil {
 		return 0, err
 	}
 	if _, err := tx.Exec("INSERT INTO meta(key, value) VALUES('last_cleanup', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",

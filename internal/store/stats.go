@@ -25,12 +25,15 @@ type ToolStat struct {
 // stats_totals row, the running lifetime sums the statusline reads, is
 // updated in that transaction too.
 func (s *Store) AddToolStat(serverID string, ccPID int, project, startedAt, tool string, returned, kept int64) error {
-	return s.AddToolStatExec(serverID, ccPID, project, startedAt, tool, returned, kept, 0)
+	return s.AddToolStatExec(serverID, ccPID, project, startedAt, tool, returned, kept, 0, "")
 }
 
 // AddToolStatExec is AddToolStat for a call that may not be measurable:
-// unmeasured (0 or 1) is added to the row's unmeasured_calls.
-func (s *Store) AddToolStatExec(serverID string, ccPID int, project, startedAt, tool string, returned, kept, unmeasured int64) error {
+// unmeasured (0 or 1) is added to the row's unmeasured_calls. A non-empty
+// callID, the call's Claude Code tool use id, also writes its tool_calls row
+// with the same window and numbers (PR 5 spec §2.3); OR IGNORE: a repeated
+// id counts once there.
+func (s *Store) AddToolStatExec(serverID string, ccPID int, project, startedAt, tool string, returned, kept, unmeasured int64, callID string) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -50,6 +53,13 @@ ON CONFLICT(server_id, tool, window) DO UPDATE SET calls = calls + 1,
 ON CONFLICT(project) DO UPDATE SET calls = calls + 1, bytes_returned = bytes_returned + ?2, bytes_kept = bytes_kept + ?3`,
 		project, returned, kept, startedAt); err != nil {
 		return err
+	}
+	if callID != "" {
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO tool_calls(call_id, server_id, cc_pid, started_at, window, project, tool, returned, kept)
+VALUES(?1, ?4, ?2, ?5, CASE WHEN ?2 = 0 THEN '' ELSE COALESCE((`+newestSession+`), '') END, ?3, ?6, ?7, ?8)`,
+			callID, ccPID, project, serverID, startedAt, tool, returned, kept); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }
@@ -132,8 +142,13 @@ func linkLate(tx *sql.Tx, sessionID, project string, cc int, ccStart time.Time) 
 		return nil
 	}
 	// started_at has whole seconds, so ccStart is cut to the second as well.
-	_, err := tx.Exec("UPDATE tool_stats SET window = ? WHERE cc_pid = ? AND project = ? AND window = '' AND started_at >= ?",
-		sessionID, cc, project, ccStart.UTC().Format(sqliteTime))
+	start := ccStart.UTC().Format(sqliteTime)
+	if _, err := tx.Exec("UPDATE tool_stats SET window = ? WHERE cc_pid = ? AND project = ? AND window = '' AND started_at >= ?",
+		sessionID, cc, project, start); err != nil {
+		return err
+	}
+	_, err := tx.Exec("UPDATE tool_calls SET window = ? WHERE cc_pid = ? AND project = ? AND window = '' AND started_at >= ?",
+		sessionID, cc, project, start)
 	return err
 }
 

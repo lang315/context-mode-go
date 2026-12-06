@@ -53,7 +53,7 @@ func (r *StatsRecorder) start() {
 				close(j.flush)
 				continue
 			}
-			_ = j.st.AddToolStatExec(r.ServerID, r.CCPID, j.project, r.StartedAt, j.tool, j.returned, j.kept, j.unmeasured)
+			_ = j.st.AddToolStatExec(r.ServerID, r.CCPID, j.project, r.StartedAt, j.tool, j.returned, j.kept, j.unmeasured, "")
 		}
 	}()
 }
