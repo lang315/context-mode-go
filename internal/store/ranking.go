@@ -85,6 +85,23 @@ func (s *Store) SearchWithFallback(query string, o SearchOpts) ([]SearchResult, 
 	if err != nil {
 		return nil, err
 	}
+	// No porter hit: typo correction from the index vocabulary, then the porter pass again.
+	if len(pList) == 0 {
+		terms := searchTerms(query)
+		words := make([]string, len(terms))
+		for i, t := range terms {
+			words[i] = strings.ReplaceAll(t[1:len(t)-2], `""`, `"`)
+		}
+		fixed, changed, err := s.correctTerms(words)
+		if err != nil {
+			return nil, err
+		}
+		if changed {
+			if pList, err = porter(strings.Join(fixed, " OR "), strings.Join(fixed, " ")); err != nil {
+				return nil, err
+			}
+		}
+	}
 	var tList []rankRow
 	if m.Trigram != "" {
 		args := append([]any{m.Trigram}, scopeArgs...)

@@ -20,8 +20,8 @@ func TestMigration8KeepsRows(t *testing.T) {
 	}
 	defer s.Close()
 	var v int
-	if err := s.db.QueryRow("PRAGMA user_version").Scan(&v); err != nil || v != 9 || LatestSchema() != 9 {
-		t.Fatalf("user_version %d (LatestSchema %d), %v; want 9", v, LatestSchema(), err)
+	if err := s.db.QueryRow("PRAGMA user_version").Scan(&v); err != nil || v != 10 || LatestSchema() != 10 {
+		t.Fatalf("user_version %d (LatestSchema %d), %v; want 10", v, LatestSchema(), err)
 	}
 	for q, want := range map[string]int{
 		"SELECT count(*) FROM tool_stats WHERE calls = 3": 1,

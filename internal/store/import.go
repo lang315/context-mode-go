@@ -110,17 +110,12 @@ func (s *Store) ImportSource(project, label, indexedAt string, chunks []Chunk) (
 	if n > 0 {
 		return false, nil
 	}
-	_, added, err := insertSource(tx, Key{Project: project, Worktree: project}, label, indexedAt, chunks, true)
+	_, err = insertSource(tx, Key{Project: project, Worktree: project}, label, indexedAt, chunks)
 	if err != nil {
 		return false, err
 	}
 	if err := tx.Commit(); err != nil {
 		return false, err
-	}
-	if added > 0 { // new words can change fuzzy answers, as in Index
-		s.mu.Lock()
-		s.fuzzyKeys, s.fuzzyVals = nil, map[string]string{}
-		s.mu.Unlock()
 	}
 	return true, nil
 }

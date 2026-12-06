@@ -9,6 +9,7 @@ import (
 type v2UnitCase struct {
 	Fn     string
 	ID     string
+	Docs   json.RawMessage
 	Input  json.RawMessage
 	Output json.RawMessage
 }

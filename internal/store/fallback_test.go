@@ -1,7 +1,6 @@
 package store
 
 import (
-	"fmt"
 	"testing"
 	"unicode/utf16"
 )
@@ -15,42 +14,6 @@ func TestLevenshtein(t *testing.T) {
 		if got := levenshtein(u(c.a), u(c.b)); got != c.want {
 			t.Errorf("levenshtein(%q,%q) = %d, want %d", c.a, c.b, got, c.want)
 		}
-	}
-}
-
-func TestFuzzyCorrectGolden(t *testing.T) {
-	s := openTest(t)
-	seedCorpus(t, s, "p")
-	// Expected values from TS store.fuzzyCorrect on the same corpus.
-	for _, c := range []struct{ in, want string }{
-		{"conection", "connection"}, {"kubernets", "kubernetes"}, {"pool", ""},
-		{"xy", ""}, {"zzzzzz", ""}, {"databse", "database"},
-	} {
-		got, err := s.fuzzyCorrect(c.in)
-		if err != nil || got != c.want {
-			t.Errorf("fuzzyCorrect(%q) = %q, %v; want %q", c.in, got, err, c.want)
-		}
-	}
-}
-
-func TestFuzzyCacheLRU(t *testing.T) {
-	s := openTest(t)
-	for i := range fuzzyCacheSize {
-		s.fuzzyCorrect(fmt.Sprintf("word%03d", i))
-	}
-	s.fuzzyCorrect("word000") // promote: word001 is now oldest
-	s.fuzzyCorrect("newword")
-	if len(s.fuzzyKeys) != fuzzyCacheSize || len(s.fuzzyVals) != fuzzyCacheSize {
-		t.Fatalf("cache size %d/%d", len(s.fuzzyKeys), len(s.fuzzyVals))
-	}
-	if _, ok := s.fuzzyVals["word001"]; ok {
-		t.Fatal("oldest entry not evicted")
-	}
-	if _, ok := s.fuzzyVals["word000"]; !ok {
-		t.Fatal("promoted entry evicted")
-	}
-	if s.fuzzyKeys[len(s.fuzzyKeys)-1] != "newword" {
-		t.Fatalf("tail = %q", s.fuzzyKeys[len(s.fuzzyKeys)-1])
 	}
 }
 

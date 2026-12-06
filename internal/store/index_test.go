@@ -77,34 +77,6 @@ func TestIndexReplaceAndScope(t *testing.T) {
 	}
 }
 
-func TestIndexVocabularyAndFuzzyCacheReset(t *testing.T) {
-	s := openTest(t)
-	s.fuzzyKeys, s.fuzzyVals = []string{"x"}, map[string]string{"x": ""}
-	if _, err := s.Index(tk("p"), "a", []Chunk{{Title: "t", Content: "Kubernetes the deployment"}}); err != nil {
-		t.Fatal(err)
-	}
-	var words []string
-	rows, _ := s.db.Query("SELECT word FROM vocabulary ORDER BY word")
-	for rows.Next() {
-		var w string
-		rows.Scan(&w)
-		words = append(words, w)
-	}
-	rows.Close()
-	if !reflect.DeepEqual(words, []string{"deployment", "kubernetes"}) {
-		t.Fatalf("vocabulary = %q", words)
-	}
-	if len(s.fuzzyVals) != 0 {
-		t.Fatal("fuzzy cache not cleared after new words")
-	}
-	// No new words: cache kept.
-	s.fuzzyKeys, s.fuzzyVals = []string{"x"}, map[string]string{"x": ""}
-	s.Index(tk("p"), "b", []Chunk{{Title: "t", Content: "deployment"}})
-	if len(s.fuzzyVals) != 1 {
-		t.Fatal("fuzzy cache cleared without new words")
-	}
-}
-
 // Two Stores (two processes in production) writing the same file at once.
 func TestConcurrentStoresSameFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "cmgo.db")

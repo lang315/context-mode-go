@@ -11,8 +11,7 @@ const BashCompactTool = "bash-compact"
 const BashSourceRetention = 48 * time.Hour
 
 // IndexBashOutput stores a compacted Bash result in one transaction: the
-// (project, worktree, label) source without vocabulary words (Bash output is
-// mostly hashes, paths and numbers, and vocabulary is never pruned), raw in
+// (project, worktree, label) source, raw in
 // source_text so an ordered read gives it back byte for byte (spec §3.5), and
 // one call of BashCompactTool for the session's window in tool_stats and in
 // stats_totals. It returns the source id. The caller caps kept (MaxKeptPerCall).
@@ -25,7 +24,7 @@ func (s *Store) IndexBashOutput(k Key, label, raw string, chunks []Chunk, return
 	if err := replaceSource(tx, k, label); err != nil {
 		return 0, err
 	}
-	id, _, err := insertSource(tx, k, label, "", chunks, false)
+	id, err := insertSource(tx, k, label, "", chunks)
 	if err != nil {
 		return 0, err
 	}
