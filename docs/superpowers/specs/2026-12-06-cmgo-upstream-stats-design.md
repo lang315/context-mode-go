@@ -37,6 +37,8 @@ Append one entry to `migrations` in `internal/store/store.go`:
 CREATE TABLE tool_calls (
   call_id TEXT PRIMARY KEY,
   server_id TEXT NOT NULL,
+  cc_pid INTEGER NOT NULL DEFAULT 0,
+  started_at TEXT NOT NULL DEFAULT '',
   window TEXT NOT NULL DEFAULT '',
   project TEXT NOT NULL,
   tool TEXT NOT NULL,
@@ -57,7 +59,8 @@ The migration only adds tables, so older binaries keep working on a v8 file.
 ### 2.3 Server side
 
 - Each handler that records stats passes the call id: `req.Params.Meta["claudecode/toolUseId"]` when it is a non-empty string, else `""`. The stats job carries it.
-- `AddToolStatExec` keeps its two statements. When the call id is not empty, it adds `INSERT OR IGNORE INTO tool_calls (call_id, server_id, window, project, tool, returned, kept)` in the same transaction, with the same `window`, `returned` and `kept` as the `tool_stats` row. `OR IGNORE`: a repeated id, such as the retry of an input-request round trip, never counts twice.
+- `AddToolStatExec` keeps its two statements. When the call id is not empty, it adds `INSERT OR IGNORE INTO tool_calls (call_id, server_id, cc_pid, started_at, window, project, tool, returned, kept)` in the same transaction, with the same `cc_pid`, `started_at`, `window`, `returned` and `kept` as the `tool_stats` row.
+- `linkLate` (`internal/store/stats.go`), which gives a session's early `tool_stats` rows their window once the session links to its pid, runs the same `UPDATE` on `tool_calls` (`SET window = ? WHERE cc_pid = ? AND project = ? AND window = '' AND started_at >= ?`). The subtraction in §2.5 then compares rows of one window. `OR IGNORE`: a repeated id, such as the retry of an input-request round trip, never counts twice.
 - No other path changes. A call with no id (another client, a dropped job) still counts in `tool_stats`, and in the main session line of §2.4.
 
 ### 2.4 Hook side
@@ -66,6 +69,8 @@ The migration only adds tables, so older binaries keep working on a v8 file.
 - In `postToolUse`, a tool whose name starts with `routing.ToolPrefix` takes its own branch and returns: no capture events, no compaction.
   - `agent_id` is a non-empty string and `tool_use_id` is a non-empty string: open the store (hook busy timeout) and run `INSERT OR IGNORE INTO call_agents (call_id, agent_type) VALUES (?, ?)`, with `agent_type` when it is a non-empty string, else `subagent`. A busy DB drops the row, as other hook writes do.
   - Otherwise (the main session, an `--agent` session with `agent_type` only): return without opening the store.
+- The `mcp__cmgo__.*` matcher goes on PostToolUse only. Whether a ctx_* call that returns `isError` fires PostToolUse or PostToolUseFailure is settled by the spike in §8; if it is PostToolUseFailure, that event gets the same entry and branch.
+- `install.Status` records the PostToolUse entries by matcher, so doctor (§3.4) can tell the two apart. Doctor counts distinct events, which stays 7.
 - The hook does not depend on the server's row: `call_agents` is joined at read time, so the order of the two writes does not matter. The server writes through a queue, so it can land after the hook.
 
 ### 2.5 Report
@@ -83,6 +88,7 @@ By agent
 - `main session` is the session's totals (the sums of its `tool_stats` rows) minus the sums of the subagent rows. So hook-written `bash-compact` rows and calls with no id count as the main session.
 - Order: `main session` first, then subagent types by calls descending, then name ascending. A name longer than 22 characters is cut to 21 characters plus `…`, counted in runes.
 - The session headline, the tool rows, the project and lifetime lines and the statusline do not change.
+- `ctx_purge` with `scope: "project"` deletes the project's `call_agents` rows (`call_id IN (SELECT call_id FROM tool_calls WHERE project = ?)`) and then its `tool_calls` rows, in the same transaction as its `tool_stats` delete. A session purge leaves them, as it leaves `tool_stats`.
 - Retention: `CleanupIfDue` deletes `tool_calls` and `call_agents` rows whose `at` is older than `SessionRetention` (7 days), in the same transaction as the session rule.
 
 ## 3. Doctor (C11)
@@ -127,6 +133,7 @@ Doctor runs the hook binary 3 times as `<hook> pretooluse`. Each run uses its ow
 - WARN when the fastest of the 3 runs takes over 50 ms: `[WARN] Hook round trip: fastest of 3 runs took <n> ms (over 50 ms)`.
 - Else `[OK] Hook round trip: <n> ms (fastest of 3)`.
 - Skipped when the Hook binary line failed.
+- With a temp `CMGO_DIR` and no MCP-ready sentinel, `pretooluse` takes the passthrough path and opens no store. The check proves that the binary starts, parses stdin and exits cleanly within the bound. It does not test the DB, which §3.2 does.
 
 ### 3.6 Hook errors (new line after Hook round trip)
 
@@ -150,11 +157,32 @@ Doctor reads the last 64 KiB of `<dir>/hook-errors.log`, not `.1`, and drops a f
 - Install: `HookEvents` has the new row. `cmgo install` writes it, a second install leaves settings as they are, and `uninstall` removes it.
 - Evidence: gofmt, vet, `go test`, the `-race` tail, and `bench/hook-latency.py` with two new cases: `posttooluse mcp__cmgo__ main session` (no DB open) and `posttooluse mcp__cmgo__ subagent` (one insert), p95 ≤ 10 ms each.
 
-## 6. Install
+## 6. Parity and docs
+
+- Golden lists: `KNOWN-DIFFS.md` gets `stats:by-agent` (the `By agent` block of `ctx_stats`; the TS fork has none). `HOOKS-KNOWN-DIFFS.md` gets `posttooluse:subagent-agent` (PostToolUse on `mcp__cmgo__.*` writes a `call_agents` row; the TS fork does not match those tools). Both rows note that no golden case runs such a call, so none is skipped. The doctor lines are cmgo's own (doctor-import spec) and have no golden.
+- `CLAUDE.md` (owner's yes needed, applied by the reviewer):
+  - Hooks paragraph: PostToolUse on `mcp__cmgo__.*` records the subagent of a ctx_* call.
+  - Store paragraph: tables `tool_calls` and `call_agents`.
+  - `hook-errors.log` is rotated to `.1` at 1 MiB.
+- README: `ctx_stats` shows this session by agent, and doctor has the new checks.
+- Skills: `ctx-stats` mentions the By agent block, and `ctx-doctor` the new lines, if their text lists report sections. The plan checks the current text.
+
+## 7. Install
 
 Migration 8 runs at the first store open of the new binary and only adds tables. `cmgo install` must run to add the PostToolUse `mcp__cmgo__.*` entry; until then the doctor Hooks line warns, and there are no subagent rows. Per Q84, PR 5 is installed only after the PR 4 measurement week.
 
-## 7. Decisions
+## 8. Spike before the plan
+
+The id join rests on a bundle scan, and one bundle path remaps tool use ids (`EN`: a per-context map lookup that falls back to the id itself). Before the plan, one real `claude -p` run checks the facts. It needs the owner's OK, and runs in a scratch project with `--setting-sources project` and scratch `--settings`, so the live cmgo hooks stay out. The setup is a scratch stdio MCP server that logs `params._meta` of each `tools/call`, plus scratch PostToolUse and PostToolUseFailure hooks on `mcp__spike__.*` that log their input. The prompt has a subagent call the tool twice, once returning a normal result and once returning `isError: true`. The run records:
+
+1. Whether `_meta["claudecode/toolUseId"]` and the hook's `tool_use_id` are byte-equal.
+2. Whether the hook input has `agent_id` and `agent_type` inside the subagent.
+3. Whether the matcher `mcp__spike__.*` matches.
+4. Which event fires for the `isError` result.
+
+The results go into `pr5-spike.md` and settle §2.4.
+
+## 9. Decisions
 
 - **Q86.** C12 size cap not ported.
 - **Q87.** H13 shape check not ported.
