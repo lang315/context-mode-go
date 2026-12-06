@@ -151,7 +151,9 @@ const hookLogMax = 1 << 20
 
 // logHookError appends one line to $CMGO_DIR/hook-errors.log, best effort.
 // A log over hookLogMax is first renamed to hook-errors.log.1, replacing an
-// older one; two hooks rotating at once lose at most a few lines.
+// older one. Two hooks rotating at once can lose lines, or in the worst case
+// the full log (the second rename moves the first hook's new, small log over
+// .1); accepted for an error log (PR 5 spec §4).
 func logHookError(getenv func(string) string, event string, err error) {
 	// The project dir does not affect DataDir, so a failed parse can still log.
 	cfg, cerr := config.Load(getenv, func() (string, error) { return "/", nil })
