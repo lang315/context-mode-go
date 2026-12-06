@@ -81,6 +81,7 @@ On the live copy, after deleting 70% of the chunks, both took 0.09 s together, a
 `cmgo install`, after it opens the store (which runs migration 9) and after the key remap, runs `VACUUM` once when the free pages are at least a quarter of the file (`PRAGMA freelist_count` against `PRAGMA page_count`).
 
 - `VACUUM` writes the whole new file into the WAL, so it is followed by `PRAGMA wal_checkpoint(TRUNCATE)`. Sizes count `cmgo.db` plus `cmgo.db-wal`.
+- The store for this step is opened with `store.OpenWith(path, Options{BusyTimeout: 2 * time.Second})`. Measured: `VACUUM` fails with `database is locked` while another connection holds a read or write transaction, after the busy timeout; the default 30 s would stall install. Idle `serve` processes hold no transaction, so `VACUUM` normally succeeds with sessions open. `VACUUM` keeps FTS rowids (measured), so the invariants of §2.1 hold.
 - On success it prints `cmgo: compacted <path>: <before> -> <after>` with sizes in MB. If the checkpoint reports busy (a session holds a read transaction), the WAL shrinks at a later checkpoint and the line says `(WAL truncated later)`.
 - On any error, for example a busy DB while sessions are open, it prints `cmgo: compaction skipped (<error>); run cmgo install again after closing Claude Code sessions` and install still succeeds.
 - No periodic `VACUUM`: it rewrites the whole file each time.

@@ -30,7 +30,7 @@
 2. A source with 0 chunks (`chunk_count` 0, `first_chunk` NULL) next to sources with chunks: deleting it removes no chunk of another source. Test: `TestDeleteEmptySource` (Task 2).
 3. A non-contiguous source (left NULL by the migration): every reader and deleter takes the slow path and gives the same result as before. Test: `TestNonContiguousSourceSlowPath` (Task 2).
 4. A trigram row whose rowid belongs to another source in `chunks`: the hit is dropped, never shown as the other chunk (Q123). Test: `TestTrigramMismatchDropped` (Task 2).
-5. `VACUUM` while another connection holds a read transaction or the write lock: install prints the skipped line and exits 0; a busy checkpoint gives `(WAL truncated later)`. Tests: `TestCompactBusy`, `TestCompactCheckpointBusy` (Task 4).
+5. `VACUUM` while another connection holds a read transaction or the write lock: it fails with `database is locked` after the busy timeout (measured); install must open with a 2 s busy timeout, print the skipped line within about 2 s, and exit 0. Tests: `TestCompactBusy`, `TestInstallCompacts` (Task 4).
 
 ---
 
@@ -112,7 +112,7 @@
 
 **Interfaces:**
 - Produces: `func (s *Store) Compact(minFree float64) (vacuumed, walTruncated bool, err error)`: reads `PRAGMA freelist_count` and `PRAGMA page_count`; when `freelist < minFree * page_count` returns `false, false, nil`; else `VACUUM`, then `PRAGMA wal_checkpoint(TRUNCATE)`, `walTruncated` = its busy column is 0.
-- `cmd/cmgo/install.go`: `func compactDB(stdout io.Writer) error` runs after `remapKeys` when the DB exists, opens the store, calls `Compact(0.25)`, measures `cmgo.db` + `cmgo.db-wal` sizes before and after, and prints exactly one of:
+- `cmd/cmgo/install.go`: `func compactDB(stdout io.Writer) error` runs after `remapKeys` when the DB exists, opens the store with `store.OpenWith(cfg.DBPath, store.Options{BusyTimeout: 2 * time.Second})`, calls `Compact(0.25)`, measures `cmgo.db` + `cmgo.db-wal` sizes before and after, and prints exactly one of:
   - `cmgo: compacted <path>: <before> MB -> <after> MB` (one decimal), with ` (WAL truncated later)` appended when `walTruncated` is false;
   - `cmgo: compaction skipped (<err>); run cmgo install again after closing Claude Code sessions`;
   - nothing, when not sparse.
@@ -121,9 +121,9 @@
 - [ ] **Step 1: Write the failing tests:**
   - `TestCompactSparse`: index 200 sources, delete 150 via `PurgeSource`, `Compact(0.25)` returns `vacuumed` true and `walTruncated` true; `cmgo.db` is smaller than before and `cmgo.db-wal` is 0 bytes.
   - `TestCompactDense`: a fresh DB with a few sources: `Compact(0.25)` returns false, false, nil, and the file is unchanged.
-  - `TestCompactBusy` (Review Focus 5): a second `Open` holds a write transaction (`BEGIN IMMEDIATE`); `Compact` returns an error; the DB still opens and searches.
-  - `TestCompactCheckpointBusy` (Review Focus 5): a second connection holds an open read transaction (`BEGIN; SELECT ...` without commit); `Compact` on a sparse DB returns `vacuumed` true and `walTruncated` false, or an error; the install output test below covers both lines.
-  - `cmd/cmgo` `TestInstallCompacts`: scratch `HOME`, `CLAUDE_CONFIG_DIR`, `CMGO_DIR` with a sparse DB; `cmgo install` (as the existing install tests run it) prints a line matching `^cmgo: compacted .*: [0-9.]+ MB -> [0-9.]+ MB` and exits 0. With a held write lock it prints the skipped line and exits 0.
+  - `TestCompactBusy` (Review Focus 5): on a sparse DB opened with `OpenWith(path, Options{BusyTimeout: 500 * time.Millisecond})`, two cases: a second connection holds a write transaction, and a second connection holds an open read transaction (`BEGIN`, a `SELECT`, no commit). Each time `Compact` returns an error containing `locked` in under 2 s, and the DB still opens and searches afterwards.
+  - `TestCompactKeepsRowids`: on a sparse DB, the `(source_id, rowid)` list of `chunks` and the trigram join count are identical before and after `Compact`.
+  - `cmd/cmgo` `TestInstallCompacts`: scratch `HOME`, `CLAUDE_CONFIG_DIR`, `CMGO_DIR` with a sparse DB; `cmgo install` (as the existing install tests run it) prints a line matching `^cmgo: compacted .*: [0-9.]+ MB -> [0-9.]+ MB` and exits 0. With a second connection holding a read transaction it prints the skipped line, exits 0, and returns in under 5 s.
 - [ ] **Step 2: Run** `go test ./internal/store -run TestCompact -count=1` and `go test ./cmd/cmgo -run TestInstallCompacts -count=1`. Expected: FAIL.
 - [ ] **Step 3: Implement** `Compact` and `compactDB` as above.
 - [ ] **Step 4: Run** the tests. Expected: PASS.
