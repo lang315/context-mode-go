@@ -110,7 +110,7 @@ func (s *Store) CountSources(k Key, scope, label string) (int, error) {
 // StoredSources is the newest row of each label in scope, newest first, up to limit.
 func (s *Store) StoredSources(k Key, scope string, limit int) ([]Source, error) {
 	where, args := scopeWhere("", scope, k)
-	rows, err := s.db.Query(`SELECT id, label, chunk_count, code_chunk_count, indexed_at FROM sources
+	rows, err := s.db.Query(`SELECT id, label, chunk_count, code_chunk_count, indexed_at, first_chunk FROM sources
 WHERE id IN (SELECT max(id) FROM sources WHERE project = ?`+where+` GROUP BY label) ORDER BY id DESC LIMIT ?`,
 		append(append([]any{k.Project}, args...), limit)...)
 	if err != nil {
@@ -121,7 +121,7 @@ WHERE id IN (SELECT max(id) FROM sources WHERE project = ?`+where+` GROUP BY lab
 	for rows.Next() {
 		var src Source
 		var at string
-		if err := rows.Scan(&src.ID, &src.Label, &src.ChunkCount, &src.CodeChunkCount, &at); err != nil {
+		if err := rows.Scan(&src.ID, &src.Label, &src.ChunkCount, &src.CodeChunkCount, &at, &src.FirstChunk); err != nil {
 			return nil, err
 		}
 		src.IndexedAt, _ = time.Parse(sqliteTime, at)
