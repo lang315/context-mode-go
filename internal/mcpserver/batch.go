@@ -73,15 +73,14 @@ func batchTool(ctx context.Context, d *Deps, rawArgs []byte) (*mcp.CallToolResul
 	blocks, raw := runBatch(ctx, d.Exec, commands)
 
 	var chunks []store.Chunk
-	var heads []string // the head each block's first chunk starts with, or "" for its later chunks
+	var heads []int // the bytes of each chunk that belong to its block's head
 	for _, b := range blocks {
-		for i, c := range store.ChunkSpans(b.text, store.OutputChunkBytes) {
+		remaining := len(b.head) // the head may be longer than a chunk
+		for _, c := range store.ChunkSpans(b.text, store.OutputChunkBytes) {
 			chunks = append(chunks, c)
-			if i == 0 {
-				heads = append(heads, b.head)
-			} else {
-				heads = append(heads, "")
-			}
+			n := min(remaining, len(c.Content))
+			heads = append(heads, n)
+			remaining -= n
 		}
 	}
 	res, err := d.Store.IndexSerial(d.key(), "ctx_batch:", chunks)
@@ -98,8 +97,8 @@ func batchTool(ctx context.Context, d *Deps, rawArgs []byte) (*mcp.CallToolResul
 	shown, rawText := map[int64]span{}, map[int64]span{}
 	for i, c := range stored {
 		text := c.Content
-		if i < len(heads) && heads[i] != "" {
-			text = strings.TrimPrefix(text, heads[i])
+		if i < len(heads) {
+			text = text[heads[i]:]
 		}
 		cut := !strings.HasSuffix(c.Content, "\n")
 		shown[c.ID] = span{c.ID, strings.TrimSuffix(text, "\n"), cut}

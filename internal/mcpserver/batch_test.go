@@ -187,3 +187,12 @@ func TestBatchKeepsLongLine(t *testing.T) {
 		t.Fatalf("the long line is not intact (isError %v):\n%.300s", isErr, got)
 	}
 }
+
+// A head over the chunk size is split across chunks; none of it is shown.
+func TestBatchLongHeadHidden(t *testing.T) {
+	h := newHarness(t, nil)
+	got, isErr := h.call("ctx_batch", batchCall([]string{"echo needlexyz # " + strings.Repeat("c", 1500)}, []string{"needlexyz"}))
+	if isErr || got != "## needlexyz\nneedlexyz" {
+		t.Fatalf("got %q (isError %v)", got, isErr)
+	}
+}
