@@ -28,7 +28,7 @@
 
 ## Decisions this plan takes where the spec is silent
 
-These need the owner's yes before the hand-off.
+The owner approved all five on 2026-12-06 (Q100-Q104).
 
 1. `StatsRecorder.Record` and `RecordExec` gain a `callID string` parameter right after `tool`. A helper `callID(req *mcp.CallToolRequest) string` in `internal/mcpserver/stats.go` reads it. All 14 call sites pass `callID(req)`.
 2. The `main session` row clamps each field (calls, kept, returned) at 0 if the subtraction goes negative. It can only go negative through rows from an old binary.
