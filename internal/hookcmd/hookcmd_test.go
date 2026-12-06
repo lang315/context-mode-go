@@ -2,6 +2,7 @@ package hookcmd
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -649,4 +650,35 @@ func TestHookSessionStartCompactBlockBudget(t *testing.T) {
 		t.Fatalf("block of %d B:\n%s", len(block), block)
 	}
 	t.Logf("block (%d B):\n%s", len(block), block)
+}
+
+// hook-errors.log over 1 MiB moves to hook-errors.log.1, replacing an older
+// one, before the next line is written (PR 5 spec §4); exactly 1 MiB stays.
+func TestHookLogRotates(t *testing.T) {
+	env := hookEnv(t)
+	dir := env["CMGO_DIR"]
+	log := filepath.Join(dir, "hook-errors.log")
+	os.MkdirAll(dir, 0o755)
+	big := strings.Repeat("a", 1<<20+1)
+	os.WriteFile(log, []byte(big), 0o644)
+	os.WriteFile(log+".1", []byte("older"), 0o644)
+	getenv := func(k string) string { return env[k] }
+	logHookError(getenv, "stop", errors.New("boom"))
+	if b, _ := os.ReadFile(log + ".1"); len(b) != 1<<20+1 {
+		t.Fatalf(".1 holds %d bytes, want the old log (%d)", len(b), 1<<20+1)
+	}
+	if b, _ := os.ReadFile(log); !regexp.MustCompile(`^\S+ pid=\d+ stop: boom\n$`).Match(b) {
+		t.Fatalf("new log %q", b)
+	}
+
+	exact := strings.Repeat("b", 1<<20)
+	os.WriteFile(log, []byte(exact), 0o644)
+	os.Remove(log + ".1")
+	logHookError(getenv, "stop", errors.New("again"))
+	if b, _ := os.ReadFile(log); !strings.HasPrefix(string(b), exact) || len(b) == len(exact) {
+		t.Fatalf("a 1 MiB log was not appended to (len %d)", len(b))
+	}
+	if _, err := os.Stat(log + ".1"); !os.IsNotExist(err) {
+		t.Fatalf("a 1 MiB log was rotated: %v", err)
+	}
 }

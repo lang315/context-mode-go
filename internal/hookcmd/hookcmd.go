@@ -146,7 +146,12 @@ func readStdin(r io.Reader) ([]byte, error) {
 	}
 }
 
+// hookLogMax is the hook-errors.log size past which it moves to .1 (PR 5 spec §4).
+const hookLogMax = 1 << 20
+
 // logHookError appends one line to $CMGO_DIR/hook-errors.log, best effort.
+// A log over hookLogMax is first renamed to hook-errors.log.1, replacing an
+// older one; two hooks rotating at once lose at most a few lines.
 func logHookError(getenv func(string) string, event string, err error) {
 	// The project dir does not affect DataDir, so a failed parse can still log.
 	cfg, cerr := config.Load(getenv, func() (string, error) { return "/", nil })
@@ -156,7 +161,11 @@ func logHookError(getenv func(string) string, event string, err error) {
 	if os.MkdirAll(cfg.DataDir, 0o755) != nil {
 		return
 	}
-	f, ferr := os.OpenFile(filepath.Join(cfg.DataDir, "hook-errors.log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	path := filepath.Join(cfg.DataDir, "hook-errors.log")
+	if fi, err := os.Stat(path); err == nil && fi.Size() > hookLogMax {
+		os.Rename(path, path+".1")
+	}
+	f, ferr := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	if ferr != nil {
 		return
 	}
