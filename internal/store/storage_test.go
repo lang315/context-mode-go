@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"fmt"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -570,5 +571,47 @@ func TestCleanupOptimizes(t *testing.T) {
 		if n := tableCount(t, s, "SELECT count(*) FROM sources"); n != 10 {
 			t.Errorf("sources %d, want 10", n)
 		}
+	}
+}
+
+// BackfillFirstChunk examines each source once: after a call that leaves an
+// unfillable source NULL, a later call does not look at it again, and a source
+// an older serve adds afterwards is still filled.
+func TestBackfillRemembersExamined(t *testing.T) {
+	s := openTest(t)
+	r, _ := s.db.Exec("INSERT INTO sources (project, worktree, label, chunk_count, code_chunk_count) VALUES ('/p', '/p', 'gap', 2, 0)")
+	gid, _ := r.LastInsertId()
+	for _, rid := range []int{100, 102} {
+		for _, table := range []string{"chunks", "chunks_trigram"} {
+			if _, err := s.db.Exec("INSERT INTO "+table+" (rowid, title, content, source_id, content_type) VALUES (?, 't', 'gap text', ?, 'prose')", rid, gid); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if n, err := s.BackfillFirstChunk(); err != nil || n != 0 {
+		t.Fatalf("first call: %d, %v; want 0 (gap is not contiguous)", n, err)
+	}
+	var done string
+	if err := s.db.QueryRow("SELECT value FROM meta WHERE key = 'first_chunk_backfill_id'").Scan(&done); err != nil || done != fmt.Sprint(gid) {
+		t.Fatalf("first_chunk_backfill_id = %q, %v; want %d", done, err, gid)
+	}
+	// Make gap fillable behind the backfill's back: it must not look again.
+	for _, table := range []string{"chunks", "chunks_trigram"} {
+		if _, err := s.db.Exec("UPDATE " + table + " SET rowid = 101 WHERE rowid = 102"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n, err := s.BackfillFirstChunk(); err != nil || n != 0 {
+		t.Fatalf("second call: %d, %v; want 0 (gap was examined already)", n, err)
+	}
+	if f := firstChunk(t, s, "gap"); f.Valid {
+		t.Fatalf("gap first_chunk %v, want NULL", f)
+	}
+	oldWrite(t, s, "later", "laterword1 text", "laterword2 text")
+	if n, err := s.BackfillFirstChunk(); err != nil || n != 1 {
+		t.Fatalf("third call: %d, %v; want 1", n, err)
+	}
+	if f := firstChunk(t, s, "later"); !f.Valid {
+		t.Fatal("later first_chunk is NULL")
 	}
 }

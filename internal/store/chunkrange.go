@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"errors"
+	"strconv"
 )
 
 // chunkFilter is the WHERE fragment (without WHERE) selecting one source's
@@ -76,18 +77,42 @@ func (s *Store) sourceChunkWhere(id int64) (string, []any, error) {
 
 // BackfillFirstChunk sets first_chunk on sources an older binary wrote, with
 // the migration's rule: only a contiguous range whose size is chunk_count. It
-// returns the rows set. With nothing to fill it only reads (PR 6a spec §2.5).
+// returns the rows set. A source that cannot be filled stays NULL, so each call
+// looks only at sources with an id above meta.first_chunk_backfill_id, the
+// highest id already examined; a later source from an older serve has a higher
+// id. With nothing new to examine it only reads (PR 6a spec §2.5).
 func (s *Store) BackfillFirstChunk() (int64, error) {
+	var done, top int64
+	var v string
+	switch err := s.db.QueryRow("SELECT value FROM meta WHERE key = 'first_chunk_backfill_id'").Scan(&v); {
+	case errors.Is(err, sql.ErrNoRows):
+	case err != nil:
+		return 0, err
+	default:
+		done, _ = strconv.ParseInt(v, 10, 64)
+	}
 	var missing int
-	err := s.db.QueryRow("SELECT EXISTS (SELECT 1 FROM sources WHERE first_chunk IS NULL AND chunk_count > 0)").Scan(&missing)
+	err := s.db.QueryRow("SELECT EXISTS (SELECT 1 FROM sources WHERE id > ? AND first_chunk IS NULL AND chunk_count > 0), COALESCE((SELECT max(id) FROM sources), 0)", done).Scan(&missing, &top)
 	if err != nil || missing == 0 {
 		return 0, err
 	}
-	res, err := s.db.Exec(`UPDATE sources SET first_chunk = r.a
-FROM (SELECT source_id, min(rowid) AS a, max(rowid) AS b, count(*) AS n FROM chunks GROUP BY source_id) AS r
-WHERE sources.first_chunk IS NULL AND r.source_id = sources.id AND r.b - r.a + 1 = r.n AND r.n = sources.chunk_count`)
+	tx, err := s.db.Begin()
 	if err != nil {
 		return 0, err
 	}
-	return res.RowsAffected()
+	defer tx.Rollback()
+	res, err := tx.Exec(`UPDATE sources SET first_chunk = r.a
+FROM (SELECT source_id, min(rowid) AS a, max(rowid) AS b, count(*) AS n FROM chunks WHERE source_id > ?1 GROUP BY source_id) AS r
+WHERE sources.id > ?1 AND sources.first_chunk IS NULL AND r.source_id = sources.id AND r.b - r.a + 1 = r.n AND r.n = sources.chunk_count`, done)
+	if err != nil {
+		return 0, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	if _, err := tx.Exec("INSERT INTO meta (key, value) VALUES ('first_chunk_backfill_id', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value", strconv.FormatInt(top, 10)); err != nil {
+		return 0, err
+	}
+	return n, tx.Commit()
 }
