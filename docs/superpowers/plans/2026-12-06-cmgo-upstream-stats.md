@@ -99,7 +99,7 @@ These need the owner's yes before the hand-off.
   - `stats.AgentRow struct { Name string; Calls, Kept, Returned int64 }` and `stats.Report.Agents []AgentRow`: subagent rows only. `Format` computes `main session`.
 
 - [ ] **Step 1: Write the failing tests:**
-  - `TestRecordCallID` (mcpserver): a `ctx_search` call whose request has `Params.Meta = mcp.Meta{"claudecode/toolUseId": "toolu_9"}`. After `Flush`, it has a `tool_calls` row `toolu_9`. A call with no `_meta`, or with a non-string value, has none.
+  - `TestRecordCallID` (mcpserver): the id must travel through JSON-RPC decode, not a hand-built struct. Use a client `CallTool` over the SDK's in-memory transport, or a raw `tools/call` line in the `cmd/cmgo` serve test, with the spike's shape: `"_meta":{"claudecode/toolUseId":"toolu_9","progressToken":2}`. After `Flush`, there is a `tool_calls` row `toolu_9`. A call with no `_meta`, or with a non-string value, has none.
   - `TestFormatAgents` (stats): Tools sum to 50 calls, 1.5 MB kept and 95 KB returned. Agents are `general-purpose` (9 calls, 300 KB kept, 12 KB returned) and `Explore` (2 calls, 20 KB, 3 KB). The output contains exactly this block, after the tool rows:
     ```
     \nBy agent\n  main session             39 calls  <KB(1.5MB-320KB)> kept  <KB(80KB)> returned\n  general-purpose           9 calls ...\n  Explore                   2 calls ...\n
@@ -184,8 +184,9 @@ These need the owner's yes before the hand-off.
 
 - [ ] **Step 1: Write the failing tests** (texts verbatim from spec §3):
   - `TestDatabaseNewerSchema`: a file with `PRAGMA user_version = LatestSchema()+1` gives `[WARN] Database: <path> schema v<N> is newer than this cmgo (v<M>) — fix: install the newer cmgo again, or restore the backup taken before it`.
-  - `TestIntegrity`: a fresh DB gives `[OK] Integrity: ok`. A copy with a page overwritten by zeros past the header (open it with `store.Open` first so it has tables) gives a line starting `[FAIL] Integrity: ` and ending with the spec's fix text. `<dir>` is the DB's dir.
+  - `TestIntegrity`: a fresh DB gives `[OK] Integrity: ok`. A corrupted copy gives a line starting `[FAIL] Integrity: ` and ending with the spec's fix text, where `<dir>` is the DB's dir. Pick a corruption that still opens read-only, for example garbling an index page found through `dbstat`, so that `integrity_check` reports it. Assert the FAIL line itself; a skipped line fails the test.
   - `TestIndex`: 2 sources and 5 chunks in project p, plus 1 source in project q, give `[OK] Index: this project 2 sources, 5 chunks; all projects 3 sources`. An empty DB gives `this project 0 sources, 0 chunks; all projects 0 sources`.
+  - Existing doctor fixtures that hold only the 7 old entries gain the two `mcp__cmgo__.*` entries in this task, so their expected lines stay OK. Do not weaken the new check to keep old tests green.
   - `TestHooksCallAgentMissing`: settings with today's 7 entries and no `mcp__cmgo__.*` entries give `[WARN] Hooks: PostToolUse, PostToolUseFailure mcp__cmgo__.* entry missing — fix: cmgo install`.
   - `TestRoundTrip`, using fake hook scripts written to `t.TempDir()`:
     - `exit 0`, no output: `[OK] Hook round trip: <n> ms (fastest of 3)`.
@@ -194,6 +195,7 @@ These need the owner's yes before the hand-off.
     - Prints `junk`: FAIL whose reason names the output as not JSON.
     - `sleep 0.06`: `[WARN] Hook round trip: fastest of 3 runs took <n> ms (over 50 ms)`.
     - Each run's `CMGO_DIR` is a temp dir that no longer exists afterwards. The script writes `$CMGO_DIR` to a file to prove it.
+  - `TestPreToolUseNoStore` (in `internal/hookcmd`): the spec §3.5 fixture, run through `pretooluse` with an empty scratch `CMGO_DIR`, exits 0 and leaves no `cmgo.db`. If it does create one, stop and report: the round trip would pay migrations on each run.
   - `TestRoundTripStopsAtFirstFailure` (Review Focus 4): a script that sleeps 10 s gives FAIL with a timeout reason. The check returns in under 6 s. Use a 5 s timeout constant that the test can lower through a package var.
   - `TestHookErrors`, with `now` fixed:
     - Missing file: `[OK] Hook errors: none in the last 24 h`.
@@ -209,7 +211,7 @@ These need the owner's yes before the hand-off.
   - Hook errors reads with `Seek(-65536, io.SeekEnd)`, clamped at 0. When the seek is not at 0 it drops the first line. It parses the first space-separated field with `time.RFC3339`.
   - `NewEnv` sets `ProjectKey` from `cfg.ProjectKey`.
 
-- [ ] **Step 4: Run** `go test ./internal/doctor ./internal/store ./internal/mcpserver ./cmd/... -count=1`. Expected: PASS. Then build `bin/` and run `bin/cmgo doctor` with scratch `CMGO_DIR`, `HOME` and `CLAUDE_CONFIG_DIR`. Paste its output in the checkpoint.
+- [ ] **Step 4: Run** `go test ./internal/doctor ./internal/store ./internal/mcpserver ./cmd/... -count=1`. Expected: PASS. Then build `bin/` and run `bin/cmgo doctor` with scratch `CMGO_DIR`, `HOME` and `CLAUDE_CONFIG_DIR`. Paste its output in the checkpoint. It must show `[OK] Hook round trip`, using the real `bin/cmgo-hook`.
 
 - [ ] **Step 5: Commit** `feat(doctor): integrity, index, newer schema, hook round trip and hook error checks`.
 
