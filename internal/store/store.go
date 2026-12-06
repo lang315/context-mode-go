@@ -409,5 +409,12 @@ func (s *Store) CleanupIfDue(now time.Time, retention, every time.Duration) (int
 		now.UTC().Format(time.RFC3339)); err != nil {
 		return 0, err
 	}
-	return int(n), tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	// FTS5 deletes free almost no pages until an optimize (PR 6a spec §3);
+	// best effort, like the every-50-calls one in Index.
+	s.db.Exec("INSERT INTO chunks (chunks) VALUES ('optimize')")
+	s.db.Exec("INSERT INTO chunks_trigram (chunks_trigram) VALUES ('optimize')")
+	return int(n), nil
 }

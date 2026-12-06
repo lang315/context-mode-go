@@ -73,3 +73,21 @@ func (s *Store) sourceChunkWhere(id int64) (string, []any, error) {
 	w, a := chunkFilter(first, count, id)
 	return w, a, nil
 }
+
+// BackfillFirstChunk sets first_chunk on sources an older binary wrote, with
+// the migration's rule: only a contiguous range whose size is chunk_count. It
+// returns the rows set. With nothing to fill it only reads (PR 6a spec §2.5).
+func (s *Store) BackfillFirstChunk() (int64, error) {
+	var missing int
+	err := s.db.QueryRow("SELECT EXISTS (SELECT 1 FROM sources WHERE first_chunk IS NULL AND chunk_count > 0)").Scan(&missing)
+	if err != nil || missing == 0 {
+		return 0, err
+	}
+	res, err := s.db.Exec(`UPDATE sources SET first_chunk = r.a
+FROM (SELECT source_id, min(rowid) AS a, max(rowid) AS b, count(*) AS n FROM chunks GROUP BY source_id) AS r
+WHERE sources.first_chunk IS NULL AND r.source_id = sources.id AND r.b - r.a + 1 = r.n AND r.n = sources.chunk_count`)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}

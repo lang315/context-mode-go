@@ -482,3 +482,93 @@ func TestOrdGuardWrongFirstChunk(t *testing.T) {
 		}
 	}
 }
+
+func TestBackfillFirstChunk(t *testing.T) {
+	s := openTest(t)
+	if n, err := s.BackfillFirstChunk(); err != nil || n != 0 {
+		t.Fatalf("empty DB: %d, %v; want 0", n, err)
+	}
+	put(t, s, tk("/p"), "new", contents("nw", 2)...)
+	if n, err := s.BackfillFirstChunk(); err != nil || n != 0 {
+		t.Fatalf("nothing NULL: %d, %v; want 0", n, err)
+	}
+	oldWrite(t, s, "old", "oneword1 text", "oneword2 text")
+	if f := firstChunk(t, s, "old"); f.Valid {
+		t.Fatalf("old-style first_chunk %v, want NULL", f)
+	}
+	// A non-contiguous source stays NULL: rowids 100 and 102.
+	r, _ := s.db.Exec("INSERT INTO sources (project, worktree, label, chunk_count, code_chunk_count) VALUES ('/p', '/p', 'gap', 2, 0)")
+	gid, _ := r.LastInsertId()
+	for _, rid := range []int{100, 102} {
+		for _, table := range []string{"chunks", "chunks_trigram"} {
+			if _, err := s.db.Exec("INSERT INTO "+table+" (rowid, title, content, source_id, content_type) VALUES (?, 't', 'gap text', ?, 'prose')", rid, gid); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if n, err := s.BackfillFirstChunk(); err != nil || n != 1 {
+		t.Fatalf("first call: %d, %v; want 1", n, err)
+	}
+	var min int64
+	s.db.QueryRow("SELECT min(rowid) FROM chunks WHERE source_id = (SELECT id FROM sources WHERE label = 'old')").Scan(&min)
+	if f := firstChunk(t, s, "old"); !f.Valid || f.Int64 != min {
+		t.Fatalf("old first_chunk %v, want %d", f, min)
+	}
+	if f := firstChunk(t, s, "gap"); f.Valid {
+		t.Fatalf("gap first_chunk %v, want NULL", f)
+	}
+	if n, err := s.BackfillFirstChunk(); err != nil || n != 0 {
+		t.Fatalf("second call: %d, %v; want 0", n, err)
+	}
+}
+
+// The daily cleanup optimizes both FTS indexes: the delete alone frees almost
+// nothing (PR 6a spec §3).
+func TestCleanupOptimizes(t *testing.T) {
+	build := func() (*Store, []string) {
+		s := openTest(t)
+		var old []string
+		for i := 0; i < 50; i++ {
+			l := "src" + string(rune('A'+i/10)) + string(rune('a'+i%10))
+			var cs []string
+			for j := 0; j < 20; j++ {
+				cs = append(cs, strings.Repeat(l+" unique"+string(rune('a'+j))+" payload text for "+l+" chunk ", 8))
+			}
+			put(t, s, tk("/p"), l, cs...)
+			if i >= 10 {
+				old = append(old, l)
+			}
+		}
+		for _, l := range old {
+			if _, err := s.db.Exec("UPDATE sources SET indexed_at = '2020-01-01 00:00:00' WHERE label = ?", l); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return s, old
+	}
+	rowsOf := func(s *Store, table string) int {
+		return tableCount(t, s, "SELECT count(*) FROM "+table)
+	}
+	s1, old := build()
+	for _, l := range old {
+		if _, err := s1.PurgeSource("/p", l); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s2, _ := build()
+	if n, err := s2.CleanupIfDue(time.Now(), 14*24*time.Hour, 24*time.Hour); err != nil || n != 40 {
+		t.Fatalf("cleanup %d, %v; want 40", n, err)
+	}
+	for _, table := range []string{"chunks_trigram_data", "chunks_data"} {
+		a, b := rowsOf(s1, table), rowsOf(s2, table)
+		t.Logf("%s rows: purge only %d, cleanup %d", table, a, b)
+		if b >= a {
+			t.Errorf("%s: cleanup left %d rows, purge only %d; want fewer", table, b, a)
+		}
+	}
+	for _, s := range []*Store{s1, s2} {
+		if n := tableCount(t, s, "SELECT count(*) FROM sources"); n != 10 {
+			t.Errorf("sources %d, want 10", n)
+		}
+	}
+}
