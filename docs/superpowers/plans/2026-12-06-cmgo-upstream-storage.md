@@ -20,7 +20,7 @@
 - `store.OutputChunkBytes = 1024` for `ctx_execute` and `ctx_batch` output only. `store.ChunkMaxBytes` stays 4096.
 - `cmd/cmgo-hook` must not import `mcpserver`, `executor`, `fetch` or `walk`.
 - cmgo is installed live: run binaries only with `CMGO_DIR`, `HOME` and `CLAUDE_CONFIG_DIR` in scratch. No `go install`, `cmgo install` on the real home, npm, node or `claude`.
-- Never touch `~/.claude/cmgo`. A copy of the live DB for measurement: `sqlite3 -readonly ~/.claude/cmgo/cmgo.db ".backup '<scratch>/live.db'"`, then use only the copy.
+- Never read or touch `~/.claude/cmgo`. The reviewer runs every measurement on a copy of the live DB (Task 6 Step 4).
 - Commits in English, ending with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. Import grouping: stdlib, blank line, module imports.
 - Do not edit CLAUDE.md: send the proposed text at checkpoint C (Q125).
 
@@ -70,7 +70,7 @@
   - `TestRangeDeleteOneSource`: 3 sources indexed; `replaceSource` (via re-`Index` of the middle label), `PurgeSource`, `PurgeProject` (other project untouched), cleanup of an old source, and `RemapProjects` dropping a duplicate each leave exactly the other sources' chunks in both tables (count per `source_id`).
   - `TestDeleteEmptySource` (Review Focus 2): sources E (0 chunks) between X and Y; purge E; X and Y keep all chunks.
   - `TestNonContiguousSourceSlowPath` (Review Focus 3): a v8 seed with a non-contiguous source C, migrated; `SourceChunks(C)`, `SourceText(C)`, `SourceCard(C)`, search hits on C (with `Ord`), and `PurgeSource(C)` give the same results as a contiguous copy of C's content.
-  - `TestOldWriterRowsAfterMigration9` (Review Focus 1): after migration, insert a source the way PR 5 did (raw SQL: `sources` row without `first_chunk`, chunks into `chunks` then into `chunks_trigram` with automatic rowids). Assert the trigram rowids equal the chunk rowids, a search finds its chunks with the right `Ord`, and `PurgeSource` removes exactly its chunks.
+  - `TestOldWriterRowsAfterMigration9` (Review Focus 1): after migration, insert a source the way PR 5 did (raw SQL: `sources` row without `first_chunk`, chunks into `chunks` then into `chunks_trigram` with automatic rowids), then a new-style `Index`, then a second old-style source. After each insert, the rowid-and-`source_id` join count of the two tables equals the chunk count. A search finds the old sources' chunks with the right `Ord`, and `PurgeSource` on each removes exactly its chunks.
   - `TestTrigramMismatchDropped` (Review Focus 4): index sources A and B. With raw SQL insert a `chunks` row at rowid R (unused, e.g. max+100) with `source_id` = A and content `qqzzmark`, and a `chunks_trigram` row at the same rowid R with `source_id` = B and content `qqzzmark`. Call the trigram search directly (`ftsSearch` on table `chunks_trigram`, same package): no result has `ChunkID` R. The porter search still returns R for A (that pair is valid).
   - `TestOrdFromRange`: for every hit of a pooled search over 3 sources, `Ord` equals `SELECT count(*) FROM chunks WHERE source_id = ? AND rowid < ?`.
 - [ ] **Step 2: Run** `go test ./internal/store -run 'TestRangeDelete|TestDeleteEmpty|TestNonContiguous|TestOldWriter|TestTrigramMismatch|TestOrdFromRange' -count=1`. Expected: FAIL (`deleteSourceChunks` undefined; mismatch test returns the wrong hit).
@@ -111,16 +111,16 @@
 - Test: `internal/store/compact_test.go`, `cmd/cmgo/install_test.go`
 
 **Interfaces:**
-- Produces: `func (s *Store) Compact(minFree float64) (vacuumed, walTruncated bool, err error)`: reads `PRAGMA freelist_count` and `PRAGMA page_count`; when `freelist < minFree * page_count` returns `false, false, nil`; else `VACUUM`, then `PRAGMA wal_checkpoint(TRUNCATE)`, `walTruncated` = its busy column is 0.
+- Produces: `func (s *Store) Compact(minFree float64) (vacuumed bool, err error)`: reads `PRAGMA freelist_count` and `PRAGMA page_count`; when `freelist < minFree * page_count` returns `false, nil`; else `VACUUM`, then `PRAGMA wal_checkpoint(TRUNCATE)` (its busy result is ignored: the WAL then shrinks at a later checkpoint).
 - `cmd/cmgo/install.go`: `func compactDB(stdout io.Writer) error` runs after `remapKeys` when the DB exists, opens the store with `store.OpenWith(cfg.DBPath, store.Options{BusyTimeout: 2 * time.Second})`, calls `Compact(0.25)`, measures `cmgo.db` + `cmgo.db-wal` sizes before and after, and prints exactly one of:
-  - `cmgo: compacted <path>: <before> MB -> <after> MB` (one decimal), with ` (WAL truncated later)` appended when `walTruncated` is false;
+  - `cmgo: compacted <path>: <before> MB -> <after> MB` (one decimal; sizes are `cmgo.db` plus `cmgo.db-wal`);
   - `cmgo: compaction skipped (<err>); run cmgo install again after closing Claude Code sessions`;
   - nothing, when not sparse.
   It always returns nil (install succeeds).
 
-- [ ] **Step 1: Write the failing tests:**
-  - `TestCompactSparse`: index 200 sources, delete 150 via `PurgeSource`, `Compact(0.25)` returns `vacuumed` true and `walTruncated` true; `cmgo.db` is smaller than before and `cmgo.db-wal` is 0 bytes.
-  - `TestCompactDense`: a fresh DB with a few sources: `Compact(0.25)` returns false, false, nil, and the file is unchanged.
+- [ ] **Step 1: Write the failing tests.** A sparse DB for these tests: index 200 sources of about 4 KB each, `PurgeSource` 150 of them, then run both FTS `optimize` statements (FTS5 deletes alone free almost no pages), checkpoint, and assert the precondition `freelist_count * 4 >= page_count` before calling `Compact`.
+  - `TestCompactSparse`: `Compact(0.25)` returns true; `cmgo.db` is smaller than before and `cmgo.db-wal` is 0 bytes.
+  - `TestCompactDense`: a fresh DB with a few sources: `Compact(0.25)` returns false, nil, and the file is unchanged.
   - `TestCompactBusy` (Review Focus 5): on a sparse DB opened with `OpenWith(path, Options{BusyTimeout: 500 * time.Millisecond})`, two cases: a second connection holds a write transaction, and a second connection holds an open read transaction (`BEGIN`, a `SELECT`, no commit). Each time `Compact` returns an error containing `locked` in under 2 s, and the DB still opens and searches afterwards.
   - `TestCompactKeepsRowids`: on a sparse DB, the `(source_id, rowid)` list of `chunks` and the trigram join count are identical before and after `Compact`.
   - `cmd/cmgo` `TestInstallCompacts`: scratch `HOME`, `CLAUDE_CONFIG_DIR`, `CMGO_DIR` with a sparse DB; `cmgo install` (as the existing install tests run it) prints a line matching `^cmgo: compacted .*: [0-9.]+ MB -> [0-9.]+ MB` and exits 0. With a second connection holding a read transaction it prints the skipped line, exits 0, and returns in under 5 s.
@@ -160,10 +160,10 @@
 
 - [ ] **Step 1: Write** `BenchmarkSearchTrigram` with sub-benchmarks `200x100` and `2x10000`: 20k chunks of distinct generated text (not one repeated line), a pooled search (`Scope: "project"`) for a 3-word query that matches about 1% of chunks, reported per op. Write `BenchmarkReindexSource`: a 20k-chunk DB, re-`Index` one existing label of 100 chunks per op.
 - [ ] **Step 2: Run on base and on the branch** at the same load. Base: `git worktree add <scratch>/base 546283a`, copy the bench file in, `go test ./internal/store -run '^$' -bench 'SearchTrigram|ReindexSource' -benchtime 20x -count 3`, then remove the worktree. Branch: the same command. Record `uptime` before each.
-- [ ] **Step 3: Hook bench.** `go build -o bin/ ./cmd/cmgo ./cmd/cmgo-hook && python3 -I bench/hook-latency.py bin/cmgo-hook` on the branch and on a base build, same load. Report every line; `posttooluse bash compact (20 KB)` must not be slower than base beyond noise (state both p95).
-- [ ] **Step 4: Live copy.** Copy the live DB (Global Constraints). With a scratch `CMGO_DIR` holding the copy as `cmgo.db`, run the branch `bin/cmgo install` with scratch `HOME`/`CLAUDE_CONFIG_DIR` and `PATH=/usr/bin:/bin`. Report: migration time if visible, the compaction line, `cmgo.db` + `-wal` sizes before and after, `PRAGMA integrity_check`, and `cmgo doctor` output.
+- [ ] **Step 3: Hook benches.** `go build -o bin/ ./cmd/cmgo ./cmd/cmgo-hook && python3 -I bench/hook-latency.py bin/cmgo-hook` on the branch and on a base build, same load. Report every line; `posttooluse bash compact (20 KB)` must not be slower than base beyond noise (state both p95). Also `go test ./internal/hookcmd -run '^$' -bench BenchmarkHookPersisted1MiB -benchtime 10x -count 3` on base and branch at the same load: the branch must not be slower beyond noise (PR 4's 1 MiB cap was gated on this path, which Task 1 changes).
+- [ ] **Step 4: Live copy: not done by the implementer.** The reviewer runs the branch `bin/cmgo install` and `cmgo doctor` on a copy of the live DB at checkpoint C and reports migration time, the compaction line, sizes and `integrity_check`.
 - [ ] **Step 5: Docs.** README install section: after `cmgo install`, restart every Claude Code session; mention the one-time compaction line. Check skills for chunk-size text.
 - [ ] **Step 6: Verify** `gofmt -l .` (nothing), `go vet ./...`, `go test ./... -count=1`, `go test -race ./... -count=1` (tail, `grep -c "DATA RACE"` = 0), `go list -deps ./cmd/cmgo-hook | grep -E 'mcpserver|executor|fetch|walk'` (nothing).
 - [ ] **Step 7: Commit** `docs: storage changes; storage benchmarks`.
 
-**Checkpoint C** after Task 6: all evidence from Steps 2-6, and the proposed CLAUDE.md text (Store paragraph: `sources.first_chunk` and the two invariants, daily `optimize`, install `VACUUM`, 1024 B output chunks), each as OLD/NEW pairs where OLD occurs once.
+**Checkpoint C** after Task 6: all evidence from Steps 2, 3, 5 and 6, and the proposed CLAUDE.md text (Store paragraph: `sources.first_chunk` and the two invariants, daily `optimize`, install `VACUUM`, 1024 B output chunks), each as OLD/NEW pairs where OLD occurs once.

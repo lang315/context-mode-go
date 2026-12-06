@@ -82,7 +82,7 @@ On the live copy, after deleting 70% of the chunks, both took 0.09 s together, a
 
 - `VACUUM` writes the whole new file into the WAL, so it is followed by `PRAGMA wal_checkpoint(TRUNCATE)`. Sizes count `cmgo.db` plus `cmgo.db-wal`.
 - The store for this step is opened with `store.OpenWith(path, Options{BusyTimeout: 2 * time.Second})`. Measured: `VACUUM` fails with `database is locked` while another connection holds a read or write transaction, after the busy timeout; the default 30 s would stall install. Idle `serve` processes hold no transaction, so `VACUUM` normally succeeds with sessions open. `VACUUM` keeps FTS rowids (measured), so the invariants of §2.1 hold.
-- On success it prints `cmgo: compacted <path>: <before> -> <after>` with sizes in MB. If the checkpoint reports busy (a session holds a read transaction), the WAL shrinks at a later checkpoint and the line says `(WAL truncated later)`.
+- On success it prints `cmgo: compacted <path>: <before> -> <after>` with sizes in MB. A busy checkpoint is ignored; the WAL then shrinks at a later checkpoint.
 - On any error, for example a busy DB while sessions are open, it prints `cmgo: compaction skipped (<error>); run cmgo install again after closing Claude Code sessions` and install still succeeds.
 - No periodic `VACUUM`: it rewrites the whole file each time.
 
@@ -138,7 +138,7 @@ What is not counted against a query's share is the `## <q>` head (at most 260 B)
 - **Q118.** One best-effort `VACUUM` in `cmgo install`.
 - **Q119.** Migration 9 runs at the first open; older `serve` processes are tolerated until restart.
 - **Q120.** Acceptance as in §7.
-- **Q122.** `VACUUM` at install only when free pages are at least 25% of the file, then `wal_checkpoint(TRUNCATE)`.
+- **Q122, Q126.** `VACUUM` at install only when free pages are at least 25% of the file, then `wal_checkpoint(TRUNCATE)`. Corrected after measuring: an open transaction makes `VACUUM` itself fail, so install opens with a 2 s busy timeout and prints the skipped line; there is no "(WAL truncated later)" line.
 - **Q123.** A trigram hit whose rowid does not match a chunk of the same source is dropped.
 - **Q124.** Known-diff id `chunks:output-1024`, only if a golden changes.
 - **Q125.** CLAUDE.md edit by the reviewer at the end.
