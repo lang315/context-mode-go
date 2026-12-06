@@ -73,15 +73,17 @@ func batchTool(ctx context.Context, d *Deps, rawArgs []byte) (*mcp.CallToolResul
 	blocks, raw := runBatch(ctx, d.Exec, commands)
 
 	var chunks []store.Chunk
-	var heads []string // the head each block's first chunk starts with, or "" for its later chunks
+	var heads []int     // the bytes of each chunk that belong to its block's head
+	var blockEnd []bool // whether each chunk is the last of its block
 	for _, b := range blocks {
-		for i, c := range store.ChunkSpans(b.text, store.ChunkMaxBytes) {
+		remaining := len(b.head) // the head may be longer than a chunk
+		spans := store.ChunkSpans(b.text, store.OutputChunkBytes)
+		for i, c := range spans {
 			chunks = append(chunks, c)
-			if i == 0 {
-				heads = append(heads, b.head)
-			} else {
-				heads = append(heads, "")
-			}
+			n := min(remaining, len(c.Content))
+			heads = append(heads, n)
+			blockEnd = append(blockEnd, i == len(spans)-1)
+			remaining -= n
 		}
 	}
 	res, err := d.Store.IndexSerial(d.key(), "ctx_batch:", chunks)
@@ -95,14 +97,16 @@ func batchTool(ctx context.Context, d *Deps, rawArgs []byte) (*mcp.CallToolResul
 	}
 	// The marker is indexed but not shown (U:batch.ts shown()); a piece drops one
 	// trailing newline, as v2's chunks carry none.
-	shown, rawText := map[int64]string{}, map[int64]string{}
+	shown, rawText := map[int64]span{}, map[int64]span{}
 	for i, c := range stored {
 		text := c.Content
-		if i < len(heads) && heads[i] != "" {
-			text = strings.TrimPrefix(text, heads[i])
+		if i < len(heads) {
+			text = text[heads[i]:]
 		}
-		shown[c.ID] = strings.TrimSuffix(text, "\n")
-		rawText[c.ID] = strings.TrimSuffix(c.Content, "\n")
+		// Only a chunk cut inside a block continues in the next one.
+		cut := !strings.HasSuffix(c.Content, "\n") && !(i < len(blockEnd) && blockEnd[i])
+		shown[c.ID] = span{c.ID, strings.TrimSuffix(text, "\n"), cut}
+		rawText[c.ID] = span{c.ID, strings.TrimSuffix(c.Content, "\n"), cut}
 	}
 
 	last := blocks[len(blocks)-1]
@@ -123,12 +127,12 @@ func batchTool(ctx context.Context, d *Deps, rawArgs []byte) (*mcp.CallToolResul
 		return reply("Search error: "+err.Error(), true), raw
 	}
 
-	var unseen []string
+	var unseen []span
 	unseenBytes := 0
 	for _, c := range stored {
-		if shown[c.ID] != "" && !seen[c.ID] {
+		if shown[c.ID].text != "" && !seen[c.ID] {
 			unseen = append(unseen, rawText[c.ID])
-			unseenBytes += len(rawText[c.ID]) + 1
+			unseenBytes += len(rawText[c.ID].text) + 1
 		}
 	}
 	var lines []string
@@ -141,7 +145,7 @@ func batchTool(ctx context.Context, d *Deps, rawArgs []byte) (*mcp.CallToolResul
 	switch {
 	case len(unseen) == 0:
 	case unseenBytes <= len(footer)+1:
-		lines = append(lines, unseen...)
+		lines = append(lines, joinSpans(unseen))
 	default:
 		lines = append(lines, footer)
 	}
@@ -193,7 +197,7 @@ func runBatch(ctx context.Context, ex *executor.Executor, commands []string) ([]
 // first, else the current session (worktree when the session is unknown,
 // decision 4); whole own chunks, a snippet for another source's hit; a chunk
 // already shown is not repeated.
-func answerQueries(d *Deps, label string, queries []string, share int, own map[int64]string) ([]string, map[int64]bool, error) {
+func answerQueries(d *Deps, label string, queries []string, share int, own map[int64]span) ([]string, map[int64]bool, error) {
 	k := d.key()
 	wide := store.SearchOpts{Project: k.Project, Worktree: k.Worktree, Session: k.Session, Scope: "session", Limit: batchSearchLimit}
 	if k.Session == "" {
@@ -216,35 +220,37 @@ func answerQueries(d *Deps, label string, queries []string, share int, own map[i
 			head = "## query " + strconv.Itoa(qi+1)
 		}
 		used := len(head) + 1
-		var body []string
+		var body []span
 		for _, h := range hits {
 			if seen[h.ChunkID] {
 				continue
 			}
-			text, ok := own[h.ChunkID]
+			sp, ok := own[h.ChunkID]
 			if !ok {
-				text = store.ExtractSnippet(h.Content, q, snippetMaxBytes, h.Highlighted)
+				sp = span{id: h.ChunkID, text: store.ExtractSnippet(h.Content, q, snippetMaxBytes, h.Highlighted)}
 			}
-			if text == "" { // a block with no output: its marker only
+			if sp.text == "" { // a block with no output: its marker only
 				seen[h.ChunkID] = true
 				continue
 			}
-			cost := len(text) + 1
+			cost := len(sp.text) + 1
 			if used+cost > share {
 				continue
 			}
 			seen[h.ChunkID] = true
-			body = append(body, text)
+			body = append(body, sp)
 			used += cost
 		}
+		text := ""
 		switch {
 		case len(hits) == 0:
-			body = append(body, "No hits.")
+			text = "No hits."
 		case len(body) == 0:
-			body = append(body, "No new section.")
+			text = "No new section."
+		default:
+			text = joinSpans(body)
 		}
-		lines = append(lines, head)
-		lines = append(lines, body...)
+		lines = append(lines, head, text)
 	}
 	return lines, seen, nil
 }

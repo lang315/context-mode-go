@@ -23,7 +23,11 @@ func (s *Store) DistinctiveTerms(sourceID int64, maxTerms int) ([]string, error)
 	}
 	maxApp := int(math.Max(3, math.Ceil(float64(total)*0.4)))
 
-	rows, err := s.db.Query("SELECT content FROM chunks WHERE source_id = ? ORDER BY rowid", sourceID)
+	where, args, err := s.sourceChunkWhere(sourceID)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.Query("SELECT content FROM chunks WHERE "+where+" ORDER BY rowid", args...)
 	if err != nil {
 		return nil, err
 	}

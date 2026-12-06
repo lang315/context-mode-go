@@ -38,11 +38,7 @@ func (s *Store) PurgeProject(project string) (sources, sessions, stats int64, er
 		return 0, 0, 0, err
 	}
 	defer tx.Rollback()
-	ids := "SELECT id FROM sources WHERE project = ?"
-	if _, err := tx.Exec("DELETE FROM chunks WHERE source_id IN ("+ids+")", project); err != nil {
-		return 0, 0, 0, err
-	}
-	if _, err := tx.Exec("DELETE FROM chunks_trigram WHERE source_id IN ("+ids+")", project); err != nil {
+	if _, err := deleteSourceChunks(tx, "project = ?", project); err != nil {
 		return 0, 0, 0, err
 	}
 	if sources, err = execCount(tx, "DELETE FROM sources WHERE project = ?", project); err != nil {
@@ -84,12 +80,8 @@ func (s *Store) PurgeSource(project, given string) (int64, error) {
 		return 0, err
 	}
 	defer tx.Rollback()
-	ids := "SELECT id FROM sources WHERE project = ? AND label = ?"
-	chunks, err := execCount(tx, "DELETE FROM chunks WHERE source_id IN ("+ids+")", project, p.Label)
+	chunks, err := deleteSourceChunks(tx, "project = ? AND label = ?", project, p.Label)
 	if err != nil {
-		return 0, err
-	}
-	if _, err := tx.Exec("DELETE FROM chunks_trigram WHERE source_id IN ("+ids+")", project, p.Label); err != nil {
 		return 0, err
 	}
 	sources, err := execCount(tx, "DELETE FROM sources WHERE project = ? AND label = ?", project, p.Label)
