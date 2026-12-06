@@ -100,14 +100,15 @@ The Database line reads `user_version` before it opens the store. When it is hig
 
 `[WARN] Database: <path> schema v<N> is newer than this cmgo (v<M>) — fix: install the newer cmgo again, or restore the backup taken before it`
 
-Otherwise the line is as today.
+Otherwise the line is as today. In the newer-schema case the store is not opened at all, so nothing is written to the newer file; the FTS5 probe is skipped there.
 
 ### 3.2 Integrity (new line after Database)
 
 `PRAGMA integrity_check` on a read-only open (`store.OpenReadOnly`). It takes 1.6 s on the live 122 MB file.
 
 - `[OK] Integrity: ok`
-- `[FAIL] Integrity: <first row of the result> — fix: quit every Claude Code session, then move cmgo.db, cmgo.db-wal and cmgo.db-shm in <dir> aside (or restore a copy from <dir>/backups); cmgo creates a new empty database on next start`
+- `[FAIL] Integrity: <reason> — fix: quit every Claude Code session, then move cmgo.db, cmgo.db-wal and cmgo.db-shm in <dir> aside (or restore a copy from <dir>/backups); cmgo creates a new empty database on next start`
+- `<reason>` is the first row of the result that is not SQLite's `*** in database main ***` header, or the error that reading the next row returns (on a damaged page that is `sqlite3: database disk image is malformed`).
 - If the open fails, the line is skipped (the Database line already fails).
 
 ### 3.3 Index (new line after Integrity)
