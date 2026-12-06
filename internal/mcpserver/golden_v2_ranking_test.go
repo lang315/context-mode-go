@@ -4,8 +4,8 @@ package mcpserver
 // v2.2.7 (PR 6b spec §10). v2-ranking.json is written by tools/golden-gen/gen-v2.mjs
 // (ranking set): each case holds the sources and chunks v2 stored, read back from its
 // DB, the ctx_search arguments, and v2's reply. The test inserts them verbatim, in
-// order, through the store's Index, with a source_text as long as v2's bytes_total,
-// then compares the reply. Allowed differences are `ranking:` rows of
+// order, through the store's Index (v2's bytes_total is the chunk byte sum, which
+// cmgo computes from the chunks), then compares the reply. Allowed differences are `ranking:` rows of
 // V2-KNOWN-DIFFS.md, held in v2RankingKnown.
 
 import (
@@ -94,8 +94,7 @@ func TestGoldenV2Ranking(t *testing.T) {
 				wt = h.Deps.Cfg.Worktree
 			}
 			k := store.Key{Project: h.Deps.Cfg.ProjectKey, Worktree: wt, Session: s.SessionID}
-			// v2's bytes_total is the chunk bytes; the stand-in text only has to be that long.
-			r, err := h.Deps.Store.IndexText(k, s.Label, chunks, strings.Repeat("x", s.BytesTotal))
+			r, err := h.Deps.Store.Index(k, s.Label, chunks)
 			if err != nil {
 				t.Fatalf("%s: %v", c.ID, err)
 			}

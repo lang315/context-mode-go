@@ -11,7 +11,7 @@
 // typescript, installed with --ignore-scripts) linked in; HOME,
 // CLAUDE_CONFIG_DIR, CONTEXT_MODE_DATA_DIR and CLAUDE_PROJECT_DIR in scratch.
 // The script writes src/prompt/_generated.ts into the scratch copy only.
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -23,6 +23,11 @@ if (!up || !out || !["tools", "search", "index", "state", "units", "ranking"].in
   process.exit(2);
 }
 if (set === "units" || set === "ranking") {
+  // The original clone must never be patched: the scratch copy gets the export line, nothing else does.
+  if (up === "/private/tmp/claude-501/-Users-lang-GolandProjects-github-com-lang315-context-mode-go/cff559b8-5989-4128-92c0-af594c0b533c/scratchpad/upstream-v2" || realpathSync(up) === realpathSync("/private/tmp/claude-501/-Users-lang-GolandProjects-github-com-lang315-context-mode-go/cff559b8-5989-4128-92c0-af594c0b533c/scratchpad/upstream-v2")) {
+    console.error("refusing to patch the original v2 clone; pass a scratch copy");
+    process.exit(2);
+  }
   const ftsPath = join(up, "src/core/store/fts.ts");
   const hook = "\nexport const __gen = { toMatch, searchTerms, trigramMatch, typoTerms };\n";
   const orig = readFileSync(ftsPath, "utf8");
