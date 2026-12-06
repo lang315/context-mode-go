@@ -100,7 +100,7 @@ The Database line reads `user_version` before it opens the store. When it is hig
 
 `[WARN] Database: <path> schema v<N> is newer than this cmgo (v<M>) — fix: install the newer cmgo again, or restore the backup taken before it`
 
-Otherwise the line is as today. In the newer-schema case the store is not opened at all, so nothing is written to the newer file; the FTS5 probe is skipped there.
+Otherwise the line is as today. In the newer-schema case the Database check does not call `store.Open`, so it skips the FTS5 probe. The Project keys check still opens the store, which writes nothing there: `migrate` returns early on a newer file.
 
 ### 3.2 Integrity (new line after Database)
 
@@ -144,7 +144,7 @@ Doctor reads the last 64 KiB of `<dir>/hook-errors.log`, not `.1`, and drops a f
 
 ## 4. Hook log cap (Q91)
 
-`logHookError`, before it opens the log: if `<dir>/hook-errors.log` is over 1 MiB (`1 << 20`), rename it to `hook-errors.log.1`, replacing an older `.1`. Best effort: a failed stat or rename is ignored, as the write is. Two hooks that rotate at once lose at most a few lines.
+`logHookError`, before it opens the log: if `<dir>/hook-errors.log` is over 1 MiB (`1 << 20`), rename it to `hook-errors.log.1`, replacing an older `.1`. Best effort: a failed stat or rename is ignored, as the write is. Two hooks that rotate at once can lose lines, and in the worst case the full log: the second rename moves the first hook's new, small log over `.1`. That takes two hook errors in the same moment; it is accepted for an error log.
 
 ## 5. Tests and evidence
 
