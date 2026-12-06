@@ -73,13 +73,16 @@ func batchTool(ctx context.Context, d *Deps, rawArgs []byte) (*mcp.CallToolResul
 	blocks, raw := runBatch(ctx, d.Exec, commands)
 
 	var chunks []store.Chunk
-	var heads []int // the bytes of each chunk that belong to its block's head
+	var heads []int     // the bytes of each chunk that belong to its block's head
+	var blockEnd []bool // whether each chunk is the last of its block
 	for _, b := range blocks {
 		remaining := len(b.head) // the head may be longer than a chunk
-		for _, c := range store.ChunkSpans(b.text, store.OutputChunkBytes) {
+		spans := store.ChunkSpans(b.text, store.OutputChunkBytes)
+		for i, c := range spans {
 			chunks = append(chunks, c)
 			n := min(remaining, len(c.Content))
 			heads = append(heads, n)
+			blockEnd = append(blockEnd, i == len(spans)-1)
 			remaining -= n
 		}
 	}
@@ -100,7 +103,8 @@ func batchTool(ctx context.Context, d *Deps, rawArgs []byte) (*mcp.CallToolResul
 		if i < len(heads) {
 			text = text[heads[i]:]
 		}
-		cut := !strings.HasSuffix(c.Content, "\n")
+		// Only a chunk cut inside a block continues in the next one.
+		cut := !strings.HasSuffix(c.Content, "\n") && !(i < len(blockEnd) && blockEnd[i])
 		shown[c.ID] = span{c.ID, strings.TrimSuffix(text, "\n"), cut}
 		rawText[c.ID] = span{c.ID, strings.TrimSuffix(c.Content, "\n"), cut}
 	}

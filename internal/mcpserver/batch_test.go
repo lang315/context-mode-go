@@ -196,3 +196,20 @@ func TestBatchLongHeadHidden(t *testing.T) {
 		t.Fatalf("got %q (isError %v)", got, isErr)
 	}
 }
+
+// A block whose output has no trailing newline does not run into the next
+// block: only a chunk cut inside a block's line glues to its successor.
+func TestBatchBlocksStaySeparate(t *testing.T) {
+	// Both queries miss, so the unseen raw text is appended.
+	h := newHarness(t, nil)
+	got, isErr := h.call("ctx_batch", batchCall([]string{"printf abc", "echo def"}, []string{"zzz-none"}))
+	if isErr || !strings.Contains(got, "\nabc\n") && !strings.HasSuffix(got, "\nabc") || strings.Contains(got, "abcdef") {
+		t.Fatalf("unseen: got %q (isError %v)", got, isErr)
+	}
+	// One query matches both blocks' chunks: they share a section.
+	h = newHarness(t, nil)
+	got, isErr = h.call("ctx_batch", batchCall([]string{"printf 'wordx abc'", "echo wordx def"}, []string{"wordx"}))
+	if isErr || strings.Contains(got, "abcdef") || strings.Contains(got, "abcwordx") || !strings.Contains(got, "wordx abc\n") && !strings.Contains(got, "\nwordx abc") {
+		t.Fatalf("section: got %q (isError %v)", got, isErr)
+	}
+}
