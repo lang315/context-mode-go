@@ -25,12 +25,15 @@ type ToolStat struct {
 // stats_totals row, the running lifetime sums the statusline reads, is
 // updated in that transaction too.
 func (s *Store) AddToolStat(serverID string, ccPID int, project, startedAt, tool string, returned, kept int64) error {
-	return s.AddToolStatExec(serverID, ccPID, project, startedAt, tool, returned, kept, 0)
+	return s.AddToolStatExec(serverID, ccPID, project, startedAt, tool, returned, kept, 0, "")
 }
 
 // AddToolStatExec is AddToolStat for a call that may not be measurable:
-// unmeasured (0 or 1) is added to the row's unmeasured_calls.
-func (s *Store) AddToolStatExec(serverID string, ccPID int, project, startedAt, tool string, returned, kept, unmeasured int64) error {
+// unmeasured (0 or 1) is added to the row's unmeasured_calls. A non-empty
+// callID, the call's Claude Code tool use id, also writes its tool_calls row
+// with the same window and numbers (PR 5 spec §2.3); OR IGNORE: a repeated
+// id counts once there.
+func (s *Store) AddToolStatExec(serverID string, ccPID int, project, startedAt, tool string, returned, kept, unmeasured int64, callID string) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -50,6 +53,13 @@ ON CONFLICT(server_id, tool, window) DO UPDATE SET calls = calls + 1,
 ON CONFLICT(project) DO UPDATE SET calls = calls + 1, bytes_returned = bytes_returned + ?2, bytes_kept = bytes_kept + ?3`,
 		project, returned, kept, startedAt); err != nil {
 		return err
+	}
+	if callID != "" {
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO tool_calls(call_id, server_id, cc_pid, started_at, window, project, tool, returned, kept)
+VALUES(?1, ?4, ?2, ?5, CASE WHEN ?2 = 0 THEN '' ELSE COALESCE((`+newestSession+`), '') END, ?3, ?6, ?7, ?8)`,
+			callID, ccPID, project, serverID, startedAt, tool, returned, kept); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }
@@ -132,8 +142,13 @@ func linkLate(tx *sql.Tx, sessionID, project string, cc int, ccStart time.Time) 
 		return nil
 	}
 	// started_at has whole seconds, so ccStart is cut to the second as well.
-	_, err := tx.Exec("UPDATE tool_stats SET window = ? WHERE cc_pid = ? AND project = ? AND window = '' AND started_at >= ?",
-		sessionID, cc, project, ccStart.UTC().Format(sqliteTime))
+	start := ccStart.UTC().Format(sqliteTime)
+	if _, err := tx.Exec("UPDATE tool_stats SET window = ? WHERE cc_pid = ? AND project = ? AND window = '' AND started_at >= ?",
+		sessionID, cc, project, start); err != nil {
+		return err
+	}
+	_, err := tx.Exec("UPDATE tool_calls SET window = ? WHERE cc_pid = ? AND project = ? AND window = '' AND started_at >= ?",
+		sessionID, cc, project, start)
 	return err
 }
 
@@ -149,9 +164,10 @@ type StatsQuery struct {
 type StatsSnapshot struct {
 	SessionID     string
 	SessionLinked bool
-	SessionStart  string     // 'YYYY-MM-DD HH:MM:SS' UTC; "" when not linked
-	Tools         []ToolStat // linked session's rows, else this server's rows; by tool name
-	Raw           int64      // bytes processed: Kept + Returned over the Tools that have a raw size
+	SessionStart  string      // 'YYYY-MM-DD HH:MM:SS' UTC; "" when not linked
+	Tools         []ToolStat  // linked session's rows, else this server's rows; by tool name
+	Agents        []AgentStat // linked session's subagent rows (PR 5 spec §2.5); nil when not linked
+	Raw           int64       // bytes processed: Kept + Returned over the Tools that have a raw size
 	// Redirects and RedirectBytes are the linked session's "redirect" events:
 	// their count and SUM(bytes_avoided).
 	Redirects, RedirectBytes int64 // read-redirected tips are not redirects: the Read still runs
@@ -236,6 +252,9 @@ WHERE session_id = ? AND category = 'redirect' AND type <> 'read-redirected'`, s
 			return st, err
 		}
 		if st.Categories, st.Events, err = s.categories(st.SessionID); err != nil {
+			return st, err
+		}
+		if st.Agents, err = s.SessionAgents(st.SessionID); err != nil {
 			return st, err
 		}
 	}

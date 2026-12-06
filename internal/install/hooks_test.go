@@ -32,6 +32,8 @@ func TestHookEvents(t *testing.T) {
 		{"SessionStart", "sessionstart", ""},
 		{"Stop", "stop", ""},
 		{"PreCompact", "precompact", ""},
+		{"PostToolUse", "posttooluse", "mcp__cmgo__.*"},
+		{"PostToolUseFailure", "posttoolusefailure", "mcp__cmgo__.*"},
 	}
 	if len(HookEvents) != len(want) {
 		t.Fatalf("len %d", len(HookEvents))
@@ -97,8 +99,7 @@ func TestAddHooksEmpty(t *testing.T) {
 	}
 	got := string(encodeJSON(root))
 	for _, he := range HookEvents {
-		want := `"` + he.Event + `": [
-      {
+		want := `{
         "matcher": "` + he.Matcher + `",
         "hooks": [
           {
@@ -106,8 +107,7 @@ func TestAddHooksEmpty(t *testing.T) {
             "command": "/opt/cmgo/bin/cmgo-hook ` + he.Arg + `"
           }
         ]
-      }
-    ]`
+      }`
 		if !strings.Contains(got, want) {
 			t.Fatalf("missing %s entry in\n%s", he.Event, got)
 		}

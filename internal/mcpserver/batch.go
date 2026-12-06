@@ -43,7 +43,7 @@ func registerBatch(s *mcp.Server, d *Deps) {
 		InputSchema: batchSpec.inputSchema(),
 	}, func(ctx context.Context, req *mcp.CallToolRequest) (res *mcp.CallToolResult, _ error) {
 		var raw int64
-		defer func() { d.Stats.Record(d, "ctx_batch", raw, res) }()
+		defer func() { d.Stats.Record(d, "ctx_batch", callID(req), raw, res) }()
 		res, raw = batchTool(ctx, d, req.Params.Arguments)
 		return res, nil
 	})

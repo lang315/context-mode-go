@@ -37,6 +37,7 @@ type StatsRecorder struct {
 type statJob struct {
 	st             *store.Store
 	project, tool  string
+	callID         string // Claude Code's tool use id, "" when the call had none
 	returned, kept int64
 	unmeasured     int64 // 1 for a ctx_execute run that could not be measured
 	flush          chan struct{}
@@ -53,7 +54,7 @@ func (r *StatsRecorder) start() {
 				close(j.flush)
 				continue
 			}
-			_ = j.st.AddToolStatExec(r.ServerID, r.CCPID, j.project, r.StartedAt, j.tool, j.returned, j.kept, j.unmeasured)
+			_ = j.st.AddToolStatExec(r.ServerID, r.CCPID, j.project, r.StartedAt, j.tool, j.returned, j.kept, j.unmeasured, j.callID)
 		}
 	}()
 }
@@ -69,13 +70,13 @@ const MaxKeptPerCall = 30000
 // where raw is what the tool produced or read. A nil recorder records
 // nothing, a full queue or a closed recorder drops the call, and a failed
 // write is dropped too: stats never fail or slow a tool.
-func (r *StatsRecorder) Record(d *Deps, tool string, raw int64, res *mcp.CallToolResult) {
-	r.RecordExec(d, tool, raw, res, false)
+func (r *StatsRecorder) Record(d *Deps, tool, callID string, raw int64, res *mcp.CallToolResult) {
+	r.RecordExec(d, tool, callID, raw, res, false)
 }
 
 // RecordExec is Record for a call that ran code: unmeasured says the executor
 // could not count what the code read, so its kept bytes are unknown (not zero).
-func (r *StatsRecorder) RecordExec(d *Deps, tool string, raw int64, res *mcp.CallToolResult, unmeasured bool) {
+func (r *StatsRecorder) RecordExec(d *Deps, tool, callID string, raw int64, res *mcp.CallToolResult, unmeasured bool) {
 	if r == nil || res == nil || res.InputRequests != nil { // the first round of a two-round call counts with the second
 		return
 	}
@@ -85,7 +86,7 @@ func (r *StatsRecorder) RecordExec(d *Deps, tool string, raw int64, res *mcp.Cal
 			returned += int64(len(tc.Text))
 		}
 	}
-	job := statJob{st: d.Store, project: d.Cfg.ProjectKey, tool: tool, returned: returned, kept: min(max(0, raw-returned), MaxKeptPerCall)}
+	job := statJob{st: d.Store, project: d.Cfg.ProjectKey, tool: tool, callID: callID, returned: returned, kept: min(max(0, raw-returned), MaxKeptPerCall)}
 	if unmeasured {
 		job.unmeasured = 1
 	}
@@ -101,6 +102,16 @@ func (r *StatsRecorder) RecordExec(d *Deps, tool string, raw int64, res *mcp.Cal
 	case r.ch <- job:
 	default: // full: drop
 	}
+}
+
+// callID is the call's Claude Code tool use id, _meta["claudecode/toolUseId"]
+// (PR 5 spec §2.3), or "" when it is missing or not a string.
+func callID(req *mcp.CallToolRequest) string {
+	if req == nil || req.Params == nil {
+		return ""
+	}
+	id, _ := req.Params.Meta["claudecode/toolUseId"].(string)
+	return id
 }
 
 // Flush waits until every record queued before the call is written, or

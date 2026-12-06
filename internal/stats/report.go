@@ -15,6 +15,12 @@ type ToolRow struct {
 	Unmeasured            int64 // calls whose kept bytes could not be counted
 }
 
+// AgentRow is one subagent type's calls this session (PR 5 spec §2.5).
+type AgentRow struct {
+	Name                  string
+	Calls, Kept, Returned int64
+}
+
 // Category is a session-memory event category and its event count.
 type Category struct {
 	Name  string
@@ -26,8 +32,9 @@ type Report struct {
 	Version       string
 	Now           time.Time
 	SessionLinked bool
-	SessionStart  time.Time // duration = Now - SessionStart
-	Tools         []ToolRow // this session's server rows
+	SessionStart  time.Time  // duration = Now - SessionStart
+	Tools         []ToolRow  // this session's server rows
+	Agents        []AgentRow // subagent rows; Format derives the main session row
 	// Raw is the bytes processed this session: the sum of Kept + Returned
 	// over the rows of tools that have a raw definition (spec §1.3:
 	// ctx_execute, ctx_batch, ctx_index, bash-compact).
@@ -77,6 +84,9 @@ func Format(r Report) string {
 		}
 		b.WriteString("\n")
 	}
+	if len(r.Agents) > 0 {
+		writeAgents(&b, r.Agents, calls, kept, returned)
+	}
 	if r.SessionLinked {
 		fmt.Fprintf(&b, "\nSession memory  ·  %d events  ·  %d compactions\n", r.Events, r.Compactions)
 		cats := slices.Clone(r.Categories)
@@ -103,4 +113,29 @@ func Format(r Report) string {
 	}
 	b.WriteString("\n\ncmgo " + r.Version)
 	return b.String()
+}
+
+// agentNameMax is the widest agent name the row format keeps.
+const agentNameMax = 22
+
+// writeAgents writes the By agent block: the main session, which is the
+// session's totals minus the subagent rows (each clamped at 0: rows of an old
+// binary can make it negative), then subagent types by calls, then name.
+func writeAgents(b *strings.Builder, agents []AgentRow, calls, kept, returned int64) {
+	agents = slices.Clone(agents)
+	slices.SortFunc(agents, func(a, b AgentRow) int {
+		return cmp.Or(cmp.Compare(b.Calls, a.Calls), strings.Compare(a.Name, b.Name))
+	})
+	for _, a := range agents {
+		calls, kept, returned = calls-a.Calls, kept-a.Kept, returned-a.Returned
+	}
+	b.WriteString("\nBy agent\n")
+	mainRow := AgentRow{"main session", max(calls, 0), max(kept, 0), max(returned, 0)}
+	for _, a := range append([]AgentRow{mainRow}, agents...) {
+		name := a.Name
+		if r := []rune(name); len(r) > agentNameMax {
+			name = string(r[:agentNameMax-1]) + "…"
+		}
+		fmt.Fprintf(b, "  %-22s %4d calls  %9s kept  %9s returned\n", name, a.Calls, KB(a.Kept), KB(a.Returned))
+	}
 }

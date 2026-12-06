@@ -55,6 +55,12 @@ func (s *Store) PurgeProject(project string) (sources, sessions, stats int64, er
 	if sessions, err = execCount(tx, "DELETE FROM session_meta WHERE project = ?", project); err != nil {
 		return 0, 0, 0, err
 	}
+	if _, err := tx.Exec("DELETE FROM call_agents WHERE call_id IN (SELECT call_id FROM tool_calls WHERE project = ?)", project); err != nil {
+		return 0, 0, 0, err
+	}
+	if _, err := tx.Exec("DELETE FROM tool_calls WHERE project = ?", project); err != nil {
+		return 0, 0, 0, err
+	}
 	if stats, err = execCount(tx, "DELETE FROM tool_stats WHERE project = ?", project); err != nil {
 		return 0, 0, 0, err
 	}

@@ -2,7 +2,7 @@
 name: ctx-stats
 description: |
   Show how much context cmgo kept out of the context window: this session,
-  per tool, session memory, this project and lifetime. Read-only.
+  per tool and by agent, session memory, this project and lifetime. Read-only.
   Trigger: /ctx-stats, "ctx stats", or a question about context savings.
 user-invocable: true
 ---

@@ -33,8 +33,12 @@ func checkStorage(dir string) string {
 }
 
 // checkDatabase opens the store as serve does (migrations included), reads
-// its schema version and runs the TS FTS5 probe.
+// its schema version and runs the TS FTS5 probe. A file of a newer cmgo is
+// reported without that open (PR 5 spec §3.1).
 func checkDatabase(path string) string {
+	if line := newerSchema(path); line != "" {
+		return line
+	}
 	st, err := store.Open(path)
 	if err != nil {
 		return "[FAIL] Database: " + err.Error()
