@@ -1,6 +1,6 @@
 # cmgo upstream sync PR 6b: v2 ranking, snippets and reply shaping
 
-Date: 2026-12-06. Branch `upstream-v2-ranking`, stacked on `upstream-v2-storage` (PR 6a, #27). Decisions Q112-Q115 and Q131-Q140 (§13).
+Date: 2026-12-06. Branch `upstream-v2-ranking`, stacked on `upstream-v2-storage` (PR 6a, #27). Decisions Q112-Q115 and Q131-Q144 (§13).
 
 Facts:
 - `docs/superpowers/research/2026-12-04-upstream-v2/pr6-facts-upstream.md` (v2 pipeline, cited as F6 §n)
@@ -215,3 +215,7 @@ Label display (handles, long labels) is unchanged from 2b.
 - **Q138.** Small-source cap with `bytes_total` computed at search time.
 - **Q139.** Replay gate as in §11.
 - **Q140.** TS goldens `search.json`, `snippets.json` and `sanitize.json` removed.
+- **Q141.** Migration 10 empties `vocabulary` and keeps the table for older binaries (corrects Q135's drop).
+- **Q142.** `chunks.json` title changes are `KNOWN-DIFFS.md` rows (`chunks:title-empty`), not hand edits.
+- **Q143.** `chunks_vocab` is shared across projects; known diff `ranking:vocab-shared`.
+- **Q144.** The `ctx_execute` preview builds its terms with §2 (prefix, v2 stopwords), joined by OR.
