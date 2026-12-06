@@ -138,7 +138,7 @@ What is not counted against a query's share is the `## <q>` head (at most 260 B)
 - **Q118.** One best-effort `VACUUM` in `cmgo install`.
 - **Q119.** Migration 9 runs at the first open; older `serve` processes are tolerated until restart.
 - **Q120.** Acceptance as in §7.
-- **Q122, Q126.** `VACUUM` at install only when free pages are at least 25% of the file, then `wal_checkpoint(TRUNCATE)`. Corrected after measuring: an open transaction makes `VACUUM` itself fail, so install opens with a 2 s busy timeout and prints the skipped line; there is no "(WAL truncated later)" line.
+- **Q122, Q126.** `VACUUM` at install only when free pages are at least 25% of the file, then `wal_checkpoint(TRUNCATE)`. Install opens with a 2 s busy timeout and prints the skipped line when `VACUUM` fails; only a held write lock makes it fail (§4). A read transaction makes the checkpoint busy instead.
 - **Q123.** A trigram hit whose rowid does not match a chunk of the same source is dropped.
 - **Q124.** Known-diff id `chunks:output-1024`, only if a golden changes.
 - **Q125.** CLAUDE.md edit by the reviewer at the end.
