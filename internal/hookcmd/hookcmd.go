@@ -231,6 +231,9 @@ func preToolUse(h *hookCtx) error {
 // original; its error is returned with the events' error, to be logged.
 func postToolUse(h *hookCtx) error {
 	tool, _ := h.in.String("tool_name")
+	if handled, err := recordCallAgent(h, tool); handled {
+		return err
+	}
 	input, _ := h.in.Object("tool_input")
 	resp, _ := h.in.Get("tool_response") // nil when absent
 	cerr := compactBash(h, tool, input)
@@ -318,6 +321,9 @@ func compactBash(h *hookCtx, tool string, input *hookio.Object) error {
 
 func postToolUseFailure(h *hookCtx) error {
 	tool, _ := h.in.String("tool_name")
+	if handled, err := recordCallAgent(h, tool); handled {
+		return err
+	}
 	return h.insertEvents("PostToolUseFailure", capture.PostToolUseFailure(tool, h.in))
 }
 

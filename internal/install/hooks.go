@@ -9,8 +9,13 @@ import (
 
 const postMatcher = "Bash|Read|Write|Edit|NotebookEdit|Glob|Grep|TodoWrite|TaskCreate|TaskUpdate|EnterPlanMode|ExitPlanMode|Skill|Agent|AskUserQuestion|EnterWorktree"
 
+// CallAgentMatcher is the matcher of the PostToolUse and PostToolUseFailure
+// entries that record which subagent made a ctx_* call (PR 5 spec §2.4).
+const CallAgentMatcher = "mcp__cmgo__.*"
+
 // HookEvents lists (settings event name, cmgo hook arg, matcher) in hooks
-// spec §3.5 order, then PreCompact (session memory spec §1).
+// spec §3.5 order, then PreCompact (session memory spec §1), then the
+// CallAgentMatcher entries, separate so the pipe lists keep their exact names.
 var HookEvents = []struct{ Event, Arg, Matcher string }{
 	{"PreToolUse", "pretooluse", "Bash|WebFetch|Agent"},
 	{"PostToolUse", "posttooluse", postMatcher},
@@ -19,6 +24,8 @@ var HookEvents = []struct{ Event, Arg, Matcher string }{
 	{"SessionStart", "sessionstart", ""},
 	{"Stop", "stop", ""},
 	{"PreCompact", "precompact", ""},
+	{"PostToolUse", "posttooluse", CallAgentMatcher},
+	{"PostToolUseFailure", "posttoolusefailure", CallAgentMatcher},
 }
 
 // hookCommand quotes the hook binary for sh -c, which Claude Code runs it

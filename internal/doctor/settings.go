@@ -62,7 +62,12 @@ func checkHooks(path string, st install.Status, err error) string {
 		return fmt.Sprintf("[FAIL] Hooks: could not read %s — %v", path, err)
 	}
 	var missing []string
+	n := 0
 	for _, he := range install.HookEvents {
+		if he.Matcher == install.CallAgentMatcher { // a second entry of an event counted already
+			continue
+		}
+		n++
 		if !slices.Contains(st.Events, he.Event) {
 			missing = append(missing, he.Event)
 		}
@@ -70,7 +75,6 @@ func checkHooks(path string, st install.Status, err error) string {
 	if len(missing) > 0 {
 		return "[WARN] Hooks: missing " + strings.Join(missing, ", ") + " — fix: cmgo install"
 	}
-	n := len(install.HookEvents)
 	return fmt.Sprintf("[OK] Hooks: %d/%d events registered in %s", n, n, path)
 }
 

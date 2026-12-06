@@ -5,11 +5,14 @@ import "strings"
 // Status is the cmgo state Install writes to settings.json, read back with
 // Install's own command detection (cmgo doctor).
 type Status struct {
-	Events        []string // HookEvents events holding a cmgo command for their own arg, in HookEvents order
-	HookBinary    string   // the binary of the first such command; "" when none
-	StatusLine    string   // statusLine.command; "" when not set
-	OwnStatusLine bool     // StatusLine runs cmgo-hook statusline
-	TSPlugins     []string // enabled context-mode@ plugin keys
+	Events []string // HookEvents events holding a cmgo command for their own arg, in HookEvents order, once each
+	// CallAgentEvents are the events holding a cmgo command for their own arg
+	// under CallAgentMatcher; Events counts only entries under other matchers.
+	CallAgentEvents []string
+	HookBinary      string   // the binary of the first such command; "" when none
+	StatusLine      string   // statusLine.command; "" when not set
+	OwnStatusLine   bool     // StatusLine runs cmgo-hook statusline
+	TSPlugins       []string // enabled context-mode@ plugin keys
 }
 
 // Inspect reads settingsPath. A missing or blank file is an empty Status; a
@@ -23,8 +26,13 @@ func Inspect(settingsPath string) (Status, error) {
 	hv, _ := s.root.get("hooks")
 	hooks, _ := hv.(*object)
 	for _, he := range HookEvents {
-		if bin, ok := ownBinary(hooks, he.Event, he.Arg); ok {
-			st.Events = append(st.Events, he.Event)
+		callAgent := he.Matcher == CallAgentMatcher
+		if bin, ok := ownBinary(hooks, he.Event, he.Arg, callAgent); ok {
+			if callAgent {
+				st.CallAgentEvents = append(st.CallAgentEvents, he.Event)
+			} else {
+				st.Events = append(st.Events, he.Event)
+			}
 			if st.HookBinary == "" {
 				st.HookBinary = bin
 			}
@@ -48,8 +56,10 @@ func Inspect(settingsPath string) (Status, error) {
 }
 
 // ownBinary finds a cmgo command for arg under hooks[event] and returns its
-// binary. Values of an unexpected shape are skipped, as stripHooks does.
-func ownBinary(hooks *object, event, arg string) (string, bool) {
+// binary, looking only at entries whose matcher is CallAgentMatcher when
+// callAgent is set, else only at the others. Values of an unexpected shape
+// are skipped, as stripHooks does.
+func ownBinary(hooks *object, event, arg string, callAgent bool) (string, bool) {
 	if hooks == nil {
 		return "", false
 	}
@@ -57,6 +67,9 @@ func ownBinary(hooks *object, event, arg string) (string, bool) {
 	for _, e := range entries {
 		eo, ok := e.(*object)
 		if !ok {
+			continue
+		}
+		if m, _ := eo.vals["matcher"].(string); (m == CallAgentMatcher) != callAgent {
 			continue
 		}
 		inner, _ := eo.vals["hooks"].([]any)
