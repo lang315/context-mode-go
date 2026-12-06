@@ -65,12 +65,11 @@ The migration only adds tables, so older binaries keep working on a v8 file.
 
 ### 2.4 Hook side
 
-- `install.HookEvents` gets a second PostToolUse row: event `PostToolUse`, arg `posttooluse`, matcher `mcp__cmgo__.*`. It is a separate matcher entry, so the existing pipe list keeps its exact-name meaning. `cmgo install` writes it; `uninstall` removes it with the others.
-- In `postToolUse`, a tool whose name starts with `routing.ToolPrefix` takes its own branch and returns: no capture events, no compaction.
+- `install.HookEvents` gets two rows: event `PostToolUse`, arg `posttooluse`, and event `PostToolUseFailure`, arg `posttoolusefailure`, both with matcher `mcp__cmgo__.*`. A ctx_* call that returns `isError` fires PostToolUseFailure (spike §8), and cmgo records stats for error results too. They are separate matcher entries, so the existing pipe list keeps its exact-name meaning. `cmgo install` writes them; `uninstall` removes them with the others.
+- In `postToolUse` and `postToolUseFailure`, a tool whose name starts with `routing.ToolPrefix` takes its own branch and returns: no capture events, no compaction.
   - `agent_id` is a non-empty string and `tool_use_id` is a non-empty string: open the store (hook busy timeout) and run `INSERT OR IGNORE INTO call_agents (call_id, agent_type) VALUES (?, ?)`, with `agent_type` when it is a non-empty string, else `subagent`. A busy DB drops the row, as other hook writes do.
   - Otherwise (the main session, an `--agent` session with `agent_type` only): return without opening the store.
-- The `mcp__cmgo__.*` matcher goes on PostToolUse only. Whether a ctx_* call that returns `isError` fires PostToolUse or PostToolUseFailure is settled by the spike in §8; if it is PostToolUseFailure, that event gets the same entry and branch.
-- `install.Status` records the PostToolUse entries by matcher, so doctor (§3.4) can tell the two apart. Doctor counts distinct events, which stays 7.
+- `install.Status` records the PostToolUse and PostToolUseFailure entries by matcher, so doctor (§3.4) can tell the two apart. Doctor counts distinct events, which stays 7.
 - The hook does not depend on the server's row: `call_agents` is joined at read time, so the order of the two writes does not matter. The server writes through a queue, so it can land after the hook.
 
 ### 2.5 Report
@@ -119,7 +118,7 @@ Otherwise the line is as today.
 
 ### 3.4 Hooks: the subagent entry
 
-The Hooks line also requires a PostToolUse entry with matcher `mcp__cmgo__.*` and a cmgo command. Missing: `[WARN] Hooks: PostToolUse mcp__cmgo__.* entry missing — fix: cmgo install`. The OK text keeps its form and counts events (7).
+The Hooks line also requires a PostToolUse and a PostToolUseFailure entry with matcher `mcp__cmgo__.*` and a cmgo command. Missing: `[WARN] Hooks: <events> mcp__cmgo__.* entry missing — fix: cmgo install`, where `<events>` names the missing ones. The OK text keeps its form and counts events (7).
 
 ### 3.5 Hook round trip (new line after Hook binary)
 
@@ -150,7 +149,7 @@ Doctor reads the last 64 KiB of `<dir>/hook-errors.log`, not `.1`, and drops a f
 
 - Store: migration 8 on a v7 file keeps every row. `AddToolStatExec` with an id writes one `tool_calls` row, and twice with the same id still one. With no id it writes none. Cleanup drops rows older than 7 days and keeps newer ones.
 - Server: a handler call with `_meta["claudecode/toolUseId"]` produces a `tool_calls` row with that id. A call without `_meta` produces none.
-- Hook: `mcp__cmgo__ctx_search` with `agent_id`/`agent_type` writes one `call_agents` row. With no `agent_type` the row says `subagent`. Without `agent_id` the DB file is not created (CMGO_DIR in scratch). No capture event is written for these tools.
+- Hook: `mcp__cmgo__ctx_search` with `agent_id`/`agent_type` writes one `call_agents` row, through `posttooluse` and through `posttoolusefailure`. With no `agent_type` the row says `subagent`. Without `agent_id` the DB file is not created (CMGO_DIR in scratch). No capture event is written for these tools.
 - Report: a session with main and subagent calls renders the block exactly. With no subagent calls it renders none. Also pinned: the name cut, and the order.
 - Doctor: each new line in each state. Integrity uses a corrupted scratch file. The round trip uses a fake hook binary that exits 1, prints junk, or sleeps. Hook errors uses lines inside and outside 24 h and a missing file. The newer schema uses a file with a high `user_version`.
 - Log cap: a log over 1 MiB is renamed before the write. The new line lands in a fresh file.
@@ -173,6 +172,8 @@ Migration 8 runs at the first store open of the new binary and only adds tables.
 
 ## 8. Spike before the plan
 
+Done on 2026-12-06 (`pr5-spike.md`). The ids are byte-equal, the subagent hook input has `agent_id` and `agent_type`, the `mcp__x__.*` matcher matches, and an `isError` result fires PostToolUseFailure. §2.4 is updated for the last point. The original plan follows.
+
 The id join rests on a bundle scan, and one bundle path remaps tool use ids (`EN`: a per-context map lookup that falls back to the id itself). Before the plan, one real `claude -p` run checks the facts. It needs the owner's OK, and runs in a scratch project with `--setting-sources project` and scratch `--settings`, so the live cmgo hooks stay out. The setup is a scratch stdio MCP server that logs `params._meta` of each `tools/call`, plus scratch PostToolUse and PostToolUseFailure hooks on `mcp__spike__.*` that log their input. The prompt has a subagent call the tool twice, once returning a normal result and once returning `isError: true`. The run records:
 
 1. Whether `_meta["claudecode/toolUseId"]` and the hook's `tool_use_id` are byte-equal.
@@ -192,6 +193,7 @@ The results go into `pr5-spike.md` and settle §2.4.
 - **Q91.** `hook-errors.log` rotates to `.1` at 1 MiB.
 - **Q92.** `tool_calls` and `call_agents` tables, 7-day retention, By agent for this session only.
 - **Q93.** By agent block in cmgo's tool row format, main session first.
+- **Q98.** Spike run (done, §8). **Q99.** The `CLAUDE.md` edit is approved, applied by the reviewer.
 - **Q94.** The hook's `mcp__cmgo__` branch writes only the agent row and opens no DB for a main-session call.
 - **Q95.** Integrity line texts, report only.
 - **Q96.** Hook round trip: 3 runs in a temp `CMGO_DIR`, FAIL on exit or junk output, WARN over 50 ms.
