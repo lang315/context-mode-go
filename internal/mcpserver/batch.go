@@ -75,7 +75,7 @@ func batchTool(ctx context.Context, d *Deps, rawArgs []byte) (*mcp.CallToolResul
 	var chunks []store.Chunk
 	var heads []string // the head each block's first chunk starts with, or "" for its later chunks
 	for _, b := range blocks {
-		for i, c := range store.ChunkSpans(b.text, store.ChunkMaxBytes) {
+		for i, c := range store.ChunkSpans(b.text, store.OutputChunkBytes) {
 			chunks = append(chunks, c)
 			if i == 0 {
 				heads = append(heads, b.head)

@@ -157,9 +157,8 @@ func TestExecuteLarge(t *testing.T) {
 	}
 }
 
-// With 4096-byte chunks and a 4096-byte preview only a partial chunk fits, so
-// the needle sits in the last one (v2 behaves the same: a full chunk never
-// fits the preview).
+// A needle in the small last chunk shows in the preview. (Output is chunked at
+// 1024 B since PR 6a, so full chunks fit the preview too.)
 func TestExecuteIntent(t *testing.T) {
 	h := newHarness(t, nil)
 	// 22-byte lines: five 4092-byte chunks, then a small last chunk with the needle.
@@ -227,4 +226,34 @@ func TestPickChunks(t *testing.T) {
 	if text, skipped := pickChunks(cs, nil, 100); text != "aaaa\nbb\ncccccc" || skipped {
 		t.Errorf("all: got %q, %v", text, skipped)
 	}
+}
+
+// A 50 KB output with an intent previews whole 1024 B chunks that match it:
+// with 4096 B chunks every chunk is over the preview budget and none shows.
+func TestExecutePreviewShowsChunks(t *testing.T) {
+	h := newHarness(t, nil)
+	got, isErr := h.call("ctx_execute", args("language", "shell", "code", `seq -f "row%06g" 1 5000`, "intent", "row000500 row002500 row004500"))
+	t.Logf("reply (%d B):\n%s", len(got), firstLines(got, 20))
+	if isErr || !strings.HasPrefix(got, "exit 0 · 50000 B\n") {
+		t.Fatalf("head: %.80q (isError %v)", got, isErr)
+	}
+	for _, line := range []string{"row000500", "row002500", "row004500"} {
+		if !strings.Contains(got, "\n"+line+"\n") {
+			t.Errorf("%s not in the preview", line)
+		}
+	}
+	if !strings.HasSuffix(got, "})") || !strings.Contains(got, "\nctx_search({queries:[") {
+		t.Errorf("reply does not end with the more line: %q", got[max(0, len(got)-120):])
+	}
+	if len(got) > 4096 {
+		t.Errorf("reply is %d bytes", len(got))
+	}
+}
+
+func firstLines(s string, n int) string {
+	lines := strings.SplitN(s, "\n", n+1)
+	if len(lines) > n {
+		lines = lines[:n]
+	}
+	return strings.Join(lines, "\n")
 }

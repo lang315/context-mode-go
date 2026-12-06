@@ -156,3 +156,26 @@ func TestBatchStrict(t *testing.T) {
 		t.Fatalf("got %q (isError %v)", got, isErr)
 	}
 }
+
+// Five queries each show their own chunk of the batch output: with 4096 B
+// chunks a query's share (about 3,200 B) is under one chunk and every
+// section is "No new section.".
+func TestBatchFiveQueriesShowOwnOutput(t *testing.T) {
+	h := newHarness(t, nil)
+	words := []string{"alpha", "bravo", "charlie", "delta", "foxtrot"}
+	code := `for w in alpha bravo charlie delta foxtrot; do seq -f "filler-%05g" 1 150; echo "marker-$w-line"; done`
+	got, isErr := h.call("ctx_batch", batchCall([]string{code}, words))
+	t.Logf("reply (%d B):\n%s", len(got), firstLines(got, 20))
+	if isErr {
+		t.Fatalf("isError: %s", got)
+	}
+	secs := strings.Split(got, "## ")[1:]
+	if len(secs) != 5 {
+		t.Fatalf("%d sections:\n%s", len(secs), got)
+	}
+	for i, w := range words {
+		if strings.Contains(secs[i], "No new section.") || !strings.Contains(secs[i], "\nmarker-"+w+"-line") {
+			t.Errorf("section %q lacks its own output:\n%s", w, secs[i])
+		}
+	}
+}

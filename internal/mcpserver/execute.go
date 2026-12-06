@@ -183,7 +183,7 @@ func finishExecute(d *Deps, lang executor.Language, code, intent string, summary
 		budget = outputCap
 	}
 	budget -= len(head) + 2 + len(more)
-	res, err := d.Store.Index(d.key(), label, store.ChunkSpans(combined, store.ChunkMaxBytes))
+	res, err := d.Store.Index(d.key(), label, store.ChunkSpans(combined, store.OutputChunkBytes))
 	if err != nil {
 		return reply("Index error: "+err.Error(), true)
 	}
