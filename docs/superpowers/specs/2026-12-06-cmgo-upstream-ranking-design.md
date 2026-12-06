@@ -1,6 +1,6 @@
 # cmgo upstream sync PR 6b: v2 ranking, snippets and reply shaping
 
-Date: 2026-12-06. Branch `upstream-v2-ranking`, stacked on `upstream-v2-storage` (PR 6a, #27). Decisions Q112-Q115 and Q131-Q140 (§12).
+Date: 2026-12-06. Branch `upstream-v2-ranking`, stacked on `upstream-v2-storage` (PR 6a, #27). Decisions Q112-Q115 and Q131-Q140 (§13).
 
 Facts:
 - `docs/superpowers/research/2026-12-04-upstream-v2/pr6-facts-upstream.md` (v2 pipeline, cited as F6 §n)
