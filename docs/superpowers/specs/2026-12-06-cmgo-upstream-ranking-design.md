@@ -45,7 +45,7 @@ Port of F6 §1 and F6b §1.
   - `full` is `chunks.rowid IN (SELECT rowid FROM chunks WHERE chunks MATCH :all)`.
   - Joined to `sources` for scope, project, source label and the `(raw)` skip.
 - Trigram SQL: `bm25(chunks_trigram, 1.0, 1.0)`, with the 6a join to `chunks` by rowid and `source_id`.
-- **No LIMIT on either list** (Q133). Both fetch every match, and the fused list is cut in Go.
+- **No LIMIT on either list** (Q133). Both fetch every match, and the fused list is cut in Go. As in v2 (`U:store/fts.ts:41-91, 410-413`), the lists select only rowid, `source_id`, the tier columns, `full` and the score. Title, content and `indexed_at` are loaded afterwards, only for the page slice (`offset .. offset+limit`).
 - Scope filters stay cmgo's: `session` is the source's `session_id`; `worktree` is `worktree IN (?, '')`; `project` adds no filter. The project filter always applies.
 - Porter list order: `(session match) DESC, (worktree match) DESC, full DESC, score DESC, source_id DESC, rowid ASC`. For `session` and `worktree`, score is `-bm25`. For `project`, score is v2's inner RRF:
   - `1/(60+rank_a) + 1/(60+rank_b)`.
@@ -82,11 +82,24 @@ DROP TABLE chunks;
 ALTER TABLE chunks_v10 RENAME TO chunks;
 INSERT INTO chunks (chunks) VALUES ('optimize');
 CREATE VIRTUAL TABLE chunks_vocab USING fts5vocab(chunks, 'row');
-DROP TABLE vocabulary;
+DELETE FROM vocabulary;
 ```
 
 - Rowids are copied, so the 6a invariants hold. The trigram table is unchanged.
-- Measured on a copy of the live DB (v9, 2,269 chunks) with the sqlite3 CLI: 0.10 s, all rowids kept, `integrity_check` ok, `chunks_vocab` 14,776 terms. The dropped `vocabulary` had 81,024 words.
+- The `vocabulary` table is emptied but kept, so older binaries keep working (§5.1). New code never reads or writes it.
+- Measured on a copy of the live DB (v9, 2,269 chunks):
+  - With the sqlite3 CLI: 0.10 s, all rowids kept, `integrity_check` ok, `chunks_vocab` 14,776 terms. `vocabulary` had 81,024 words.
+  - Through the Go store (ncruces, SQLite 3.53.4): 137 ms. `fts5vocab` is available. After the migration, an older-style `vocabulary` insert and read work, a new `Index` keeps the shared rowid join complete, and `tieng viet nghiep` matches `tiếng việt nghiệp`.
+
+### 5.1 Older binaries
+
+A `serve` from #21-#23, PR 5 or 6a keeps running until its session restarts:
+- On a v10 DB it does not migrate.
+- It inserts chunks with the same columns, so the new tokenizer indexes them.
+- It still writes and reads `vocabulary`, which exists and is empty, so its fuzzy fallback finds fewer words.
+- Its `bm25(chunks, 5.0, 1.0)` queries still work.
+
+Restart every session after `cmgo install`, as before.
 - The store's porter tokenizer string becomes one constant. It is used by the table and by the stemming table of §4.
 
 ## 6. Titles (Q132)
@@ -95,7 +108,7 @@ DROP TABLE vocabulary;
 - `ChunkMarkdown` keeps the heading path. `ChunkJSON` keeps the key path.
 - Titles are never shown to the model (F6b-cmgo §2), so this changes ranking only: a span's first line no longer counts twice.
 - Old rows keep their titles until they age out. There is no migration for them.
-- The TS golden `chunks.json` keeps the old titles for these chunkers. Its expected titles change, or the cases are listed in `KNOWN-DIFFS.md`; the plan decides which, per case.
+- The TS golden `chunks.json` keeps the old titles for these chunkers. Goldens are TS output and are never edited by hand (CLAUDE.md), so each affected case gets a `KNOWN-DIFFS.md` row (`chunks:title-empty`).
 
 ## 7. Snippets (v2 `buildSnippet`, Q137)
 
@@ -115,7 +128,7 @@ It replaces `ExtractSnippet` for `ctx_search` hits and for another source's hits
 ## 8. Callers that keep cmgo rules
 
 - **`ctx_batch`** (F6b §5): ranking runs §3 with scope `session` (or `worktree` with no session) and limit 20, first restricted to this batch's own source, then over the scope. Batch keeps its per-query share and `seen` set. It has no lean hits, no small-source cap and no `Same as above:`, as in v2.
-- **`ctx_execute` preview** (Q136): it keeps OR ranking of the intent over the source's chunks. v2 ranks ALL words, which with 1024 B chunks usually matches no chunk and falls back to the tail. The BM25 weights become 1.0, 1.0. Known diff `execute:intent-or`.
+- **`ctx_execute` preview** (Q136): it keeps OR ranking of the intent over the source's chunks. v2 ranks ALL words, which with 1024 B chunks usually matches no chunk and falls back to the tail. The terms come from §2 (prefix `"w"*`, v2 stopwords, joined by ` OR `), and the BM25 weights become 1.0, 1.0. Known diff `execute:intent-or`.
 - **Session-events search** (`LIKE`) and timeline: unchanged.
 
 ## 9. ctx_search reply shaping (Q114)
@@ -135,7 +148,9 @@ Label display (handles, long labels) is unchanged from 2b.
 
 - `tools/golden-gen/gen-v2.mjs` gains ranking cases. For each case it records, before cleanup:
   - v2's chunk list (`SELECT source_id, ord, title, body FROM chunks`);
-  - the sources (`id, label, kind, session_id, worktree`);
+  - the sources (`id, label, kind, session_id, worktree, bytes_total`), in creation order.
+
+  v2's `bytes_total` is the source text length, which can differ from the sum of the dumped chunk bodies (v2's text chunker drops blank lines). The Go test makes the small-source cap use the recorded `bytes_total` through `source_text`: it stores a body of that length for the source.
   - v2's `ctx_search` reply.
 
   The run is in a scratch copy of the clone, with Node 24 and `HOME`, `CLAUDE_CONFIG_DIR`, `CONTEXT_MODE_DATA_DIR` and `CLAUDE_PROJECT_DIR` all in scratch, as in earlier PRs. Output: `testdata/golden/v2-ranking.json`.
@@ -163,17 +178,28 @@ Label display (handles, long labels) is unchanged from 2b.
 - **Harness:** `internal/store/replay_test.go`, a test skipped unless `REPLAY_DB` (a DB copy) and `REPLAY_IN` (JSONL of `ctx_search` inputs) are set.
   - It copies the DB into `t.TempDir()` and opens it, which migrates it.
   - Each query runs through the call `ctx_search` uses. Identity comes from `config.Resolve(cwd)`; scope is `worktree` when that key exists in the DB, else `project`; limit 6.
-  - Output: zero-hit count, mean hits, p50 and p95 time, and the top-1 and top-5 chunk lists, written to a file given by `REPLAY_OUT`.
+  - Output: zero-hit count, error count (a query whose FTS call fails, kept apart from zero hits), mean hits, p50 and p95 time, and the top-1 and top-5 chunk lists, written to a file given by `REPLAY_OUT`.
   - No query or result text is committed.
 - **Runs:** the reviewer runs it on the same live-DB copy with the base build (6a tip, using the method in `pr6b-facts-cmgo.md`) and with this branch. Base on 6a: 1,073 queries, 57% with zero hits, p50 21 ms, p95 76 ms.
 - **Pass:**
+  - no query errors;
   - the zero-hit rate is not higher than base;
   - p95 is at most 150 ms;
   - if p95 is over 150 ms, each list is capped at 1,000 rows, the cap is recorded as known diff `ranking:list-cap-1000`, and the gate runs again.
 - **Reported in the PR:** mean hits, p50, top-1 and top-5 overlap with base.
 - **Limit, stated in the PR:** 297 of the 309 `source`-scoped calls name expired sources, so source-scoped ranking is not replayed.
 
-## 12. Decisions
+## 12. Parity notes and docs
+
+- `chunks_vocab` covers every project in cmgo's shared DB, while v2 keeps one DB per project. A correction can pick a term that only exists in another project's sources. This is accepted and listed as known diff `ranking:vocab-shared`.
+- A query word with no indexable characters (for example `-`) becomes a quoted empty phrase. v2 has the same term builder, so cmgo follows whatever v2 returns for it. A golden case pins it, and the replay counts errors (§11).
+- **CLAUDE.md** (edited by the reviewer at the end):
+  - The first paragraph says ranking, snippets and reply shaping follow v2.2.7.
+  - The Parity tests section replaces the TS search, snippet and sanitize goldens with `TestGoldenV2Ranking` and `v2-ranking.json`.
+  - The Store paragraph names migration 10, `chunks_vocab` and the tokenizer.
+- **README:** the install notes say to restart sessions after `cmgo install`.
+
+## 13. Decisions
 
 - **Q112.** Port v2 ranking, gated by a replay of real queries.
 - **Q113.** Port v2 snippets.
