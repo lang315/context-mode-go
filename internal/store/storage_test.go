@@ -529,14 +529,14 @@ func TestCleanupOptimizes(t *testing.T) {
 	build := func() (*Store, []string) {
 		s := openTest(t)
 		var old []string
-		for i := 0; i < 50; i++ {
+		for i := 0; i < 20; i++ {
 			l := "src" + string(rune('A'+i/10)) + string(rune('a'+i%10))
 			var cs []string
-			for j := 0; j < 20; j++ {
+			for j := 0; j < 10; j++ {
 				cs = append(cs, strings.Repeat(l+" unique"+string(rune('a'+j))+" payload text for "+l+" chunk ", 8))
 			}
 			put(t, s, tk("/p"), l, cs...)
-			if i >= 10 {
+			if i >= 4 {
 				old = append(old, l)
 			}
 		}
@@ -557,8 +557,8 @@ func TestCleanupOptimizes(t *testing.T) {
 		}
 	}
 	s2, _ := build()
-	if n, err := s2.CleanupIfDue(time.Now(), 14*24*time.Hour, 24*time.Hour); err != nil || n != 40 {
-		t.Fatalf("cleanup %d, %v; want 40", n, err)
+	if n, err := s2.CleanupIfDue(time.Now(), 14*24*time.Hour, 24*time.Hour); err != nil || n != 16 {
+		t.Fatalf("cleanup %d, %v; want 16", n, err)
 	}
 	for _, table := range []string{"chunks_trigram_data", "chunks_data"} {
 		a, b := rowsOf(s1, table), rowsOf(s2, table)
@@ -568,8 +568,8 @@ func TestCleanupOptimizes(t *testing.T) {
 		}
 	}
 	for _, s := range []*Store{s1, s2} {
-		if n := tableCount(t, s, "SELECT count(*) FROM sources"); n != 10 {
-			t.Errorf("sources %d, want 10", n)
+		if n := tableCount(t, s, "SELECT count(*) FROM sources"); n != 4 {
+			t.Errorf("sources %d, want 4", n)
 		}
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -342,20 +343,21 @@ func TestInstallRemapReportsDropped(t *testing.T) {
 	}
 }
 
-// sparseInstallDB writes a DB under the scratch CMGO_DIR where most pages are
-// free: 200 sources of about 4 KB, 150 purged, both FTS indexes optimized.
-func sparseInstallDB(t *testing.T) (db string) {
-	t.Helper()
-	installEnv(t)
-	dir := filepath.Join(t.TempDir(), "cmgo")
-	t.Setenv("CMGO_DIR", dir)
-	db = filepath.Join(dir, "cmgo.db")
+var (
+	sparseOnce sync.Once
+	sparseDir  string // holds the template, removed by TestMain
+	sparseErr  error
+)
+
+// buildSparse writes a DB where most pages are free: 30 sources of about
+// 4 KB, 24 purged, both FTS indexes optimized.
+func buildSparse(db string) error {
 	st, err := store.Open(db)
 	if err != nil {
-		t.Fatal(err)
+		return err
 	}
 	rnd := rand.New(rand.NewSource(1))
-	for i := 0; i < 200; i++ {
+	for i := 0; i < 30; i++ {
 		var words []string
 		for len(words) < 600 {
 			b := make([]byte, 6)
@@ -365,18 +367,18 @@ func sparseInstallDB(t *testing.T) (db string) {
 			words = append(words, string(b))
 		}
 		if _, err := st.Index(store.Key{Project: "/p", Worktree: "/p"}, fmt.Sprintf("src%03d", i), []store.Chunk{{Title: "t", Content: strings.Join(words, " ")}}); err != nil {
-			t.Fatal(err)
+			return err
 		}
 	}
-	for i := 0; i < 150; i++ {
+	for i := 0; i < 24; i++ {
 		if _, err := st.PurgeSource("/p", fmt.Sprintf("src%03d", i)); err != nil {
-			t.Fatal(err)
+			return err
 		}
 	}
 	st.Close()
 	raw, err := driver.Open("file:"+db, fts5.Register)
 	if err != nil {
-		t.Fatal(err)
+		return err
 	}
 	defer raw.Close()
 	for _, q := range []string{
@@ -385,8 +387,43 @@ func sparseInstallDB(t *testing.T) (db string) {
 		"PRAGMA wal_checkpoint(TRUNCATE)",
 	} {
 		if _, err := raw.Exec(q); err != nil {
-			t.Fatal(err)
+			return err
 		}
+	}
+	var free, pages int
+	raw.QueryRow("PRAGMA freelist_count").Scan(&free)
+	raw.QueryRow("PRAGMA page_count").Scan(&pages)
+	if free*4 < pages {
+		return fmt.Errorf("not sparse: %d free of %d pages", free, pages)
+	}
+	return nil
+}
+
+// sparseInstallDB puts a copy of the sparse template under the scratch
+// CMGO_DIR; the template is built once per test run.
+func sparseInstallDB(t *testing.T) (db string) {
+	t.Helper()
+	installEnv(t)
+	sparseOnce.Do(func() {
+		if sparseDir, sparseErr = os.MkdirTemp("", "cmgo-sparse-"); sparseErr == nil {
+			sparseErr = buildSparse(filepath.Join(sparseDir, "cmgo.db"))
+		}
+	})
+	if sparseErr != nil {
+		t.Fatal(sparseErr)
+	}
+	b, err := os.ReadFile(filepath.Join(sparseDir, "cmgo.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(t.TempDir(), "cmgo")
+	t.Setenv("CMGO_DIR", dir)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	db = filepath.Join(dir, "cmgo.db")
+	if err := os.WriteFile(db, b, 0o644); err != nil {
+		t.Fatal(err)
 	}
 	return db
 }
