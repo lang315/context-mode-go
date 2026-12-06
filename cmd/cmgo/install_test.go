@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -440,4 +441,36 @@ func fileSize(t *testing.T, path string) int64 {
 		t.Fatal(err)
 	}
 	return fi.Size()
+}
+
+var walBusyLine = regexp.MustCompile(`(?m)^cmgo: compacted \S+: ([0-9.]+) MB -> ([0-9.]+) MB \(WAL shrinks at the next checkpoint\)$`)
+
+// A read transaction does not stop VACUUM but keeps the WAL from truncating:
+// the line says so, and its after-size is the DB file alone.
+func TestInstallCompactReaderKeepsWAL(t *testing.T) {
+	db := sparseInstallDB(t)
+	raw, err := driver.Open("file:"+db, fts5.Register)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	tx, err := raw.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	var n int
+	if err := tx.QueryRow("SELECT count(*) FROM sources").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errs := runCmd(t, "install", "--binary", fakeBinaries(t))
+	m := walBusyLine.FindStringSubmatch(out)
+	if code != 0 || m == nil {
+		t.Fatalf("exit %d\nstdout %q\nstderr %q", code, out, errs)
+	}
+	before, _ := strconv.ParseFloat(m[1], 64)
+	after, _ := strconv.ParseFloat(m[2], 64)
+	if after > before {
+		t.Errorf("after %.1f MB is larger than before %.1f MB", after, before)
+	}
 }

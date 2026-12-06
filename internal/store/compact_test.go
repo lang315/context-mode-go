@@ -80,9 +80,9 @@ func size(t *testing.T, path string) int64 {
 func TestCompactSparse(t *testing.T) {
 	s, path := sparseDB(t, Options{})
 	before := size(t, path)
-	ok, err := s.Compact(0.25)
-	if err != nil || !ok {
-		t.Fatalf("Compact = %v, %v; want true", ok, err)
+	ok, truncated, err := s.Compact(0.25)
+	if err != nil || !ok || !truncated {
+		t.Fatalf("Compact = vacuumed %v, truncated %v, %v; want true, true", ok, truncated, err)
 	}
 	if after := size(t, path); after >= before {
 		t.Errorf("cmgo.db %d -> %d bytes, want smaller", before, after)
@@ -98,7 +98,7 @@ func TestCompactDense(t *testing.T) {
 	var path string
 	s.db.QueryRow("SELECT file FROM pragma_database_list WHERE name = 'main'").Scan(&path)
 	db0, wal0 := size(t, path), size(t, path+"-wal")
-	ok, err := s.Compact(0.25)
+	ok, _, err := s.Compact(0.25)
 	if err != nil || ok {
 		t.Fatalf("Compact = %v, %v; want false, nil", ok, err)
 	}
@@ -127,7 +127,7 @@ func TestCompactBusy(t *testing.T) {
 		t.Fatal(err)
 	}
 	start := time.Now()
-	ok, err := s.Compact(0.25)
+	ok, _, err := s.Compact(0.25)
 	if d := time.Since(start); d > 2*time.Second {
 		t.Errorf("Compact took %v", d)
 	}
@@ -138,7 +138,7 @@ func TestCompactBusy(t *testing.T) {
 	if _, err := s.SearchWithFallback("xxxxxx", SearchOpts{Project: "/p", Limit: 3}); err != nil {
 		t.Fatalf("search after: %v", err)
 	}
-	if ok, err := s.Compact(0.25); err != nil || !ok {
+	if ok, _, err := s.Compact(0.25); err != nil || !ok {
 		t.Fatalf("Compact after the lock is gone = %v, %v", ok, err)
 	}
 }
@@ -159,11 +159,23 @@ func TestCompactWithReader(t *testing.T) {
 	if err := tx.QueryRow("SELECT count(*) FROM sources").Scan(&n); err != nil || n != 50 {
 		t.Fatalf("reader sees %d sources, %v", n, err)
 	}
-	if ok, err := s.Compact(0.25); err != nil || !ok {
-		t.Fatalf("Compact with a reader = %v, %v; want true, nil", ok, err)
+	ok, truncated, err := s.Compact(0.25)
+	if err != nil || !ok || truncated {
+		t.Fatalf("Compact with a reader = vacuumed %v, truncated %v, %v; want true, false, nil", ok, truncated, err)
+	}
+	if w := size(t, path+"-wal"); w == 0 {
+		t.Error("the WAL is empty: the reader should have kept it")
 	}
 	if err := tx.QueryRow("SELECT count(*) FROM sources").Scan(&n); err != nil || n != 50 {
 		t.Fatalf("reader after = %d, %v", n, err)
+	}
+	tx.Rollback()
+	var busy, log, done int
+	if err := s.db.QueryRow("PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &log, &done); err != nil || busy != 0 {
+		t.Fatalf("checkpoint after the reader ended: busy %d, %v", busy, err)
+	}
+	if w := size(t, path+"-wal"); w != 0 {
+		t.Errorf("the WAL is %d bytes after the checkpoint, want 0", w)
 	}
 }
 
@@ -184,7 +196,7 @@ func TestCompactKeepsRowids(t *testing.T) {
 		return out
 	}
 	before, joins := list(), joinCount(t, s)
-	if ok, err := s.Compact(0.25); err != nil || !ok {
+	if ok, _, err := s.Compact(0.25); err != nil || !ok {
 		t.Fatalf("Compact = %v, %v", ok, err)
 	}
 	if after := list(); !reflect.DeepEqual(before, after) || len(after) != 50 {

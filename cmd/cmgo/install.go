@@ -113,15 +113,13 @@ func compactDB(stdout io.Writer) error {
 	if _, err := os.Stat(cfg.DBPath); err != nil {
 		return nil
 	}
-	dbSize := func() int64 {
-		var n int64
-		for _, p := range []string{cfg.DBPath, cfg.DBPath + "-wal"} {
-			if fi, err := os.Stat(p); err == nil {
-				n += fi.Size()
-			}
+	fileSize := func(p string) int64 {
+		if fi, err := os.Stat(p); err == nil {
+			return fi.Size()
 		}
-		return n
+		return 0
 	}
+	dbSize := func() int64 { return fileSize(cfg.DBPath) + fileSize(cfg.DBPath+"-wal") }
 	skipped := func(err error) error {
 		_, werr := fmt.Fprintf(stdout, "cmgo: compaction skipped (%v); run cmgo install again after closing Claude Code sessions\n", err)
 		return werr
@@ -132,14 +130,20 @@ func compactDB(stdout io.Writer) error {
 	}
 	defer st.Close()
 	before := dbSize()
-	ok, err := st.Compact(0.25)
+	ok, truncated, err := st.Compact(0.25)
 	if err != nil {
 		return skipped(err)
 	}
 	if !ok {
 		return nil
 	}
-	_, err = fmt.Fprintf(stdout, "cmgo: compacted %s: %.1f MB -> %.1f MB\n", cfg.DBPath, float64(before)/1e6, float64(dbSize())/1e6)
+	// A reader kept the WAL: it still holds the new image, so the size to show
+	// is the DB file alone, and the WAL shrinks at the next checkpoint.
+	after, note := dbSize(), ""
+	if !truncated {
+		after, note = fileSize(cfg.DBPath), " (WAL shrinks at the next checkpoint)"
+	}
+	_, err = fmt.Fprintf(stdout, "cmgo: compacted %s: %.1f MB -> %.1f MB%s\n", cfg.DBPath, float64(before)/1e6, float64(after)/1e6, note)
 	return err
 }
 
