@@ -82,7 +82,7 @@ On the live copy, after deleting 70% of the chunks, both took 0.09 s together, a
 
 - `VACUUM` writes the whole new file into the WAL, so it is followed by `PRAGMA wal_checkpoint(TRUNCATE)`. Sizes count `cmgo.db` plus `cmgo.db-wal`.
 - The store for this step is opened with `store.OpenWith(path, Options{BusyTimeout: 2 * time.Second})`. Measured: `VACUUM` fails with `database is locked` after the busy timeout while another connection holds the write lock; the default 30 s would stall install. A plain read transaction does not block `VACUUM`; it makes the following `wal_checkpoint(TRUNCATE)` busy, so the WAL keeps the new image until a later checkpoint (an earlier probe that said otherwise used `store.Begin`, which takes the write lock). Idle `serve` processes hold no transaction, so `VACUUM` normally succeeds with sessions open. `VACUUM` keeps FTS rowids (measured), so the invariants of §2.1 hold.
-- On success it prints `cmgo: compacted <path>: <before> -> <after>` with sizes in MB. A busy checkpoint is ignored; the WAL then shrinks at a later checkpoint.
+- On success it prints `cmgo: compacted <path>: <before> -> <after>` with sizes in MB (`cmgo.db` plus `cmgo.db-wal`). When the checkpoint reports busy (a session holds a read transaction), install tries the checkpoint once more after 500 ms; if it is still busy, `<after>` is the size of `cmgo.db` alone and the line ends with ` (WAL shrinks at the next checkpoint)` (Q129).
 - On any error, for example a busy DB while sessions are open, it prints `cmgo: compaction skipped (<error>); run cmgo install again after closing Claude Code sessions` and install still succeeds.
 - No periodic `VACUUM`: it rewrites the whole file each time.
 
@@ -144,3 +144,5 @@ What is not counted against a query's share is the `## <q>` head (at most 260 B)
 - **Q125.** CLAUDE.md edit by the reviewer at the end.
 - **Q127.** `serve` fills NULL `first_chunk` at every start; one read query when nothing is missing.
 - **Q128.** `BenchmarkReindexSource` covers `replaceSource` deleting an existing source.
+- **Q129.** A busy checkpoint after `VACUUM`: one retry after 500 ms, then the line shows `cmgo.db` alone with ` (WAL shrinks at the next checkpoint)`.
+- **Q130.** PR 6a opens after the Q129 change, on base `upstream-v2-stats`; it is installed only after the PR 4 measurement week.
