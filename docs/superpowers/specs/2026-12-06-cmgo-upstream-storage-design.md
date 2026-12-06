@@ -92,7 +92,7 @@ On the live copy, after deleting 70% of the chunks, both took 0.09 s together, a
 - The `ctx_execute` preview of an output that does not fit has `4096 - head - 2 - more` bytes, which is always under 4096. A full chunk never fits, so the preview shows little or nothing beyond the tail (facts-cmgo §6).
 - A `ctx_batch` query's share is `(16384 - fixed) / n`. From 4 queries up it is under 4096, so the batch's own chunks are skipped and the section says `No new section.` (facts-cmgo §5).
 
-The output of `ctx_execute` (execute.go:186) and of each `ctx_batch` command block (batch.go:78) is chunked with `ChunkSpans(text, 2048)`. A new constant `store.OutputChunkBytes = 2048` names it. `ctx_index` `path`/`content`, Markdown, plain text and JSON chunking keep 4096. The in-order read is unchanged: spans still concatenate to the text.
+The output of `ctx_execute` (execute.go:186) and of each `ctx_batch` command block (batch.go:78) is chunked with `ChunkSpans(text, 1024)`. A new constant `store.OutputChunkBytes = 1024` names it (Q121). Chunks fill close to their size, so the preview budget (about 3,800-4,000 B) holds up to 3 chunks, and a batch shows its own chunks up to 15 queries (share `(16384 - fixed)/n` >= 1024). With 2048 it would be 1 chunk and 7 queries. `ctx_index` `path`/`content`, Markdown, plain text and JSON chunking keep 4096. The in-order read is unchanged: spans still concatenate to the text.
 
 ## 6. Closed without a change: batch share overflow (Q110)
 
@@ -120,8 +120,8 @@ What is not counted against a query's share is the `## <q>` head (at most 260 B)
 
 ## 8. Parity and docs
 
-- No reply text changes in 6a. The goldens must pass unchanged, except values that depend on chunk counts for `ctx_execute`/`ctx_batch` output. If any such case changes, the plan lists it and the change is recorded in `V2-KNOWN-DIFFS.md` as `chunks:output-2048`.
-- CLAUDE.md (edited by the reviewer): the Store paragraph names `sources.first_chunk` and the two invariants, the daily `optimize`, and the install `VACUUM`.
+- No reply text changes in 6a. The goldens must pass unchanged, except values that depend on chunk counts for `ctx_execute`/`ctx_batch` output. If any such case changes, the plan lists it and the change is recorded in `V2-KNOWN-DIFFS.md` as `chunks:output-1024` (Q124).
+- CLAUDE.md (edited by the reviewer, Q125): the Store paragraph names `sources.first_chunk` and the two invariants, the daily `optimize`, the install `VACUUM`, and the 1024 B output chunks.
 
 ## 9. Decisions
 
@@ -129,7 +129,7 @@ What is not counted against a query's share is the `## <q>` head (at most 260 B)
 - **Q106.** T8 (JSON array rows) not ported: no JSON array source in the live DB.
 - **Q107.** Lost bet not ported: its only effect is in v2's output-replace hook, which cmgo does not have.
 - **Q108.** cmgo's chunkers stay; v2's chunker is not ported.
-- **Q109.** `ctx_execute` and `ctx_batch` output is chunked at 2048 B.
+- **Q109, Q121.** `ctx_execute` and `ctx_batch` output is chunked at 1024 B (Q109 said 2048; its arithmetic was wrong).
 - **Q110.** Batch share overflow closed without a change.
 - **Q111, Q116.** Rowid ranges on `sources.first_chunk` and a shared trigram rowid, instead of a `chunk_rows` table.
 - **Q112-Q115.** 6b: v2 ranking with a replay gate, v2 snippets, v2 reply shaping, v2 goldens.
@@ -137,3 +137,7 @@ What is not counted against a query's share is the `## <q>` head (at most 260 B)
 - **Q118.** One best-effort `VACUUM` in `cmgo install`.
 - **Q119.** Migration 9 runs at the first open; older `serve` processes are tolerated until restart.
 - **Q120.** Acceptance as in §7.
+- **Q122.** `VACUUM` at install only when free pages are at least 25% of the file, then `wal_checkpoint(TRUNCATE)`.
+- **Q123.** A trigram hit whose rowid does not match a chunk of the same source is dropped.
+- **Q124.** Known-diff id `chunks:output-1024`, only if a golden changes.
+- **Q125.** CLAUDE.md edit by the reviewer at the end.
