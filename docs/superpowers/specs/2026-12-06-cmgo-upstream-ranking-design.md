@@ -138,7 +138,7 @@ The reply format (`Query "<q>":`, `<label> #<ord>: <snippet>`, `More:` lines, th
 - **`Same as above:`:** a hit already printed for an earlier query in this call (same source and ord) is not printed again. The query block ends with `Same as above: <label> (chunk <ord>,<ord>); <label> (chunk <ord>)`, with labels grouped and in v2's order and text.
 - **Small-source cap** (Q138): per source, the bytes of its hit lines (each line's bytes + 1) must stay at most `bytes_total * 0.5 * (qi+1) / n`.
   - `n` is the number of queries; `qi` is the 0-based query index.
-  - `bytes_total` is the length of `source_text`, else the sum of chunk lengths, as the source card computes it.
+  - `bytes_total` is the sum of the source's chunk byte lengths, as v2 computes it (`reserveSource` sums `c.bytes`; checkpoint 0 measured it). For span chunks it equals the text length; for Markdown it is a little smaller, because blank lines between sections are dropped.
   - The first new hit of a source in each query is always allowed.
   - On overflow, the rest of that query's hits go behind `More:`.
 
@@ -150,7 +150,7 @@ Label display (handles, long labels) is unchanged from 2b.
   - v2's chunk list (`SELECT source_id, ord, title, body FROM chunks`);
   - the sources (`id, label, kind, session_id, worktree, bytes_total`), in creation order.
 
-  v2's `bytes_total` is the source text length, which can differ from the sum of the dumped chunk bodies (v2's text chunker drops blank lines). The Go test makes the small-source cap use the recorded `bytes_total` through `source_text`: it stores a body of that length for the source.
+  v2's `bytes_total` is the sum of its chunk bytes (checkpoint 0), which equals the sum of the dumped chunk bodies.
   - v2's `ctx_search` reply.
 
   The run is in a scratch copy of the clone, with Node 24 and `HOME`, `CLAUDE_CONFIG_DIR`, `CONTEXT_MODE_DATA_DIR` and `CLAUDE_PROJECT_DIR` all in scratch, as in earlier PRs. Output: `testdata/golden/v2-ranking.json`.
@@ -212,7 +212,7 @@ Label display (handles, long labels) is unchanged from 2b.
 - **Q135.** Migration 10: v2 tokenizer, `chunks_vocab`, `vocabulary` dropped, v2 typo correction.
 - **Q136.** The `ctx_execute` preview keeps OR ranking (known diff `execute:intent-or`), with BM25 1.0/1.0.
 - **Q137.** The v2 snippet replaces `ExtractSnippet` everywhere.
-- **Q138.** Small-source cap with `bytes_total` computed at search time.
+- **Q138.** Small-source cap with `bytes_total` computed at search time. Corrected at checkpoint 0: it is the chunk byte sum, as in v2, not the `source_text` length.
 - **Q139.** Replay gate as in §11.
 - **Q140.** TS goldens `search.json`, `snippets.json` and `sanitize.json` removed.
 - **Q141.** Migration 10 empties `vocabulary` and keeps the table for older binaries (corrects Q135's drop).
