@@ -57,6 +57,43 @@
 
 ---
 
+### Task 0: v2 ground truth first (spec §10)
+
+Every later task tests against v2 output, so the generator comes first.
+
+**Files:**
+- Modify: `tools/golden-gen/gen-v2.mjs` (new sets `units` and `ranking`)
+- Create: `testdata/golden/v2-units.json`, `testdata/golden/v2-ranking.json`, `internal/mcpserver/golden_v2_ranking_test.go`
+- Modify: `internal/store` test helper (`export_test.go`) or an exported `IndexChunksForTest`, writing given chunks through `insertSource`. Pick the smaller one and say which.
+
+**Interfaces:**
+- `v2-units.json` holds pure-function cases, each `{fn, input, output}`:
+  - `fn: "match"`: v2's `toMatch` / `searchTerms` / `trigramMatch` output (`{porter, all, trigram}`) for every Task 1 input and every Review Focus 1 input. When v2 throws or FTS5 rejects the match, record that as the output.
+  - `fn: "snippet"`: `buildSnippet` output for each Task 4 body and query pair, through v2's `highlight` (800, with the 2048 code limit inside).
+  - `fn: "typo"`: given a fixed vocabulary (`term`, `doc`) and query words, v2's corrected stems.
+- `v2-ranking.json` holds one entry per ranking case:
+  - the sources in creation order (`id, label, kind, session_id, worktree, bytes_total`);
+  - the chunks (`source_id, ord, title, body`);
+  - the `ctx_search` arguments, the session and worktree of the call;
+  - v2's reply.
+- The ranking cases are those of spec §10 plus the Review Focus 1 inputs. They include no ordered read and no source card: those paths would print the stand-in `source_text`.
+
+- [ ] **Step 1: Extend `gen-v2.mjs`** with the `units` and `ranking` sets. For `ranking`, read v2's `chunks` and `sources` tables with `node:sqlite` before each case's cleanup. Run it in a scratch copy as Global Constraints say:
+  `node tools/golden-gen/gen-v2.mjs <scratch v2 copy> testdata/golden/v2-units.json units`, then the same with `v2-ranking.json ranking`.
+- [ ] **Step 2: Check `bytes_total`.** Report whether v2's `bytes_total` equals the source text length for the cases, as spec §10 assumes. If it does not, say what it is.
+- [ ] **Step 3: Write `TestGoldenV2Ranking`.**
+  - For each case: fresh store; insert the recorded sources and chunks in order with their session and worktree; store a `source_text` of length `bytes_total`.
+  - Run `ctx_search` through the handler and compare with v2's reply after mapping `s<id>` handles by creation order.
+  - Allowed diffs are `ranking:` rows in `V2-KNOWN-DIFFS.md`.
+  - Until Task 7 it runs as an expected failure: it reports the mismatching case count, and fails if a case that passes is listed as a diff. Use one clearly named switch that Task 7 removes.
+- [ ] **Step 4: Run** `go test ./internal/mcpserver -run TestGoldenV2Ranking -count=1`. Expected: PASS, with the mismatch count reported.
+- [ ] **Step 5: Commit** `test: v2 unit and ranking goldens (generator, data, harness)`.
+
+**Checkpoint 0** after Task 0. Report:
+- the case counts per set;
+- the `bytes_total` finding;
+- the mismatch count of `TestGoldenV2Ranking` on 6a code.
+
 ### Task 1: Query terms (spec §2)
 
 **Files:**
@@ -70,18 +107,18 @@
   - `var v2Stopwords` copied from `U:store/fts.ts:229-236`.
 
 - [ ] **Step 1: Write the failing tests.**
-  - `TestBuildMatch`: a table of inputs with expected `Porter`, `All` and `Trigram` strings, each taken by reading v2's `toMatch`, `searchTerms` and `trigramMatch` (`U:store/fts.ts:205-259`) by hand. Cases:
+  - `TestBuildMatch`: every `fn: "match"` case of `v2-units.json`. `buildMatch` gives v2's `{porter, all, trigram}`. The inputs cover:
     - `config loader`;
     - `the a` (stopwords only);
-    - `say "hi"` (quote doubling);
-    - `ab cd` (trigram skips words under 3 code points; the whole query is added only when it has 3 or more characters);
+    - `say "hi"`;
+    - `ab cd`;
     - `tiếng việt`;
     - an empty string;
-    - `a\tb c` (JS whitespace);
+    - a tab and a no-break space between words;
     - a repeated word.
   - `TestSearchOddWords` (Review Focus 1): each of `-`, `"`, `*`, `(`, `AND`, `NEAR(x`, `a:b`, `'` builds a match that FTS5 accepts in `SELECT count(*) FROM chunks WHERE chunks MATCH ?` on a fresh store (no error), or builds `""`.
 - [ ] **Step 2: Run** `go test ./internal/store -run 'TestBuildMatch|TestSearchOddWords' -count=1`. Expected: FAIL (undefined).
-- [ ] **Step 3: Implement.** If a word of only non-token characters makes FTS5 reject `"w"*`, check what v2 does with the same input. Match v2: it may also error, in which case cmgo must return zero hits for it, never an error reply. Pin the case in the Task 7 goldens.
+- [ ] **Step 3: Implement.** For an input where v2 records an FTS5 rejection (Task 0), cmgo returns zero hits for that query, never an error reply.
 - [ ] **Step 4: Run** the tests. Expected: PASS.
 - [ ] **Step 5: Commit** `feat(store): v2 search terms`.
 
@@ -96,11 +133,13 @@
 - Produces:
   - `func (s *Store) SearchWithFallback(query string, o SearchOpts) ([]SearchResult, error)` keeps its name and signature, so the callers stay unchanged. It runs v2's `ftsQuery`.
   - `SearchResult` gains `Full bool` (the chunk matches all terms) and `SourceBytes int64` (spec §9 `bytes_total`: `source_text` length, else the chunk sum). Both are filled for page rows.
-  - `Highlighted` is removed, because `highlight()` is gone; its users move to Task 4's snippet.
+  - `Highlighted` stays in this task, always `""`, because `highlight()` is gone. Task 4 deletes the field together with `ExtractSnippet`, so `mcpserver` compiles at every commit.
   - `SearchOpts.SourceExact` stays.
 
 - [ ] **Step 1: Write the failing tests** in `ranking_test.go`:
-  - `TestRankTierOrder`: the same text indexed in 3 sources (this session, other session in this worktree, another worktree). Scope `project` returns them in order: session, worktree, other.
+  - `TestRankTierOrder`: the same text indexed in 3 sources (this session, other session in this worktree, another worktree). Scope `project` returns them in order: session, worktree, other. Two more cases:
+    - With `Session` empty (no session linked yet), a source with `session_id` `''` gets no session tier. The tier test must keep cmgo's `? <> ''` guard from the scope filter.
+    - With `Worktree` empty, `worktree` `''` rows get no worktree tier.
   - `TestRankFullFirst`: chunk X has both words; chunk Y has one word, many times. X comes before Y despite Y's higher BM25.
   - `TestRankPrefix`: query `config` finds a chunk containing only `configuration`.
   - `TestRankTrigramOnly`: a substring hit inside a word (e.g. `oadLi` in `loadList`) is returned, after any porter hits.
@@ -108,7 +147,11 @@
   - `TestRankTieBreak`: equal scores order by `source_id DESC`, then rowid.
   - `TestRankPageBodiesOnly`: `Limit 2` over 50 matching chunks returns 2 results with `Content` and `Title` filled. A test hook or query log shows that content was read for the page rows only. If no hook exists, assert it with `EXPLAIN`-free timing in the benchmark below instead, and say which in the report.
   - `TestRankFullAndSourceBytes`: `Full` and `SourceBytes` are right for a source with `source_text` and for one without.
-  - `BenchmarkSearchCommonPrefix` (Review Focus 2): 20k chunks of distinct generated text, one query word of 2 letters that prefixes a word in most chunks, `Limit 6`, scope `worktree`. Report ns/op on base (6a tip) and branch at checkpoint A.
+  - `BenchmarkSearchCommonPrefix` (Review Focus 2): 20k chunks of distinct generated text, `Limit 6`, scope `worktree`. Two sub-benchmarks:
+    - `short`: one 2-letter word that prefixes a word in most chunks (porter only).
+    - `phrase`: two common 3+-letter words, so the trigram list and its whole-query phrase run too.
+
+    Report ns/op on base (6a tip) and branch at checkpoint A. **Verdict:** if either sub-benchmark on the branch is over 150 ms per op at 20k chunks, apply the 1,000-row cap per list (spec §11 fallback) with known diff `ranking:list-cap-1000`, and report both numbers.
 - [ ] **Step 2: Run** them. Expected: FAIL.
 - [ ] **Step 3: Implement** the spec §3 SQL:
   - Port v2's `PORTER_MATCH`, `PORTER_RANK_*` and `TRI_RANK` shape (`U:store/fts.ts:41-91`) onto cmgo's columns, joining `sources` for the scope, project and source filters. The `(raw)` skip applies unless `Source` is set.
@@ -141,6 +184,7 @@
     - `vocabulary` exists and is empty.
   - `TestOldBinaryAfterMigration10`: on a v10 DB, the PR 6a writer SQL (`INSERT OR IGNORE INTO vocabulary`, chunks plus trigram inserts with automatic rowids) and the old fuzzy read (`SELECT word FROM vocabulary WHERE length(word) BETWEEN ? AND ?`) run without error. A search finds the old-style source.
   - `TestSearchDiacritics` (Review Focus 3): stored `Tiếng Việt nghiệp vụ` and `tiếng việt`; the queries `tieng viet`, `TIENG Viet`, `tiếng việt` and `nghiep` each find both.
+  - `TestTypoV2Units`: every `fn: "typo"` case of `v2-units.json`, through `correctTerms` with the recorded vocabulary inserted.
   - `TestTypoCorrection`: indexed `configuration loader`; query `configuraton` (missing `i`) returns the chunk. Query `xyzzyq` (no near term) returns nothing. A 4-letter typo is not corrected (min length 5). Ties prefer the higher `doc`, then the smaller term.
   - `TestNoVocabularyWrites`: after `Index`, `vocabulary` has 0 rows.
 - [ ] **Step 2: Run** them. Expected: FAIL.
@@ -169,6 +213,7 @@
 - Produces: `func Snippet(body, query string, maxBytes int) string`, a port of `buildSnippet(body, snippetTerms(words), 800)` with the code limit 2048 inside it (`U:store/snippet.ts`, `U:store/fts.ts:470-474`). It returns a contiguous slice of `body`, except for an oversize fence, which gets its `[lines a-b of N]` marker.
 
 - [ ] **Step 1: Write the failing tests.** Each expected output is worked out by reading `U:store/snippet.ts`.
+  - `TestSnippetV2Units`: every `fn: "snippet"` case of `v2-units.json` gives v2's output byte for byte. The cases below are also in that file; their asserts here only name the behaviour.
   - `TestSnippetBestBlock`: three paragraphs; the query matches the second. Returns the second paragraph, grown with whole neighbours while the result is ≤ 800 B.
   - `TestSnippetFenceUnder2048`: a 1,500 B fenced block that matches is returned whole.
   - `TestSnippetFenceOversize`: a 6 KB fence returns opener, best lines, closer, and `\n[lines a-b of N]`, within 2048 B.
@@ -178,7 +223,7 @@
   - `TestSnippetNoMatch`: v2's behaviour for no match.
   - `TestSnippetEmpty`: `""` gives `""`.
 - [ ] **Step 2: Run.** Expected: FAIL.
-- [ ] **Step 3: Implement** `Snippet`. Replace the callers at `mcpserver/search.go:162` and `batch.go:230`. Remove `ExtractSnippet` and the `capBytes(..., snippetMaxBytes)` wrap if `Snippet` already bounds the size; keep the cap if a fence can reach 2048 (spec §7).
+- [ ] **Step 3: Implement** `Snippet`. Replace the callers at `mcpserver/search.go:162` and `batch.go:230`. Remove `ExtractSnippet` and `SearchResult.Highlighted`. Remove the `capBytes(..., snippetMaxBytes)` wrap if `Snippet` already bounds the size; keep the cap if a fence can reach 2048 (spec §7).
 - [ ] **Step 4: Run** `go test ./internal/store ./internal/mcpserver -count=1`. Expected: PASS.
 - [ ] **Step 5: Commit** `feat(store): v2 block snippets`.
 
@@ -224,6 +269,7 @@
   - The `RankChunks` change.
   - Batch keeps limit 20, own source first, then scope `session` (or `worktree` with no session); no lean, cap or dedupe text.
   - For every `chunks.json` case whose title now differs, add a `chunks:title-empty` row listing the case ids, and update the KNOWN-DIFFS test so the list is enforced.
+  - Delete code with no caller left: `SanitizeQuery`, `SanitizeTrigramQuery`, `quoteOr`, `dedupeTokens`, `levenshtein` and `maxEditDistance` if `typo.go` has its own, plus anything else `grep` shows unused. Their only tests go in Task 7 with the TS goldens; delete the ones that test only removed code here.
 - [ ] **Step 4: Run** `go test ./... -count=1`. Expected: PASS.
 - [ ] **Step 5: Commit** `feat: empty span titles; execute preview uses v2 terms`.
 
@@ -231,31 +277,15 @@
 - the diff stat since A and test output;
 - for one fixed corpus, the rendered `ctx_search` reply of a 3-query call before (6a tip) and after, trimmed to 40 lines each.
 
-### Task 7: v2 ranking goldens (spec §10)
+### Task 7: Ranking golden passes; TS goldens go (spec §10)
 
 **Files:**
-- Modify: `tools/golden-gen/gen-v2.mjs` (new set `ranking`)
-- Create: `testdata/golden/v2-ranking.json`, `internal/mcpserver/golden_v2_ranking_test.go`
+- Modify: `internal/mcpserver/golden_v2_ranking_test.go` (remove the expected-failure switch)
 - Delete: `testdata/golden/search.json`, `testdata/golden/snippets.json`, `testdata/golden/sanitize.json`, and their tests and loader code. Edit `KNOWN-DIFFS.md` to drop the notes on them.
-- Modify: `internal/store` (a test-only helper writing given chunks through `insertSource`, e.g. in an `export_test.go`, or an exported `IndexChunksForTest` if mcpserver needs it: pick the smaller and say which)
-
-**Interfaces:**
-- The golden JSON holds, per case:
-  - the sources in creation order (`id, label, kind, session_id, worktree, bytes_total`);
-  - the chunks (`source_id, ord, title, body`);
-  - the `ctx_search` arguments (`queries`, `scope`, `source`, `offset`) and the session and worktree of the call;
-  - v2's reply text.
-
-- [ ] **Step 1: Extend `gen-v2.mjs`.** Add a `ranking` case set covering every case listed in spec §10, plus the odd-word inputs of Review Focus 1. Before each case's cleanup, read v2's `chunks` and `sources` tables with `node:sqlite`. Run it in a scratch copy as Global Constraints say:
-  `node tools/golden-gen/gen-v2.mjs <scratch v2 copy> testdata/golden/v2-ranking.json ranking`
-- [ ] **Step 2: Write `TestGoldenV2Ranking`.**
-  - For each case: fresh store; insert the recorded sources and chunks in order, setting the session and worktree; store a `source_text` of length `bytes_total` (spec §10).
-  - Run `ctx_search` through the handler with the case arguments.
-  - Compare with v2's reply after mapping source handles (`s<id>`) by creation order.
-  - Allowed diffs come from `ranking:` rows in `V2-KNOWN-DIFFS.md`. A listed diff that disappears fails, as for the other goldens.
-- [ ] **Step 3: Run** `go test ./internal/mcpserver -run TestGoldenV2Ranking -count=1`. Expected: PASS, or failures that are true port bugs. Fix those in the store or mcpserver code with a unit test first. Report every remaining diff and why it is a real difference, before adding a row.
-- [ ] **Step 4: Delete** the TS search, snippet and sanitize goldens and their tests. Then run `go test ./... -count=1`. Expected: PASS.
-- [ ] **Step 5: Commit** `test: v2 ranking goldens; drop TS search, snippet and sanitize goldens`. Commit the generator change in the same commit.
+- [ ] **Step 1: Remove the expected-failure switch** of `TestGoldenV2Ranking` (Task 0).
+- [ ] **Step 2: Run** `go test ./internal/mcpserver -run TestGoldenV2Ranking -count=1`. Expected: PASS, or failures that are true port bugs. Fix those in the store or mcpserver code with a unit test first. Report every remaining diff and why it is a real difference, before adding a row.
+- [ ] **Step 3: Delete** the TS search, snippet and sanitize goldens and their tests. Then run `go test ./... -count=1`. Expected: PASS.
+- [ ] **Step 4: Commit** `test: v2 ranking golden passes; drop TS search, snippet and sanitize goldens`.
 
 ### Task 8: Replay harness, benchmarks, docs
 
@@ -266,14 +296,14 @@
 **Interfaces:**
 - `replay_test.go`: `TestReplay` skips unless `REPLAY_DB` and `REPLAY_IN` are set.
   - It copies `REPLAY_DB` into `t.TempDir()` and opens it, which migrates it.
-  - It reads JSONL lines `{"cwd":..., "queries":[...], "source":..., "scope":...}`.
+  - It reads the JSONL that `tools/audit/ctx_search_inputs.py` writes: one line per call, `{"id", "ts", "cwd", "session", "input"}`, where `input` holds `queries` (a list, or a string in a few old calls), `source`, `scope` and `sort`. Timeline calls (`sort: "timeline"`) are skipped and counted.
   - For each query: identity from `config.Resolve(cwd)`; scope `worktree` when the project key exists in the DB, else `project`; `Limit 6`, via `SearchWithFallback`.
   - It writes to `REPLAY_OUT` a JSON summary with:
     - `queries`, `errors`, `zero_hits` and `mean_hits`;
     - `p50_ms` and `p95_ms`;
     - per query, the top-5 `(source label, ord)` list without content.
   - It writes no content and no query text to the log.
-  - Base for comparison: the same file runs on the 6a tip, because `SearchWithFallback` and its options exist there. Keep it compiling on both.
+  - Base for comparison: the same file runs on the 6a tip, because `SearchWithFallback` and its options exist there. Keep it compiling on both. Base and branch must run on the same DB snapshot file.
 
 - [ ] **Step 1: Write** `TestReplay`, plus a self-test `TestReplaySynthetic`: a temp DB and a 3-line JSONL produce the expected summary counts.
 - [ ] **Step 2: Benchmarks.** Run `BenchmarkSearchTrigram`, `BenchmarkSearchCommonPrefix` and `BenchmarkReindexSource` on base and branch at the same load (scratch worktree for base, as in 6a). Also run `python3 -I bench/hook-latency.py bin/cmgo-hook` on both.
