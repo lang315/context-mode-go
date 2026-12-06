@@ -3,8 +3,9 @@ package store
 // Compact runs VACUUM when free pages are at least minFree of the file, then
 // truncates the WAL that VACUUM filled (PR 6a spec §4). It reports whether it
 // vacuumed. VACUUM fails with "database is locked" while another connection
-// holds a transaction; the error is returned. A busy checkpoint is ignored:
-// the WAL then shrinks at a later checkpoint.
+// holds the write lock; the error is returned. A read transaction does not
+// block VACUUM but blocks the TRUNCATE checkpoint: its busy result is ignored
+// and the WAL shrinks at a later checkpoint.
 func (s *Store) Compact(minFree float64) (bool, error) {
 	var free, pages int64
 	if err := s.db.QueryRow("PRAGMA freelist_count").Scan(&free); err != nil {
