@@ -203,3 +203,27 @@ func TestPurgeProjectDropsCallRows(t *testing.T) {
 		}
 	}
 }
+
+// Stats fills Agents for a linked session only.
+func TestStatsAgents(t *testing.T) {
+	s := openTest(t)
+	if err := s.SetSessionCC("s1", "/p", 4242); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AddToolStatExec("srv", 4242, "/p", "2026-12-01 10:00:00", "ctx_search", 10, 0, 0, "t1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AddCallAgent("t1", "Explore"); err != nil {
+		t.Fatal(err)
+	}
+	st, err := s.Stats(StatsQuery{ServerID: "srv", CCPID: 4242, Project: "/p"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []AgentStat{{Type: "Explore", Calls: 1, Returned: 10}}; !reflect.DeepEqual(st.Agents, want) {
+		t.Fatalf("linked Agents = %+v, want %+v", st.Agents, want)
+	}
+	if st, err = s.Stats(StatsQuery{ServerID: "srv", Project: "/p"}); err != nil || st.Agents != nil {
+		t.Fatalf("unlinked Agents = %+v, %v; want nil", st.Agents, err)
+	}
+}

@@ -46,7 +46,7 @@ func registerIndex(s *mcp.Server, d *Deps) {
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: new(false), OpenWorldHint: new(true)},
 	}, func(ctx context.Context, req *mcp.CallToolRequest) (res *mcp.CallToolResult, _ error) {
 		var raw int64
-		defer func() { d.Stats.Record(d, "ctx_index", raw, res) }()
+		defer func() { d.Stats.Record(d, "ctx_index", callID(req), raw, res) }()
 		res, raw = indexTool(ctx, d, req.Params.Arguments, callRootsOf(req))
 		return res, nil
 	})

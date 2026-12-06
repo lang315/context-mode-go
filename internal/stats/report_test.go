@@ -1,6 +1,7 @@
 package stats
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -170,5 +171,70 @@ func TestFormatLifetimeNotMeasuredSingular(t *testing.T) {
 	r := Report{Version: "x", Now: now, LifetimeUnmeasured: 1}
 	if got := Format(r); !strings.Contains(got, "  ·  1 ctx_execute call not measured  ·  ") {
 		t.Errorf("singular missing:\n%s", got)
+	}
+}
+
+// agentRow is a By agent row in the tool row format.
+func agentRow(name string, calls, kept, returned int64) string {
+	return fmt.Sprintf("  %-22s %4d calls  %9s kept  %9s returned", name, calls, KB(kept), KB(returned))
+}
+
+func agentReport(tools []ToolRow, agents []AgentRow) string {
+	return Format(Report{Version: "t", Now: now, SessionLinked: true, SessionStart: now, Tools: tools, Agents: agents})
+}
+
+// The By agent block follows the tool rows: main session (the session's
+// totals minus the subagent rows), then each subagent type.
+func TestFormatAgents(t *testing.T) {
+	tools := []ToolRow{
+		{"ctx_execute", 30, 81920, 1048576, 0},
+		{"ctx_search", 20, 15360, 524288, 0},
+	}
+	agents := []AgentRow{{"Explore", 2, 20480, 3072}, {"general-purpose", 9, 307200, 12288}}
+	out := agentReport(tools, agents)
+	block := lines(
+		agentRow("ctx_search", 20, 524288, 15360),
+		"",
+		"By agent",
+		agentRow("main session", 39, 1572864-327680, 81920),
+		agentRow("general-purpose", 9, 307200, 12288),
+		agentRow("Explore", 2, 20480, 3072),
+		"",
+		"Session memory",
+	)
+	if !strings.Contains(out, block) {
+		t.Fatalf("no By agent block in:\n%s\nwant:\n%s", out, block)
+	}
+	t.Logf("rendered:\n%s", out)
+}
+
+func TestFormatAgentsNone(t *testing.T) {
+	if out := agentReport([]ToolRow{{"ctx_search", 1, 10, 0, 0}}, nil); strings.Contains(out, "By agent") {
+		t.Fatalf("By agent with no agents:\n%s", out)
+	}
+}
+
+// Review Focus 2: subagent rows larger than the session's totals (rows of
+// an old binary) never print a negative main session.
+func TestFormatAgentsMainClamp(t *testing.T) {
+	out := agentReport([]ToolRow{{"ctx_search", 5, 50, 100, 0}}, []AgentRow{{"Explore", 9, 300, 60}})
+	if want := "By agent\n" + agentRow("main session", 0, 0, 0) + "\n"; !strings.Contains(out, want) {
+		t.Fatalf("want %q in:\n%s", want, out)
+	}
+}
+
+func TestFormatAgentsNameCut(t *testing.T) {
+	name := strings.Repeat("ü", 30)
+	out := agentReport([]ToolRow{{"ctx_search", 5, 0, 0, 0}}, []AgentRow{{name, 1, 0, 0}})
+	if want := agentRow(strings.Repeat("ü", 21)+"…", 1, 0, 0) + "\n"; !strings.Contains(out, want) {
+		t.Fatalf("want %q in:\n%s", want, out)
+	}
+}
+
+func TestFormatAgentsOrder(t *testing.T) {
+	out := agentReport([]ToolRow{{"ctx_search", 20, 0, 0, 0}}, []AgentRow{{"b-agent", 3, 0, 0}, {"c", 5, 0, 0}, {"a-agent", 3, 0, 0}})
+	want := lines("By agent", agentRow("main session", 9, 0, 0), agentRow("c", 5, 0, 0), agentRow("a-agent", 3, 0, 0), agentRow("b-agent", 3, 0, 0), "")
+	if !strings.Contains(out, want) {
+		t.Fatalf("want:\n%s\nin:\n%s", want, out)
 	}
 }

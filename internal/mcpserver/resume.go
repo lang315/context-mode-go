@@ -31,7 +31,7 @@ func registerResume(s *mcp.Server, d *Deps) {
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true, DestructiveHint: new(bool), OpenWorldHint: new(bool)},
 	}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		res := resumeTool(d, req.Params.Arguments)
-		d.Stats.Record(d, "ctx_resume", 0, res)
+		d.Stats.Record(d, "ctx_resume", callID(req), 0, res)
 		return res, nil
 	})
 }

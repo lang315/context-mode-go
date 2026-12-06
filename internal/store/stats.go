@@ -164,9 +164,10 @@ type StatsQuery struct {
 type StatsSnapshot struct {
 	SessionID     string
 	SessionLinked bool
-	SessionStart  string     // 'YYYY-MM-DD HH:MM:SS' UTC; "" when not linked
-	Tools         []ToolStat // linked session's rows, else this server's rows; by tool name
-	Raw           int64      // bytes processed: Kept + Returned over the Tools that have a raw size
+	SessionStart  string      // 'YYYY-MM-DD HH:MM:SS' UTC; "" when not linked
+	Tools         []ToolStat  // linked session's rows, else this server's rows; by tool name
+	Agents        []AgentStat // linked session's subagent rows (PR 5 spec §2.5); nil when not linked
+	Raw           int64       // bytes processed: Kept + Returned over the Tools that have a raw size
 	// Redirects and RedirectBytes are the linked session's "redirect" events:
 	// their count and SUM(bytes_avoided).
 	Redirects, RedirectBytes int64 // read-redirected tips are not redirects: the Read still runs
@@ -251,6 +252,9 @@ WHERE session_id = ? AND category = 'redirect' AND type <> 'read-redirected'`, s
 			return st, err
 		}
 		if st.Categories, st.Events, err = s.categories(st.SessionID); err != nil {
+			return st, err
+		}
+		if st.Agents, err = s.SessionAgents(st.SessionID); err != nil {
 			return st, err
 		}
 	}
