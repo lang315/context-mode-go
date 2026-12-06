@@ -8,7 +8,8 @@ PR 6 is split (Q105). 6a, this spec, changes storage and two chunk sizes and lea
 
 - Searching the trigram table no longer maps each hit to a chunk with two full-table scans. Today this costs about 120 ms at 20k chunks in 200 sources, and 1.19 s at 20k chunks in 2 sources (facts-cmgo §7).
 - Deleting a source's chunks (re-index, Bash compaction, cleanup, purge, remap) and finding a hit's `ord` no longer scan whole FTS tables.
-- The FTS index stops growing with deleted data. On a copy of the live DB, 3 MB of chunk text took 62 MB of trigram index and 10 MB of porter index; after an `optimize` they were 8.9 MB and 1.3 MB, and a `VACUUM` took the file from 122 MB to 47 MB.
+- The FTS index stops growing with deleted data. On a copy of the live DB, 3 MB of chunk text took 62 MB of trigram index and 10 MB of porter index; after an `optimize` they were 8.9 MB and 1.3 MB. Through the Go store in WAL mode, with a second connection open: migration 9 took 0.73 s, `VACUUM` 0.27 s, and after `wal_checkpoint(TRUNCATE)` the file was 45.5 MB with an empty WAL (from 122 MB). Before the checkpoint the WAL held 45.8 MB.
+- Why it grew: the existing `optimize` runs after every 50 `Index` calls of one process (store/index.go:55, 142). A `serve` process rarely reaches 50, and Bash compaction never counts, so in practice it never ran.
 - A `ctx_execute` preview and a `ctx_batch` section can show their own output again (§5).
 
 Non-goals: ranking, snippets, reply text (6b). The chunkers themselves (Q108). `session_events` size.
@@ -17,7 +18,7 @@ Non-goals: ranking, snippets, reply text (6b). The chunkers themselves (Q108). `
 
 ### 2.1 Invariants
 
-1. A source's chunks have contiguous rowids in `chunks`: `first_chunk .. first_chunk + chunk_count - 1`. They are written in one transaction, so this holds for every writer (checked on the live DB: 136 of 136 sources).
+1. A source's chunks have contiguous rowids in `chunks`: `first_chunk .. first_chunk + chunk_count - 1`. `insertSource` is the only writer of chunks (callers: `Index`, `IndexBashOutput`, `import`), it writes all of a source's chunks in one transaction, and nothing appends to an existing source. Checked on the live DB: 136 of 136 sources.
 2. A chunk has the same rowid and `source_id` in `chunks` and `chunks_trigram` (live DB: 2,216 of 2,216 chunks already do).
 3. `sources.first_chunk` is the rowid of the source's first chunk, or NULL when unknown (a row written by an older binary, or a source whose chunks are not contiguous). A source with no chunks has NULL.
 
@@ -47,7 +48,7 @@ INSERT INTO chunks (chunks) VALUES ('optimize');
 ### 2.3 Writers
 
 - `insertSource` inserts each chunk into `chunks`, then into `chunks_trigram` with `rowid` set to the `chunks` rowid. It sets `sources.first_chunk` to the first chunk's rowid (NULL when there are no chunks).
-- Every delete of a source's chunks goes through one helper. For a source with `first_chunk`, it deletes `WHERE rowid BETWEEN first_chunk AND first_chunk + chunk_count - 1 AND source_id = ?` in both tables. The `source_id` test keeps the delete safe if a range were wrong. For a source with NULL `first_chunk` it uses today's `WHERE source_id = ?` scan. Callers: `replaceSource`, `CleanupIfDue`, `PurgeProject`, `PurgeSource`, `RemapProjects` (store/index.go:21-22, store.go:364-367, purge.go:42-45 and 88-92, remap.go:157).
+- Every delete of a source's chunks goes through one helper. For a source with `first_chunk`, it deletes `WHERE rowid BETWEEN first_chunk AND first_chunk + chunk_count - 1 AND source_id = ?` in both tables. FTS5 plans this as a rowid range (`EXPLAIN QUERY PLAN`: `SCAN chunks_trigram VIRTUAL TABLE INDEX 0:><`), where `WHERE source_id = ?` is a full scan (`INDEX 0:`). The `source_id` test keeps the delete safe if a range were wrong. For a source with NULL `first_chunk` it uses today's `WHERE source_id = ?` scan. Callers: `replaceSource`, `CleanupIfDue`, `PurgeProject`, `PurgeSource`, `RemapProjects` (store/index.go:21-22, store.go:364-367, purge.go:42-45 and 88-92, remap.go:157).
 - `replaceSource` looks up the ids first and does nothing to the FTS tables when there are none, which is the case for every Bash compaction (its label carries the tool use id).
 
 ### 2.4 Readers
@@ -73,13 +74,14 @@ INSERT INTO chunks (chunks) VALUES ('optimize');
 INSERT INTO chunks_trigram (chunks_trigram) VALUES ('optimize');
 ```
 
-On the live copy, after deleting 70% of the chunks, both took 0.09 s together, and on an index that was already compact, under 0.01 s. FTS5 `secure-delete` is not used: deleting the same chunks took 2.1 s instead of 0.22 s and the index did not shrink.
+On the live copy, after deleting 70% of the chunks, both took 0.09 s together, and on an index that was already compact, under 0.01 s. The existing every-50-calls `optimize` stays. FTS5 `secure-delete` is not used: deleting the same chunks took 2.1 s instead of 0.22 s and the index did not shrink.
 
 ## 4. One VACUUM at install (Q118)
 
 `cmgo install`, after it opens the store (which runs migration 9) and after the key remap, runs `VACUUM` once when the free pages are at least a quarter of the file (`PRAGMA freelist_count` against `PRAGMA page_count`).
 
-- On success it prints `cmgo: compacted <path>: <before> -> <after>` with sizes in MB.
+- `VACUUM` writes the whole new file into the WAL, so it is followed by `PRAGMA wal_checkpoint(TRUNCATE)`. Sizes count `cmgo.db` plus `cmgo.db-wal`.
+- On success it prints `cmgo: compacted <path>: <before> -> <after>` with sizes in MB. If the checkpoint reports busy (a session holds a read transaction), the WAL shrinks at a later checkpoint and the line says `(WAL truncated later)`.
 - On any error, for example a busy DB while sessions are open, it prints `cmgo: compaction skipped (<error>); run cmgo install again after closing Claude Code sessions` and install still succeeds.
 - No periodic `VACUUM`: it rewrites the whole file each time.
 
@@ -111,6 +113,7 @@ What is not counted against a query's share is the `## <q>` head (at most 260 B)
   - A `ctx_batch` with 5 queries shows its own output in each section that has a hit.
 - install: VACUUM runs when the free list is large and prints the sizes; a held write lock gives the skipped line and exit 0.
 - Benchmark `BenchmarkSearchTrigram` in `internal/store`: 20k chunks as 200 sources × 100 chunks and as 2 sources × 10,000 chunks, pooled search. Numbers before (run on the base commit) and after go in the PR.
+- Benchmark `BenchmarkReindexSource` in `internal/store`: re-index an existing label (so `replaceSource` deletes its chunks) in a DB of 20k chunks, before and after. The Bash compaction bench does not cover this: its labels are new, so nothing is deleted.
 - `bench/hook-latency.py`: `posttooluse bash compact (20 KB)` is not slower than on base, measured at the same load.
 - DB size on a copy of the live DB: after migration 9 and `optimize`, and after `VACUUM`.
 - The usual evidence: gofmt, vet, `go test`, the `-race` tail, `go list -deps ./cmd/cmgo-hook` clean.
