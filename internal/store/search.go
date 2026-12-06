@@ -36,6 +36,7 @@ type SearchResult struct {
 	Ord                    int // 0-based chunk position in its source, by rowid
 	worktree, session      string
 	firstChunk             sql.NullInt64 // sources.first_chunk of the hit's source
+	chunkCount             int           // sources.chunk_count of the hit's source
 }
 
 // scopeWhere is the sources filter of a scope (upstream surface plan Task 3):
@@ -170,7 +171,7 @@ func (s *Store) ftsSearch(table, match string, limit int, o SearchOpts) ([]Searc
 		var r SearchResult
 		var ct, at string
 		var sourceID int64
-		if err := rows.Scan(&r.Title, &r.Content, &ct, &r.Source, &r.Rank, &r.Highlighted, &at, &r.ChunkID, &sourceID, &r.worktree, &r.session, &r.firstChunk); err != nil {
+		if err := rows.Scan(&r.Title, &r.Content, &ct, &r.Source, &r.Rank, &r.Highlighted, &at, &r.ChunkID, &sourceID, &r.worktree, &r.session, &r.firstChunk, &r.chunkCount); err != nil {
 			return nil, err
 		}
 		r.ContentType = ContentType(ct)
@@ -193,7 +194,7 @@ func ftsSQL(table, where string) string {
 		join = " JOIN chunks ON chunks.rowid = chunks_trigram.rowid AND chunks.source_id = chunks_trigram.source_id"
 	}
 	return "SELECT " + table + ".title, " + table + ".content, " + table + ".content_type, sources.label, " +
-		"bm25(" + table + ", 5.0, 1.0) AS rank, highlight(" + table + ", 1, char(2), char(3)), sources.indexed_at, " + table + ".rowid, " + table + ".source_id, sources.worktree, sources.session_id, sources.first_chunk " +
+		"bm25(" + table + ", 5.0, 1.0) AS rank, highlight(" + table + ", 1, char(2), char(3)), sources.indexed_at, " + table + ".rowid, " + table + ".source_id, sources.worktree, sources.session_id, sources.first_chunk, sources.chunk_count " +
 		"FROM " + table + " JOIN sources ON sources.id = " + table + ".source_id" + join +
 		" WHERE " + table + " MATCH ?" + where + " ORDER BY rank LIMIT ?"
 }

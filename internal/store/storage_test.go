@@ -456,3 +456,29 @@ func TestTrigramSearchPlan(t *testing.T) {
 		t.Errorf("no chunks step in the plan")
 	}
 }
+
+// A wrong first_chunk never gives a negative or out-of-range Ord: the hit
+// falls back to the count query.
+func TestOrdGuardWrongFirstChunk(t *testing.T) {
+	s := openTest(t)
+	id := put(t, s, tk("/p"), "x", "guard marker one", "guard marker two", "guard marker three")
+	for _, shift := range []int{5, -5} {
+		if _, err := s.db.Exec("UPDATE sources SET first_chunk = first_chunk + ? WHERE id = ?", shift, id); err != nil {
+			t.Fatal(err)
+		}
+		res, err := s.SearchWithFallback("guard marker", SearchOpts{Project: "/p", Worktree: "/p", Scope: "project", Limit: 5})
+		if err != nil || len(res) != 3 {
+			t.Fatalf("shift %d: hits %d, %v", shift, len(res), err)
+		}
+		for _, h := range res {
+			var want int
+			s.db.QueryRow("SELECT count(*) FROM chunks WHERE source_id = ? AND rowid < ?", id, h.ChunkID).Scan(&want)
+			if h.Ord != want || h.Ord < 0 || h.Ord > 2 {
+				t.Errorf("shift %d: Ord %d, want %d", shift, h.Ord, want)
+			}
+		}
+		if _, err := s.db.Exec("UPDATE sources SET first_chunk = first_chunk - ? WHERE id = ?", shift, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
