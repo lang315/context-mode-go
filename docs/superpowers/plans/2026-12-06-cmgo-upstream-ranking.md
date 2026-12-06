@@ -24,6 +24,8 @@
 - `store/snippet.ts`;
 - `tools/search.ts:220-375` (reply shaping).
 
+The owner approved this plan on 2026-12-07.
+
 ## Global Constraints
 
 - **Branch:** `upstream-v2-ranking`, base `9ca061a` (6a tip), with the spec commits on top. Do not push.
