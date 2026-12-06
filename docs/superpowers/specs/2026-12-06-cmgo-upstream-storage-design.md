@@ -142,3 +142,5 @@ What is not counted against a query's share is the `## <q>` head (at most 260 B)
 - **Q123.** A trigram hit whose rowid does not match a chunk of the same source is dropped.
 - **Q124.** Known-diff id `chunks:output-1024`, only if a golden changes.
 - **Q125.** CLAUDE.md edit by the reviewer at the end.
+- **Q127.** `serve` fills NULL `first_chunk` at every start; one read query when nothing is missing.
+- **Q128.** `BenchmarkReindexSource` covers `replaceSource` deleting an existing source.

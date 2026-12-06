@@ -10,6 +10,8 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-06-cmgo-upstream-storage-design.md` (read §2-§8 first). Facts: `docs/superpowers/research/2026-12-04-upstream-v2/pr6-facts-cmgo.md` §4-§8.
 
+The owner approved this plan and decisions Q126-Q128 on 2026-12-06.
+
 ## Global Constraints
 
 - Branch `upstream-v2-storage`, base `546283a` (PR 5 tip). Do not push.
