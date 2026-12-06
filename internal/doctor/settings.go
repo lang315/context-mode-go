@@ -75,6 +75,17 @@ func checkHooks(path string, st install.Status, err error) string {
 	if len(missing) > 0 {
 		return "[WARN] Hooks: missing " + strings.Join(missing, ", ") + " — fix: cmgo install"
 	}
+	// The PostToolUse and PostToolUseFailure entries that record a ctx_*
+	// call's subagent (PR 5 spec §3.4).
+	missing = nil
+	for _, he := range install.HookEvents {
+		if he.Matcher == install.CallAgentMatcher && !slices.Contains(st.CallAgentEvents, he.Event) {
+			missing = append(missing, he.Event)
+		}
+	}
+	if len(missing) > 0 {
+		return "[WARN] Hooks: " + strings.Join(missing, ", ") + " " + install.CallAgentMatcher + " entry missing — fix: cmgo install"
+	}
 	return fmt.Sprintf("[OK] Hooks: %d/%d events registered in %s", n, n, path)
 }
 

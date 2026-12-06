@@ -24,6 +24,7 @@ func script(t *testing.T, dir, name, body string) string {
 
 func TestCheckHooks(t *testing.T) {
 	all := []string{"PreToolUse", "PostToolUse", "PostToolUseFailure", "UserPromptSubmit", "SessionStart", "Stop", "PreCompact"}
+	both := []string{"PostToolUse", "PostToolUseFailure"}
 	p := "/c/settings.json"
 	cases := []struct {
 		name string
@@ -31,7 +32,9 @@ func TestCheckHooks(t *testing.T) {
 		err  error
 		want string
 	}{
-		{"all", install.Status{Events: all}, nil, "[OK] Hooks: 7/7 events registered in /c/settings.json"},
+		{"all", install.Status{Events: all, CallAgentEvents: both}, nil, "[OK] Hooks: 7/7 events registered in /c/settings.json"},
+		{"call agent missing", install.Status{Events: all}, nil, "[WARN] Hooks: PostToolUse, PostToolUseFailure mcp__cmgo__.* entry missing — fix: cmgo install"},
+		{"call agent failure missing", install.Status{Events: all, CallAgentEvents: both[:1]}, nil, "[WARN] Hooks: PostToolUseFailure mcp__cmgo__.* entry missing — fix: cmgo install"},
 		{"some missing", install.Status{Events: all[:4]}, nil, "[WARN] Hooks: missing SessionStart, Stop, PreCompact — fix: cmgo install"},
 		{"none", install.Status{}, nil, "[WARN] Hooks: missing " + strings.Join(all, ", ") + " — fix: cmgo install"},
 		{"unreadable", install.Status{}, errors.New("parse /c/settings.json: bad"), "[FAIL] Hooks: could not read /c/settings.json — parse /c/settings.json: bad"},

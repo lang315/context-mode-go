@@ -42,7 +42,8 @@ func TestDoctorCmdPasses(t *testing.T) {
 	root := doctorHome(t)
 	hook := filepath.Join(root, "bin", "cmgo-hook")
 	os.MkdirAll(filepath.Dir(hook), 0o755)
-	os.WriteFile(hook, []byte("#!/bin/sh\necho cmgo-hook "+version+"\n"), 0o755)
+	// It answers version only: the round trip's pretooluse prints nothing.
+	os.WriteFile(hook, []byte("#!/bin/sh\n[ \"$1\" = version ] && echo cmgo-hook "+version+"\nexit 0\n"), 0o755)
 	err := install.Install(install.Options{
 		SettingsPath: filepath.Join(root, "home", ".claude", "settings.json"), ClaudeJSONPath: filepath.Join(root, "home", ".claude.json"),
 		Binary: filepath.Join(root, "bin", "cmgo"), HookBinary: hook, Stdout: io.Discard, Stderr: io.Discard,

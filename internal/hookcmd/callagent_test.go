@@ -112,3 +112,9 @@ func TestCallAgentNoToolUseID(t *testing.T) {
 		assertNoDB(t, "posttooluse", ctxCall(id+`,"agent_id":"a1","agent_type":"Explore"`))
 	}
 }
+
+// The doctor round trip's stdin (PR 5 spec §3.5) on a fresh data dir with no
+// MCP-ready sentinel opens no store: doctor's runs must not pay migrations.
+func TestPreToolUseNoStore(t *testing.T) {
+	assertNoDB(t, "pretooluse", `{"session_id":"cmgo-doctor","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"ls"},"tool_use_id":"cmgo-doctor"}`)
+}
