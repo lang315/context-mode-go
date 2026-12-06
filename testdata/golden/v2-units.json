@@ -1,0 +1,582 @@
+{
+  "upstream": "v2.2.7",
+  "cases": [
+    {
+      "fn": "match",
+      "input": "config loader",
+      "output": {
+        "porter": "\"config\"* OR \"loader\"*",
+        "all": "\"config\"* \"loader\"*",
+        "trigram": "\"config\" OR \"loader\" OR \"config loader\""
+      }
+    },
+    {
+      "fn": "match",
+      "input": "the a",
+      "output": {
+        "porter": "\"the\"* OR \"a\"*",
+        "all": "\"the\"* \"a\"*",
+        "trigram": "\"the\" OR \"the a\""
+      }
+    },
+    {
+      "fn": "match",
+      "input": "say \"hi\"",
+      "output": {
+        "porter": "\"say\"* OR \"\"\"hi\"\"\"*",
+        "all": "\"say\"* \"\"\"hi\"\"\"*",
+        "trigram": "\"say\" OR \"\"\"hi\"\"\" OR \"say \"\"hi\"\"\""
+      }
+    },
+    {
+      "fn": "match",
+      "input": "ab cd",
+      "output": {
+        "porter": "\"ab\"* OR \"cd\"*",
+        "all": "\"ab\"* \"cd\"*",
+        "trigram": "\"ab cd\""
+      }
+    },
+    {
+      "fn": "match",
+      "input": "tiếng việt",
+      "output": {
+        "porter": "\"tiếng\"* OR \"việt\"*",
+        "all": "\"tiếng\"* \"việt\"*",
+        "trigram": "\"tiếng\" OR \"việt\" OR \"tiếng việt\""
+      }
+    },
+    {
+      "fn": "match",
+      "input": "",
+      "output": {
+        "porter": "",
+        "all": "",
+        "trigram": ""
+      }
+    },
+    {
+      "fn": "match",
+      "input": "a\tb",
+      "output": {
+        "porter": "\"b\"*",
+        "all": "\"b\"*",
+        "trigram": "\"a b\""
+      }
+    },
+    {
+      "fn": "match",
+      "input": "a b",
+      "output": {
+        "porter": "\"b\"*",
+        "all": "\"b\"*",
+        "trigram": "\"a b\""
+      }
+    },
+    {
+      "fn": "match",
+      "input": "x x y",
+      "output": {
+        "porter": "\"x\"* OR \"y\"*",
+        "all": "\"x\"* \"y\"*",
+        "trigram": "\"x x y\""
+      }
+    },
+    {
+      "fn": "match",
+      "input": "a\u0000b",
+      "output": {
+        "porter": "\"b\"*",
+        "all": "\"b\"*",
+        "trigram": "\"a b\""
+      }
+    },
+    {
+      "fn": "match",
+      "input": "-",
+      "output": {
+        "porter": "\"-\"*",
+        "all": "\"-\"*",
+        "trigram": ""
+      }
+    },
+    {
+      "fn": "match",
+      "input": "\"",
+      "output": {
+        "porter": "\"\"\"\"*",
+        "all": "\"\"\"\"*",
+        "trigram": ""
+      }
+    },
+    {
+      "fn": "match",
+      "input": "*",
+      "output": {
+        "porter": "\"*\"*",
+        "all": "\"*\"*",
+        "trigram": ""
+      }
+    },
+    {
+      "fn": "match",
+      "input": "(",
+      "output": {
+        "porter": "\"(\"*",
+        "all": "\"(\"*",
+        "trigram": ""
+      }
+    },
+    {
+      "fn": "match",
+      "input": "AND",
+      "output": {
+        "porter": "\"AND\"*",
+        "all": "\"AND\"*",
+        "trigram": "\"AND\""
+      }
+    },
+    {
+      "fn": "match",
+      "input": "NEAR(x",
+      "output": {
+        "porter": "\"NEAR(x\"*",
+        "all": "\"NEAR(x\"*",
+        "trigram": "\"NEAR(x\""
+      }
+    },
+    {
+      "fn": "match",
+      "input": "a:b",
+      "output": {
+        "porter": "\"a:b\"*",
+        "all": "\"a:b\"*",
+        "trigram": "\"a:b\""
+      }
+    },
+    {
+      "fn": "match",
+      "input": "'",
+      "output": {
+        "porter": "\"'\"*",
+        "all": "\"'\"*",
+        "trigram": ""
+      }
+    },
+    {
+      "fn": "match",
+      "input": "alpha -",
+      "output": {
+        "porter": "\"alpha\"* OR \"-\"*",
+        "all": "\"alpha\"* \"-\"*",
+        "trigram": "\"alpha\" OR \"alpha -\""
+      }
+    },
+    {
+      "fn": "match",
+      "input": "Config.Loader",
+      "output": {
+        "porter": "\"Config.Loader\"*",
+        "all": "\"Config.Loader\"*",
+        "trigram": "\"Config.Loader\""
+      }
+    },
+    {
+      "fn": "match",
+      "input": "load_config loadConfig",
+      "output": {
+        "porter": "\"load_config\"* OR \"loadConfig\"*",
+        "all": "\"load_config\"* \"loadConfig\"*",
+        "trigram": "\"load_config\" OR \"loadConfig\" OR \"load_config loadConfig\""
+      }
+    },
+    {
+      "fn": "match",
+      "input": "  lead and trail  ",
+      "output": {
+        "porter": "\"lead\"* OR \"trail\"*",
+        "all": "\"lead\"* \"trail\"*",
+        "trigram": "\"lead\" OR \"trail\" OR \"lead and trail\""
+      }
+    },
+    {
+      "fn": "match",
+      "input": "a b",
+      "output": {
+        "porter": "\"b\"*",
+        "all": "\"b\"*",
+        "trigram": "\"a b\""
+      }
+    },
+    {
+      "fn": "match",
+      "input": "ab",
+      "output": {
+        "porter": "\"ab\"*",
+        "all": "\"ab\"*",
+        "trigram": ""
+      }
+    },
+    {
+      "fn": "match",
+      "input": "abc",
+      "output": {
+        "porter": "\"abc\"*",
+        "all": "\"abc\"*",
+        "trigram": "\"abc\""
+      }
+    },
+    {
+      "fn": "match",
+      "input": "the quick fox",
+      "output": {
+        "porter": "\"quick\"* OR \"fox\"*",
+        "all": "\"quick\"* \"fox\"*",
+        "trigram": "\"quick\" OR \"fox\" OR \"the quick fox\""
+      }
+    },
+    {
+      "fn": "match",
+      "input": "how to do it",
+      "output": {
+        "porter": "\"how\"* OR \"to\"* OR \"do\"* OR \"it\"*",
+        "all": "\"how\"* \"to\"* \"do\"* \"it\"*",
+        "trigram": "\"how\" OR \"how to do it\""
+      }
+    },
+    {
+      "fn": "snippet",
+      "id": "best-block",
+      "input": {
+        "body": "one line 0 of the paragraph with some filler words\none line 1 of the paragraph with some filler words\n\nneedle second block line 0 of the paragraph with some filler words\nneedle second block line 1 of the paragraph with some filler words\nneedle second block line 2 of the paragraph with some filler words\n\nthree line 0 of the paragraph with some filler words\nthree line 1 of the paragraph with some filler words",
+        "query": "needle"
+      },
+      "output": "one line 0 of the paragraph with some filler words\none line 1 of the paragraph with some filler words\n\nneedle second block line 0 of the paragraph with some filler words\nneedle second block line 1 of the paragraph with some filler words\nneedle second block line 2 of the paragraph with some filler words\n\nthree line 0 of the paragraph with some filler words\nthree line 1 of the paragraph with some filler words"
+    },
+    {
+      "fn": "snippet",
+      "id": "fence-1500",
+      "input": {
+        "body": "intro text\n\n```js\nconst val0 = compute(0); // step 0\nconst val1 = compute(1); // step 1\nconst val2 = compute(2); // step 2\nconst val3 = compute(3); // step 3\nconst val4 = compute(4); // step 4\nconst val5 = compute(5); // step 5\nconst val6 = compute(6); // step 6\nconst val7 = compute(7); // step 7\nconst val8 = compute(8); // step 8\nconst val9 = compute(9); // step 9\nconst val10 = compute(10); // step 10\nconst val11 = compute(11); // step 11\nconst val12 = compute(12); // step 12\nconst val13 = compute(13); // step 13\nconst val14 = compute(14); // step 14\nconst val15 = compute(15); // step 15\nconst val16 = compute(16); // step 16\nconst val17 = compute(17); // step 17\nconst val18 = compute(18); // step 18\nconst val19 = compute(19); // step 19\nconst val20 = compute(20); // step 20\nconst val21 = compute(21); // step 21\nconst val22 = compute(22); // step 22\nconst val23 = compute(23); // step 23\nconst val24 = compute(24); // step 24\nconst val25 = compute(25); // step 25\nconst val26 = compute(26); // step 26\nconst val27 = compute(27); // step 27\nconst val28 = compute(28); // step 28\nconst val29 = compute(29); // step 29\nconst val30 = compute(30); // step 30\nconst val31 = compute(31); // step 31\n```\n\nclosing text",
+        "query": "val7"
+      },
+      "output": "intro text\n\n```js\nconst val0 = compute(0); // step 0\nconst val1 = compute(1); // step 1\nconst val2 = compute(2); // step 2\nconst val3 = compute(3); // step 3\nconst val4 = compute(4); // step 4\nconst val5 = compute(5); // step 5\nconst val6 = compute(6); // step 6\nconst val7 = compute(7); // step 7\nconst val8 = compute(8); // step 8\nconst val9 = compute(9); // step 9\nconst val10 = compute(10); // step 10\nconst val11 = compute(11); // step 11\nconst val12 = compute(12); // step 12\nconst val13 = compute(13); // step 13\nconst val14 = compute(14); // step 14\nconst val15 = compute(15); // step 15\nconst val16 = compute(16); // step 16\nconst val17 = compute(17); // step 17\nconst val18 = compute(18); // step 18\nconst val19 = compute(19); // step 19\nconst val20 = compute(20); // step 20\nconst val21 = compute(21); // step 21\nconst val22 = compute(22); // step 22\nconst val23 = compute(23); // step 23\nconst val24 = compute(24); // step 24\nconst val25 = compute(25); // step 25\nconst val26 = compute(26); // step 26\nconst val27 = compute(27); // step 27\nconst val28 = compute(28); // step 28\nconst val29 = compute(29); // step 29\nconst val30 = compute(30); // step 30\nconst val31 = compute(31); // step 31\n```\n\nclosing text"
+    },
+    {
+      "fn": "snippet",
+      "id": "fence-6k",
+      "input": {
+        "body": "```js\nconst val0 = compute(0); // step 0\nconst val1 = compute(1); // step 1\nconst val2 = compute(2); // step 2\nconst val3 = compute(3); // step 3\nconst val4 = compute(4); // step 4\nconst val5 = compute(5); // step 5\nconst val6 = compute(6); // step 6\nconst val7 = compute(7); // step 7\nconst val8 = compute(8); // step 8\nconst val9 = compute(9); // step 9\nconst val10 = compute(10); // step 10\nconst val11 = compute(11); // step 11\nconst val12 = compute(12); // step 12\nconst val13 = compute(13); // step 13\nconst val14 = compute(14); // step 14\nconst val15 = compute(15); // step 15\nconst val16 = compute(16); // step 16\nconst val17 = compute(17); // step 17\nconst val18 = compute(18); // step 18\nconst val19 = compute(19); // step 19\nconst val20 = compute(20); // step 20\nconst val21 = compute(21); // step 21\nconst val22 = compute(22); // step 22\nconst val23 = compute(23); // step 23\nconst val24 = compute(24); // step 24\nconst val25 = compute(25); // step 25\nconst val26 = compute(26); // step 26\nconst val27 = compute(27); // step 27\nconst val28 = compute(28); // step 28\nconst val29 = compute(29); // step 29\nconst val30 = compute(30); // step 30\nconst val31 = compute(31); // step 31\nconst val32 = compute(32); // step 32\nconst val33 = compute(33); // step 33\nconst val34 = compute(34); // step 34\nconst val35 = compute(35); // step 35\nconst val36 = compute(36); // step 36\nconst val37 = compute(37); // step 37\nconst val38 = compute(38); // step 38\nconst val39 = compute(39); // step 39\nconst val40 = compute(40); // step 40\nconst val41 = compute(41); // step 41\nconst val42 = compute(42); // step 42\nconst val43 = compute(43); // step 43\nconst val44 = compute(44); // step 44\nconst val45 = compute(45); // step 45\nconst val46 = compute(46); // step 46\nconst val47 = compute(47); // step 47\nconst val48 = compute(48); // step 48\nconst val49 = compute(49); // step 49\nconst val50 = compute(50); // step 50\nconst val51 = compute(51); // step 51\nconst val52 = compute(52); // step 52\nconst val53 = compute(53); // step 53\nconst val54 = compute(54); // step 54\nconst val55 = compute(55); // step 55\nconst val56 = compute(56); // step 56\nconst val57 = compute(57); // step 57\nconst val58 = compute(58); // step 58\nconst val59 = compute(59); // step 59\nconst val60 = compute(60); // step 60\nconst val61 = compute(61); // step 61\nconst val62 = compute(62); // step 62\nconst val63 = compute(63); // step 63\nconst val64 = compute(64); // step 64\nconst val65 = compute(65); // step 65\nconst val66 = compute(66); // step 66\nconst val67 = compute(67); // step 67\nconst val68 = compute(68); // step 68\nconst val69 = compute(69); // step 69\nconst val70 = compute(70); // step 70\nconst val71 = compute(71); // step 71\nconst val72 = compute(72); // step 72\nconst val73 = compute(73); // step 73\nconst val74 = compute(74); // step 74\nconst val75 = compute(75); // step 75\nconst val76 = compute(76); // step 76\nconst val77 = compute(77); // step 77\nconst val78 = compute(78); // step 78\nconst val79 = compute(79); // step 79\nconst val80 = compute(80); // step 80\nconst val81 = compute(81); // step 81\nconst val82 = compute(82); // step 82\nconst val83 = compute(83); // step 83\nconst val84 = compute(84); // step 84\nconst val85 = compute(85); // step 85\nconst val86 = compute(86); // step 86\nconst val87 = compute(87); // step 87\nconst val88 = compute(88); // step 88\nconst val89 = compute(89); // step 89\nconst val90 = compute(90); // step 90\nconst val91 = compute(91); // step 91\nconst val92 = compute(92); // step 92\nconst val93 = compute(93); // step 93\nconst val94 = compute(94); // step 94\nconst val95 = compute(95); // step 95\nconst val96 = compute(96); // step 96\nconst val97 = compute(97); // step 97\nconst val98 = compute(98); // step 98\nconst val99 = compute(99); // step 99\nconst val100 = compute(100); // step 100\nconst val101 = compute(101); // step 101\nconst val102 = compute(102); // step 102\nconst val103 = compute(103); // step 103\nconst val104 = compute(104); // step 104\nconst val105 = compute(105); // step 105\nconst val106 = compute(106); // step 106\nconst val107 = compute(107); // step 107\nconst val108 = compute(108); // step 108\nconst val109 = compute(109); // step 109\nconst val110 = compute(110); // step 110\nconst val111 = compute(111); // step 111\nconst val112 = compute(112); // step 112\nconst val113 = compute(113); // step 113\nconst val114 = compute(114); // step 114\nconst val115 = compute(115); // step 115\nconst val116 = compute(116); // step 116\nconst val117 = compute(117); // step 117\nconst val118 = compute(118); // step 118\nconst val119 = compute(119); // step 119\nconst val120 = compute(120); // step 120\nconst val121 = compute(121); // step 121\nconst val122 = compute(122); // step 122\nconst val123 = compute(123); // step 123\nconst val124 = compute(124); // step 124\nconst val125 = compute(125); // step 125\nconst val126 = compute(126); // step 126\nconst val127 = compute(127); // step 127\nconst val128 = compute(128); // step 128\nconst val129 = compute(129); // step 129\nconst val130 = compute(130); // step 130\nconst val131 = compute(131); // step 131\nconst val132 = compute(132); // step 132\nconst val133 = compute(133); // step 133\nconst val134 = compute(134); // step 134\nconst val135 = compute(135); // step 135\nconst val136 = compute(136); // step 136\nconst val137 = compute(137); // step 137\nconst val138 = compute(138); // step 138\nconst val139 = compute(139); // step 139\nconst val140 = compute(140); // step 140\nconst val141 = compute(141); // step 141\nconst val142 = compute(142); // step 142\nconst val143 = compute(143); // step 143\nconst val144 = compute(144); // step 144\nconst val145 = compute(145); // step 145\nconst val146 = compute(146); // step 146\nconst val147 = compute(147); // step 147\nconst val148 = compute(148); // step 148\nconst val149 = compute(149); // step 149\n```",
+        "query": "val77"
+      },
+      "output": "```js\nconst val77 = compute(77); // step 77\nconst val78 = compute(78); // step 78\nconst val79 = compute(79); // step 79\nconst val80 = compute(80); // step 80\nconst val81 = compute(81); // step 81\nconst val82 = compute(82); // step 82\nconst val83 = compute(83); // step 83\nconst val84 = compute(84); // step 84\nconst val85 = compute(85); // step 85\nconst val86 = compute(86); // step 86\nconst val87 = compute(87); // step 87\nconst val88 = compute(88); // step 88\nconst val89 = compute(89); // step 89\nconst val90 = compute(90); // step 90\nconst val91 = compute(91); // step 91\nconst val92 = compute(92); // step 92\nconst val93 = compute(93); // step 93\nconst val94 = compute(94); // step 94\nconst val95 = compute(95); // step 95\nconst val96 = compute(96); // step 96\nconst val97 = compute(97); // step 97\nconst val98 = compute(98); // step 98\nconst val99 = compute(99); // step 99\nconst val100 = compute(100); // step 100\nconst val101 = compute(101); // step 101\nconst val102 = compute(102); // step 102\nconst val103 = compute(103); // step 103\nconst val104 = compute(104); // step 104\nconst val105 = compute(105); // step 105\nconst val106 = compute(106); // step 106\nconst val107 = compute(107); // step 107\nconst val108 = compute(108); // step 108\nconst val109 = compute(109); // step 109\nconst val110 = compute(110); // step 110\nconst val111 = compute(111); // step 111\nconst val112 = compute(112); // step 112\nconst val113 = compute(113); // step 113\nconst val114 = compute(114); // step 114\nconst val115 = compute(115); // step 115\nconst val116 = compute(116); // step 116\nconst val117 = compute(117); // step 117\nconst val118 = compute(118); // step 118\nconst val119 = compute(119); // step 119\nconst val120 = compute(120); // step 120\nconst val121 = compute(121); // step 121\nconst val122 = compute(122); // step 122\nconst val123 = compute(123); // step 123\nconst val124 = compute(124); // step 124\nconst val125 = compute(125); // step 125\nconst val126 = compute(126); // step 126\n```\n[lines 78-127 of 150]"
+    },
+    {
+      "fn": "snippet",
+      "id": "fence-unclosed",
+      "input": {
+        "body": "```py\nx0 = 0\nx1 = 1\nx2 = 2\nx3 = 3\nx4 = 4\nx5 = 5\nx6 = 6\nx7 = 7\nx8 = 8\nx9 = 9\nx10 = 10\nx11 = 11\nx12 = 12\nx13 = 13\nx14 = 14\nx15 = 15\nx16 = 16\nx17 = 17\nx18 = 18\nx19 = 19\nx20 = 20\nx21 = 21\nx22 = 22\nx23 = 23\nx24 = 24\nx25 = 25\nx26 = 26\nx27 = 27\nx28 = 28\nx29 = 29\nx30 = 30\nx31 = 31\nx32 = 32\nx33 = 33\nx34 = 34\nx35 = 35\nx36 = 36\nx37 = 37\nx38 = 38\nx39 = 39\nx40 = 40\nx41 = 41\nx42 = 42\nx43 = 43\nx44 = 44\nx45 = 45\nx46 = 46\nx47 = 47\nx48 = 48\nx49 = 49\nx50 = 50\nx51 = 51\nx52 = 52\nx53 = 53\nx54 = 54\nx55 = 55\nx56 = 56\nx57 = 57\nx58 = 58\nx59 = 59\nx60 = 60\nx61 = 61\nx62 = 62\nx63 = 63\nx64 = 64\nx65 = 65\nx66 = 66\nx67 = 67\nx68 = 68\nx69 = 69\nx70 = 70\nx71 = 71\nx72 = 72\nx73 = 73\nx74 = 74\nx75 = 75\nx76 = 76\nx77 = 77\nx78 = 78\nx79 = 79",
+        "query": "x50"
+      },
+      "output": "```py\nx0 = 0\nx1 = 1\nx2 = 2\nx3 = 3\nx4 = 4\nx5 = 5\nx6 = 6\nx7 = 7\nx8 = 8\nx9 = 9\nx10 = 10\nx11 = 11\nx12 = 12\nx13 = 13\nx14 = 14\nx15 = 15\nx16 = 16\nx17 = 17\nx18 = 18\nx19 = 19\nx20 = 20\nx21 = 21\nx22 = 22\nx23 = 23\nx24 = 24\nx25 = 25\nx26 = 26\nx27 = 27\nx28 = 28\nx29 = 29\nx30 = 30\nx31 = 31\nx32 = 32\nx33 = 33\nx34 = 34\nx35 = 35\nx36 = 36\nx37 = 37\nx38 = 38\nx39 = 39\nx40 = 40\nx41 = 41\nx42 = 42\nx43 = 43\nx44 = 44\nx45 = 45\nx46 = 46\nx47 = 47\nx48 = 48\nx49 = 49\nx50 = 50\nx51 = 51\nx52 = 52\nx53 = 53\nx54 = 54\nx55 = 55\nx56 = 56\nx57 = 57\nx58 = 58\nx59 = 59\nx60 = 60\nx61 = 61\nx62 = 62\nx63 = 63\nx64 = 64\nx65 = 65\nx66 = 66\nx67 = 67\nx68 = 68\nx69 = 69\nx70 = 70\nx71 = 71\nx72 = 72\nx73 = 73\nx74 = 74\nx75 = 75\nx76 = 76\nx77 = 77\nx78 = 78\nx79 = 79"
+    },
+    {
+      "fn": "snippet",
+      "id": "long-line",
+      "input": {
+        "body": "word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word target word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word ",
+        "query": "target"
+      },
+      "output": "word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word target word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word "
+    },
+    {
+      "fn": "snippet",
+      "id": "long-code-line",
+      "input": {
+        "body": "```\ny = a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + needle\n```",
+        "query": "needle"
+      },
+      "output": "```\na + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + needle\n```\n[lines 1-1 of 1]"
+    },
+    {
+      "fn": "snippet",
+      "id": "identifier",
+      "input": {
+        "body": "plain prose about config\n\nthe function load_config reads a file\n\nloadConfig is also called",
+        "query": "loadConfig"
+      },
+      "output": "plain prose about config\n\nthe function load_config reads a file\n\nloadConfig is also called"
+    },
+    {
+      "fn": "snippet",
+      "id": "identifier-dotted",
+      "input": {
+        "body": "see src/core/store.ts for details\n\nunrelated paragraph",
+        "query": "src/core/store.ts"
+      },
+      "output": "see src/core/store.ts for details\n\nunrelated paragraph"
+    },
+    {
+      "fn": "snippet",
+      "id": "typo-retry",
+      "input": {
+        "body": "this paragraph has configuration inside\n\nanother block",
+        "query": "configuraton"
+      },
+      "output": "this paragraph has configuration inside\n\nanother block"
+    },
+    {
+      "fn": "snippet",
+      "id": "no-match",
+      "input": {
+        "body": "alpha beta\n\ngamma delta",
+        "query": "zzzzz"
+      },
+      "output": "alpha beta\n\ngamma delta"
+    },
+    {
+      "fn": "snippet",
+      "id": "empty",
+      "input": {
+        "body": "",
+        "query": "alpha"
+      },
+      "output": ""
+    },
+    {
+      "fn": "snippet",
+      "id": "stopwords-only",
+      "input": {
+        "body": "the quick brown fox\n\nthe end",
+        "query": "the"
+      },
+      "output": "the quick brown fox\n\nthe end"
+    },
+    {
+      "fn": "snippet",
+      "id": "multibyte-line",
+      "input": {
+        "body": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé needle üüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüü",
+        "query": "needle"
+      },
+      "output": "needle üüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüü"
+    },
+    {
+      "fn": "snippet",
+      "id": "prose-window",
+      "input": {
+        "body": "alpha line 0 of the paragraph with some filler words\nalpha line 1 of the paragraph with some filler words\nalpha line 2 of the paragraph with some filler words\nalpha line 3 of the paragraph with some filler words\nalpha line 4 of the paragraph with some filler words\nalpha line 5 of the paragraph with some filler words\nalpha line 6 of the paragraph with some filler words\nalpha line 7 of the paragraph with some filler words\nalpha line 8 of the paragraph with some filler words\nalpha line 9 of the paragraph with some filler words\nalpha line 10 of the paragraph with some filler words\nalpha line 11 of the paragraph with some filler words\nalpha line 12 of the paragraph with some filler words\nalpha line 13 of the paragraph with some filler words\nalpha line 14 of the paragraph with some filler words\nalpha line 15 of the paragraph with some filler words\nalpha line 16 of the paragraph with some filler words\nalpha line 17 of the paragraph with some filler words\nalpha line 18 of the paragraph with some filler words\nalpha line 19 of the paragraph with some filler words\nalpha line 20 of the paragraph with some filler words\nalpha line 21 of the paragraph with some filler words\nalpha line 22 of the paragraph with some filler words\nalpha line 23 of the paragraph with some filler words\nalpha line 24 of the paragraph with some filler words\nalpha line 25 of the paragraph with some filler words\nalpha line 26 of the paragraph with some filler words\nalpha line 27 of the paragraph with some filler words\nalpha line 28 of the paragraph with some filler words\nalpha line 29 of the paragraph with some filler words\nalpha line 30 of the paragraph with some filler words\nalpha line 31 of the paragraph with some filler words\nalpha line 32 of the paragraph with some filler words\nalpha line 33 of the paragraph with some filler words\nalpha line 34 of the paragraph with some filler words\nalpha line 35 of the paragraph with some filler words\nalpha line 36 of the paragraph with some filler words\nalpha line 37 of the paragraph with some filler words\nalpha line 38 of the paragraph with some filler words\nalpha line 39 of the paragraph with some filler words\nneedle here\nomega line 0 of the paragraph with some filler words\nomega line 1 of the paragraph with some filler words\nomega line 2 of the paragraph with some filler words\nomega line 3 of the paragraph with some filler words\nomega line 4 of the paragraph with some filler words\nomega line 5 of the paragraph with some filler words\nomega line 6 of the paragraph with some filler words\nomega line 7 of the paragraph with some filler words\nomega line 8 of the paragraph with some filler words\nomega line 9 of the paragraph with some filler words\nomega line 10 of the paragraph with some filler words\nomega line 11 of the paragraph with some filler words\nomega line 12 of the paragraph with some filler words\nomega line 13 of the paragraph with some filler words\nomega line 14 of the paragraph with some filler words\nomega line 15 of the paragraph with some filler words\nomega line 16 of the paragraph with some filler words\nomega line 17 of the paragraph with some filler words\nomega line 18 of the paragraph with some filler words\nomega line 19 of the paragraph with some filler words\nomega line 20 of the paragraph with some filler words\nomega line 21 of the paragraph with some filler words\nomega line 22 of the paragraph with some filler words\nomega line 23 of the paragraph with some filler words\nomega line 24 of the paragraph with some filler words\nomega line 25 of the paragraph with some filler words\nomega line 26 of the paragraph with some filler words\nomega line 27 of the paragraph with some filler words\nomega line 28 of the paragraph with some filler words\nomega line 29 of the paragraph with some filler words\nomega line 30 of the paragraph with some filler words\nomega line 31 of the paragraph with some filler words\nomega line 32 of the paragraph with some filler words\nomega line 33 of the paragraph with some filler words\nomega line 34 of the paragraph with some filler words\nomega line 35 of the paragraph with some filler words\nomega line 36 of the paragraph with some filler words\nomega line 37 of the paragraph with some filler words\nomega line 38 of the paragraph with some filler words\nomega line 39 of the paragraph with some filler words",
+        "query": "needle"
+      },
+      "output": "needle here\nomega line 0 of the paragraph with some filler words\nomega line 1 of the paragraph with some filler words\nomega line 2 of the paragraph with some filler words\nomega line 3 of the paragraph with some filler words\nomega line 4 of the paragraph with some filler words\nomega line 5 of the paragraph with some filler words\nomega line 6 of the paragraph with some filler words\nomega line 7 of the paragraph with some filler words\nomega line 8 of the paragraph with some filler words\nomega line 9 of the paragraph with some filler words\nomega line 10 of the paragraph with some filler words\nomega line 11 of the paragraph with some filler words\nomega line 12 of the paragraph with some filler words\nomega line 13 of the paragraph with some filler words"
+    },
+    {
+      "fn": "snippet",
+      "id": "two-words",
+      "input": {
+        "body": "first block has alpha only\n\nsecond block has alpha and beta together\n\nthird beta only",
+        "query": "alpha beta"
+      },
+      "output": "first block has alpha only\n\nsecond block has alpha and beta together\n\nthird beta only"
+    },
+    {
+      "fn": "snippet",
+      "id": "tilde-fence",
+      "input": {
+        "body": "~~~\ncode alpha\n~~~\n\ntext",
+        "query": "alpha"
+      },
+      "output": "~~~\ncode alpha\n~~~\n\ntext"
+    },
+    {
+      "fn": "snippet",
+      "id": "crlf",
+      "input": {
+        "body": "alpha one\r\nalpha two\r\n\r\nbeta",
+        "query": "alpha"
+      },
+      "output": "alpha one\r\nalpha two\r\n\r\nbeta"
+    },
+    {
+      "fn": "typo",
+      "id": "basic",
+      "docs": [
+        "configuration loader module",
+        "configuration file reader",
+        "network socket handler"
+      ],
+      "input": [
+        "configuraton"
+      ],
+      "output": null
+    },
+    {
+      "fn": "typo",
+      "id": "basic",
+      "docs": [
+        "configuration loader module",
+        "configuration file reader",
+        "network socket handler"
+      ],
+      "input": [
+        "loadr"
+      ],
+      "output": [
+        "\"loader\"*"
+      ]
+    },
+    {
+      "fn": "typo",
+      "id": "basic",
+      "docs": [
+        "configuration loader module",
+        "configuration file reader",
+        "network socket handler"
+      ],
+      "input": [
+        "xyzzyq"
+      ],
+      "output": null
+    },
+    {
+      "fn": "typo",
+      "id": "basic",
+      "docs": [
+        "configuration loader module",
+        "configuration file reader",
+        "network socket handler"
+      ],
+      "input": [
+        "modul"
+      ],
+      "output": null
+    },
+    {
+      "fn": "typo",
+      "id": "basic",
+      "docs": [
+        "configuration loader module",
+        "configuration file reader",
+        "network socket handler"
+      ],
+      "input": [
+        "configuraton",
+        "handlr"
+      ],
+      "output": [
+        "\"handler\"*"
+      ]
+    },
+    {
+      "fn": "typo",
+      "id": "basic",
+      "docs": [
+        "configuration loader module",
+        "configuration file reader",
+        "network socket handler"
+      ],
+      "input": [
+        "conf"
+      ],
+      "output": null
+    },
+    {
+      "fn": "typo",
+      "id": "basic",
+      "docs": [
+        "configuration loader module",
+        "configuration file reader",
+        "network socket handler"
+      ],
+      "input": [
+        "Configuraton"
+      ],
+      "output": null
+    },
+    {
+      "fn": "typo",
+      "id": "basic",
+      "docs": [
+        "configuration loader module",
+        "configuration file reader",
+        "network socket handler"
+      ],
+      "input": [
+        "sockt",
+        "reader"
+      ],
+      "output": [
+        "\"reader\"*",
+        "\"socket\"*"
+      ]
+    },
+    {
+      "fn": "typo",
+      "id": "ties",
+      "docs": [
+        "database databases",
+        "databass",
+        "database"
+      ],
+      "input": [
+        "databse"
+      ],
+      "output": [
+        "\"databas\"*"
+      ]
+    },
+    {
+      "fn": "typo",
+      "id": "ties",
+      "docs": [
+        "database databases",
+        "databass",
+        "database"
+      ],
+      "input": [
+        "databas"
+      ],
+      "output": [
+        "\"databas\"*"
+      ]
+    },
+    {
+      "fn": "typo",
+      "id": "stemmed",
+      "docs": [
+        "running runners runs",
+        "stemming tests"
+      ],
+      "input": [
+        "runnning"
+      ],
+      "output": null
+    },
+    {
+      "fn": "typo",
+      "id": "stemmed",
+      "docs": [
+        "running runners runs",
+        "stemming tests"
+      ],
+      "input": [
+        "stemmng"
+      ],
+      "output": null
+    },
+    {
+      "fn": "typo",
+      "id": "stemmed",
+      "docs": [
+        "running runners runs",
+        "stemming tests"
+      ],
+      "input": [
+        "testz"
+      ],
+      "output": [
+        "\"test\"*"
+      ]
+    }
+  ]
+}
