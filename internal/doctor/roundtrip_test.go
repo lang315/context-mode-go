@@ -2,10 +2,13 @@ package doctor
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -96,5 +99,59 @@ func TestRoundTripStopsAtFirstFailure(t *testing.T) {
 	}
 	if roundTripTimeout = old; old != 5*time.Second {
 		t.Fatalf("timeout %v, want 5s", old)
+	}
+}
+
+// A hung hook that forked leaves no grandchild behind: the whole process
+// group is killed at the timeout (ctx_doctor runs inside cmgo serve).
+func TestRoundTripKillsProcessGroup(t *testing.T) {
+	old := roundTripTimeout
+	roundTripTimeout = 500 * time.Millisecond
+	t.Cleanup(func() { roundTripTimeout = old })
+	dir := t.TempDir()
+	pidFile := filepath.Join(dir, "pid")
+	hook := script(t, dir, "cmgo-hook", `sleep 30 &
+echo $! > '`+pidFile+`'
+sleep 10`)
+	if got := checkHookRoundTrip(context.Background(), hook); !strings.Contains(got, "timed out") {
+		t.Fatalf("got %q", got)
+	}
+	b, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { syscall.Kill(pid, syscall.SIGKILL) })
+	deadline := time.Now().Add(time.Second)
+	for {
+		err := syscall.Kill(pid, 0)
+		if errors.Is(err, syscall.ESRCH) {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("grandchild %d still alive after the check (kill 0: %v)", pid, err)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// Output past 64 KiB is not buffered and is not a JSON object.
+func TestRoundTripOutputCap(t *testing.T) {
+	hook := script(t, t.TempDir(), "cmgo-hook", `head -c 1048576 /dev/zero | tr '\0' x`)
+	want := `[FAIL] Hook round trip: output is not a JSON object: "` + strings.Repeat("x", 100) + `" — fix: cmgo install`
+	if got := checkHookRoundTrip(context.Background(), hook); got != want {
+		t.Fatalf("got %q", got)
+	}
+	var w capWriter
+	for range 16 {
+		if n, err := w.Write(make([]byte, 64<<10)); n != 64<<10 || err != nil {
+			t.Fatalf("Write = %d, %v", n, err)
+		}
+	}
+	if w.buf.Len() > 64<<10 || !w.over {
+		t.Fatalf("buffered %d bytes, over %v", w.buf.Len(), w.over)
 	}
 }

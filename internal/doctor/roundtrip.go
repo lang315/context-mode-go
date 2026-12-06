@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -16,9 +17,10 @@ import (
 var roundTripTimeout = 5 * time.Second
 
 const (
-	roundTripRuns  = 3
-	roundTripSlow  = 50 * time.Millisecond
-	roundTripInput = `{"session_id":"cmgo-doctor","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"ls"},"tool_use_id":"cmgo-doctor"}`
+	roundTripRuns      = 3
+	roundTripMaxOutput = 64 << 10 // stdout bytes kept; more is not one JSON object
+	roundTripSlow      = 50 * time.Millisecond
+	roundTripInput     = `{"session_id":"cmgo-doctor","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"ls"},"tool_use_id":"cmgo-doctor"}`
 )
 
 // checkHookRoundTrip runs `<hookBin> pretooluse` roundTripRuns times, each in
@@ -53,8 +55,12 @@ func hookRun(ctx context.Context, hookBin string) (time.Duration, string) {
 	cmd := exec.CommandContext(ctx, hookBin, "pretooluse")
 	cmd.Env = append(os.Environ(), "CMGO_DIR="+dir) // the last value of a key wins
 	cmd.Stdin = strings.NewReader(roundTripInput)
-	var out bytes.Buffer
+	var out capWriter
 	cmd.Stdout = &out
+	// ctx_doctor runs this inside cmgo serve: a hung hook's own children die
+	// with it, in its process group.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = 100 * time.Millisecond // a child holding stdout open must not outlive the timeout
 	start := time.Now()
 	err = cmd.Run()
@@ -65,8 +71,22 @@ func hookRun(ctx context.Context, hookBin string) (time.Duration, string) {
 	if err != nil {
 		return 0, err.Error()
 	}
-	if o := bytes.TrimSpace(out.Bytes()); len(o) > 0 && (o[0] != '{' || !json.Valid(o)) {
+	if o := bytes.TrimSpace(out.buf.Bytes()); out.over || len(o) > 0 && (o[0] != '{' || !json.Valid(o)) {
 		return 0, fmt.Sprintf("output is not a JSON object: %q", string(o[:min(len(o), 100)]))
 	}
 	return d, ""
+}
+
+// capWriter keeps the first roundTripMaxOutput bytes written to it and
+// notes whether more came; it never fails a write.
+type capWriter struct {
+	buf  bytes.Buffer
+	over bool
+}
+
+func (w *capWriter) Write(p []byte) (int, error) {
+	n := min(len(p), roundTripMaxOutput-w.buf.Len())
+	w.buf.Write(p[:n])
+	w.over = w.over || n < len(p)
+	return len(p), nil
 }
