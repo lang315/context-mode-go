@@ -63,9 +63,14 @@ func (s *Store) pooled(query string, o SearchOpts) ([]SearchResult, error) {
 	return s.withOrd(res[o.Offset:min(len(res), o.Offset+o.Limit)])
 }
 
-// withOrd fills Ord: the hit's chunk position in its source, by rowid.
+// withOrd fills Ord: the hit's chunk position in its source, by rowid. With
+// first_chunk it is the offset into the source's range.
 func (s *Store) withOrd(res []SearchResult) ([]SearchResult, error) {
 	for i := range res {
+		if res[i].firstChunk.Valid {
+			res[i].Ord = int(res[i].ChunkID - res[i].firstChunk.Int64)
+			continue
+		}
 		if err := s.db.QueryRow("SELECT count(*) FROM chunks WHERE source_id = ? AND rowid < ?", res[i].SourceID, res[i].ChunkID).Scan(&res[i].Ord); err != nil {
 			return nil, err
 		}

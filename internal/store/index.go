@@ -16,17 +16,12 @@ type Key struct{ Project, Worktree, Session string }
 // replaceSource deletes the source with k's (project, worktree) and label,
 // with its chunks; its source_text row goes with it (trigger).
 func replaceSource(tx *sql.Tx, k Key, label string) error {
-	ids := "SELECT id FROM sources WHERE project = ? AND worktree = ? AND label = ?"
-	for _, q := range []string{
-		"DELETE FROM chunks WHERE source_id IN (" + ids + ")",
-		"DELETE FROM chunks_trigram WHERE source_id IN (" + ids + ")",
-		"DELETE FROM sources WHERE project = ? AND worktree = ? AND label = ?",
-	} {
-		if _, err := tx.Exec(q, k.Project, k.Worktree, label); err != nil {
-			return err
-		}
+	where := "project = ? AND worktree = ? AND label = ?"
+	if _, err := deleteSourceChunks(tx, where, k.Project, k.Worktree, label); err != nil {
+		return err
 	}
-	return nil
+	_, err := tx.Exec("DELETE FROM sources WHERE "+where, k.Project, k.Worktree, label)
+	return err
 }
 
 // IndexResult reports one Index call.
@@ -263,7 +258,11 @@ type StoredChunk struct {
 
 // SourceChunks returns the chunks of a source in rowid order.
 func (s *Store) SourceChunks(sourceID int64) ([]StoredChunk, error) {
-	rows, err := s.db.Query("SELECT rowid, title, content FROM chunks WHERE source_id = ? ORDER BY rowid", sourceID)
+	where, args, err := s.sourceChunkWhere(sourceID)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.Query("SELECT rowid, title, content FROM chunks WHERE "+where+" ORDER BY rowid", args...)
 	if err != nil {
 		return nil, err
 	}

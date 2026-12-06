@@ -141,14 +141,23 @@ type Card struct {
 // SourceCard reads the card of source id.
 func (s *Store) SourceCard(id int64) (Card, error) {
 	var c Card
-	err := s.db.QueryRow(`SELECT label, chunk_count, COALESCE(
-  (SELECT length(CAST(body AS BLOB)) FROM source_text WHERE source_id = ?1),
-  (SELECT COALESCE(SUM(length(CAST(content AS BLOB))), 0) FROM chunks WHERE source_id = ?1))
-FROM sources WHERE id = ?1`, id).Scan(&c.Label, &c.Chunks, &c.Bytes)
+	var first sql.NullInt64
+	var body sql.NullInt64
+	err := s.db.QueryRow(`SELECT label, chunk_count, first_chunk, (SELECT length(CAST(body AS BLOB)) FROM source_text WHERE source_id = ?1)
+FROM sources WHERE id = ?1`, id).Scan(&c.Label, &c.Chunks, &first, &body)
 	c.Kind = "content"
 	if strings.HasPrefix(c.Label, "http://") || strings.HasPrefix(c.Label, "https://") {
 		c.Kind = "url"
 	}
+	if err != nil {
+		return c, err
+	}
+	if body.Valid {
+		c.Bytes = body.Int64
+		return c, nil
+	}
+	where, args := chunkFilter(first, c.Chunks, id)
+	err = s.db.QueryRow("SELECT COALESCE(SUM(length(CAST(content AS BLOB))), 0) FROM chunks WHERE "+where, args...).Scan(&c.Bytes)
 	return c, err
 }
 
@@ -160,7 +169,11 @@ func (s *Store) SourceText(id int64) (string, error) {
 	if err == nil || !errors.Is(err, sql.ErrNoRows) {
 		return body, err
 	}
-	rows, err := s.db.Query("SELECT content FROM chunks WHERE source_id = ? ORDER BY rowid", id)
+	where, args, err := s.sourceChunkWhere(id)
+	if err != nil {
+		return "", err
+	}
+	rows, err := s.db.Query("SELECT content FROM chunks WHERE "+where+" ORDER BY rowid", args...)
 	if err != nil {
 		return "", err
 	}

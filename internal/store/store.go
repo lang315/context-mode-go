@@ -374,11 +374,7 @@ func (s *Store) CleanupIfDue(now time.Time, retention, every time.Duration) (int
 	bashCutoff := now.Add(-BashSourceRetention).UTC().Format(sqliteTime)
 	// bash: sources (compacted Bash results) only serve their session.
 	stale := "datetime(indexed_at) < datetime(?1) OR (label LIKE 'bash:%' AND datetime(indexed_at) < datetime(?2))"
-	old := "SELECT id FROM sources WHERE " + stale
-	if _, err := tx.Exec("DELETE FROM chunks WHERE source_id IN ("+old+")", cutoff, bashCutoff); err != nil {
-		return 0, err
-	}
-	if _, err := tx.Exec("DELETE FROM chunks_trigram WHERE source_id IN ("+old+")", cutoff, bashCutoff); err != nil {
+	if _, err := deleteSourceChunks(tx, stale, cutoff, bashCutoff); err != nil {
 		return 0, err
 	}
 	res, err := tx.Exec("DELETE FROM sources WHERE "+stale, cutoff, bashCutoff)

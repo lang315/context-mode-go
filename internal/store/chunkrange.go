@@ -1,0 +1,75 @@
+package store
+
+import (
+	"database/sql"
+	"errors"
+)
+
+// chunkFilter is the WHERE fragment (without WHERE) selecting one source's
+// chunks in either FTS table: its rowid range when first_chunk is known, else
+// every row with its source_id (a scan). The source_id test stays with the
+// range so a wrong range never reaches another source's rows (PR 6a spec §2.3).
+func chunkFilter(first sql.NullInt64, count int, sourceID int64) (string, []any) {
+	if first.Valid && count > 0 {
+		return "rowid BETWEEN ? AND ? AND source_id = ?", []any{first.Int64, first.Int64 + int64(count) - 1, sourceID}
+	}
+	return "source_id = ?", []any{sourceID}
+}
+
+// deleteSourceChunks deletes, from both FTS tables, the chunks of every
+// sources row matching where (a predicate over sources columns, with args
+// bound in order). It returns the number of chunks rows deleted and leaves
+// the sources rows to the caller. A source with no chunks costs nothing.
+func deleteSourceChunks(tx *sql.Tx, where string, args ...any) (int64, error) {
+	type src struct {
+		id    int64
+		first sql.NullInt64
+		count int
+	}
+	rows, err := tx.Query("SELECT id, first_chunk, chunk_count FROM sources WHERE "+where, args...)
+	if err != nil {
+		return 0, err
+	}
+	var srcs []src
+	for rows.Next() {
+		var x src
+		if err := rows.Scan(&x.id, &x.first, &x.count); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		srcs = append(srcs, x)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	var total int64
+	for _, x := range srcs {
+		if x.count == 0 && !x.first.Valid {
+			continue
+		}
+		f, a := chunkFilter(x.first, x.count, x.id)
+		n, err := execCount(tx, "DELETE FROM chunks WHERE "+f, a...)
+		if err != nil {
+			return 0, err
+		}
+		total += n
+		if _, err := tx.Exec("DELETE FROM chunks_trigram WHERE "+f, a...); err != nil {
+			return 0, err
+		}
+	}
+	return total, nil
+}
+
+// sourceChunkWhere is chunkFilter for source id, read from its sources row.
+// A missing row gets the scan, as every reader had before first_chunk.
+func (s *Store) sourceChunkWhere(id int64) (string, []any, error) {
+	var first sql.NullInt64
+	var count int
+	err := s.db.QueryRow("SELECT first_chunk, chunk_count FROM sources WHERE id = ?", id).Scan(&first, &count)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", nil, err
+	}
+	w, a := chunkFilter(first, count, id)
+	return w, a, nil
+}
