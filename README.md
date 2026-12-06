@@ -40,9 +40,10 @@ cmgo doctor                           # every line [OK]; exits 1 on any [FAIL]
 - saves the original file as `settings.json.cmgo-bak`;
 - registers `cmgo serve` as a user MCP server with `claude mcp add --scope user`;
 - sets `statusLine` only when none is set; otherwise it prints a notice and leaves yours alone;
-- writes the skills below to `~/.claude/skills/` (or `$CLAUDE_CONFIG_DIR/skills/`). A skill of yours with the same name, or a cmgo skill you edited, is left alone.
+- writes the skills below to `~/.claude/skills/` (or `$CLAUDE_CONFIG_DIR/skills/`). A skill of yours with the same name, or a cmgo skill you edited, is left alone;
+- opens the database, which migrates it, and runs one `VACUUM` when a quarter of the file is free pages. It then prints `cmgo: compacted <path>: <before> MB -> <after> MB`. If a session holds the database write lock for more than 2 seconds it prints `cmgo: compaction skipped (...)` instead and still succeeds; run `cmgo install` again after closing Claude Code sessions.
 
-Open a new Claude Code session, or run `/reload-plugins`, to pick up the MCP server.
+Restart every open Claude Code session after `cmgo install`, so each one runs the new `cmgo serve`; a session started before the upgrade keeps the old one. Open a new session, or run `/reload-plugins`, to pick up the MCP server.
 
 ### Bring over TS data (optional, once)
 
