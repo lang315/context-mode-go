@@ -387,19 +387,11 @@ func TestTrigramMismatchDropped(t *testing.T) {
 	if _, err := s.db.Exec("INSERT INTO chunks_trigram (rowid, title, content, source_id, content_type) VALUES (?, 't', 'qqzzmark', ?, 'prose')", r, b); err != nil {
 		t.Fatal(err)
 	}
-	o := SearchOpts{Project: "/p", Scope: "project"}
-	tri, err := s.ftsSearch("chunks_trigram", SanitizeTrigramQuery("qqzzmark"), 10, o)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, h := range tri {
-		if h.ChunkID == r {
-			t.Errorf("trigram hit %+v was kept", h)
-		}
-	}
-	por, err := s.ftsSearch("chunks", SanitizeQuery("qqzzmark"), 10, o)
-	if err != nil || len(por) != 1 || por[0].ChunkID != r || por[0].SourceID != a {
-		t.Errorf("porter hits %+v, %v; want R for A", por, err)
+	// The trigram row of r names source B, the chunk row names A: the trigram
+	// hit is dropped, the porter hit stays, so r comes back once, for A.
+	res, err := s.SearchWithFallback("qqzzmark", SearchOpts{Project: "/p", Scope: "project", Limit: 10})
+	if err != nil || len(res) != 1 || res[0].ChunkID != r || res[0].SourceID != a {
+		t.Errorf("hits %+v, %v; want r once, for A", res, err)
 	}
 }
 
@@ -428,7 +420,7 @@ func TestTrigramSearchPlan(t *testing.T) {
 	s := openTest(t)
 	put(t, s, tk("/p"), "x", contents("x", 3)...)
 	where, args := scopeSQL(SearchOpts{Project: "/p", Scope: "project"})
-	rows, err := s.db.Query("EXPLAIN QUERY PLAN "+ftsSQL("chunks_trigram", where), append(append([]any{`"xwordb"`}, args...), 10)...)
+	rows, err := s.db.Query("EXPLAIN QUERY PLAN "+strings.Replace(trigramSQL, "%s", where, 1), append([]any{`"xwordb"`}, args...)...)
 	if err != nil {
 		t.Fatal(err)
 	}

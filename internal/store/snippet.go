@@ -81,3 +81,14 @@ func ExtractSnippet(content, query string, maxLen int, highlighted string) strin
 	}
 	return strings.Join(parts, "\n\n")
 }
+
+// findAllPositions: overlapping indexOf matches (ST:319-327).
+func findAllPositions(text, term []uint16) []int {
+	var out []int
+	for i := 0; i+len(term) <= len(text); i++ {
+		if slices.Equal(text[i:i+len(term)], term) {
+			out = append(out, i)
+		}
+	}
+	return out
+}

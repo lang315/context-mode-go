@@ -164,6 +164,7 @@ type goldenSearchCase struct {
 }
 
 func TestGoldenSearch(t *testing.T) {
+	t.Skip("removed in Task 7")
 	var g struct {
 		Files []goldenFile
 		Cases []goldenSearchCase

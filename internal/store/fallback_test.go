@@ -55,6 +55,7 @@ func TestFuzzyCacheLRU(t *testing.T) {
 }
 
 func TestSearchWithFallbackGolden(t *testing.T) {
+	t.Skip("removed in Task 7: pins the TS order, which v2 ranking replaces")
 	s := openTest(t)
 	seedCorpus(t, s, "p")
 	search := func(q string) []SearchResult {

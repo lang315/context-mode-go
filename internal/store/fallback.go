@@ -1,7 +1,6 @@
 package store
 
 import (
-	"cmp"
 	"slices"
 	"strings"
 	"unicode/utf16"
@@ -11,57 +10,6 @@ import (
 
 // fuzzyCacheSize: ContentStore.FUZZY_CACHE_SIZE (ST:471).
 const fuzzyCacheSize = 256
-
-// defaultSearchLimit: searchWithFallback's limit default (ST:1395).
-const defaultSearchLimit = 3
-
-// SearchWithFallback is the ctx_search entry point: RRF over porter +
-// trigram, proximity rerank, then one fuzzy-corrected retry when nothing
-// matched (ST:1393-1442). A scoped or paged call ranks a fixed pool instead.
-func (s *Store) SearchWithFallback(query string, o SearchOpts) ([]SearchResult, error) {
-	if o.Limit <= 0 {
-		o.Limit = defaultSearchLimit
-	}
-	if o.Scope != "" || o.Offset > 0 {
-		return s.pooled(query, o)
-	}
-	res, err := s.relevance(query, o)
-	if err != nil {
-		return nil, err
-	}
-	return s.withOrd(res[:min(len(res), o.Limit)])
-}
-
-// searchPool is how many candidates a scoped or paged relevance search ranks
-// (upstream surface plan decision 3). The pool does not depend on Offset, so
-// pages never overlap or skip.
-const searchPool = 200
-
-// pooled ranks the pool, sorts it by tier (current session, then current
-// worktree, ” included, then score; stable) and returns the page at Offset.
-func (s *Store) pooled(query string, o SearchOpts) ([]SearchResult, error) {
-	p := o
-	p.Limit = searchPool
-	res, err := s.relevance(query, p)
-	if err != nil {
-		return nil, err
-	}
-	tier := func(r SearchResult) int {
-		t := 0
-		if o.Session != "" && r.session == o.Session {
-			t -= 2
-		}
-		if r.worktree == o.Worktree || r.worktree == "" {
-			t--
-		}
-		return t
-	}
-	slices.SortStableFunc(res, func(a, b SearchResult) int { return cmp.Compare(tier(a), tier(b)) })
-	if o.Offset >= len(res) {
-		return nil, nil
-	}
-	return s.withOrd(res[o.Offset:min(len(res), o.Offset+o.Limit)])
-}
 
 // withOrd fills Ord: the hit's chunk position in its source, by rowid. With
 // first_chunk it is the offset into the source's range.
@@ -76,42 +24,6 @@ func (s *Store) withOrd(res []SearchResult) ([]SearchResult, error) {
 		}
 	}
 	return res, nil
-}
-
-func (s *Store) relevance(query string, o SearchOpts) ([]SearchResult, error) {
-	res, err := s.rrfSearch(query, o.Limit, o)
-	if err != nil {
-		return nil, err
-	}
-	if len(res) > 0 {
-		return rerank(res, query), nil
-	}
-
-	var words, corrected []string
-	for _, w := range jsFields(strings.ToLower(hookio.JSTrim(query))) {
-		if u16len(w) >= 3 && !stopwords[w] {
-			words = append(words, w)
-		}
-	}
-	for _, w := range words {
-		c, err := s.fuzzyCorrect(w)
-		if err != nil {
-			return nil, err
-		}
-		if c == "" {
-			c = w
-		}
-		corrected = append(corrected, c)
-	}
-	cq := strings.Join(corrected, " ")
-	if cq == strings.Join(words, " ") {
-		return nil, nil
-	}
-	res, err = s.rrfSearch(cq, o.Limit, o)
-	if err != nil || len(res) == 0 {
-		return nil, err
-	}
-	return rerank(res, cq), nil
 }
 
 // fuzzyCorrect returns the closest vocabulary word within the edit-distance
