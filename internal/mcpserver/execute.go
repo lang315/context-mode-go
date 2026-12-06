@@ -229,7 +229,9 @@ func moreLine(intent, label string) string {
 // the later chunk; each costs its bytes plus 1 after the first; a chunk that
 // does not fit is skipped. The picked chunks are joined in rowid order with
 // "\n", after one trailing "\n" is dropped from each (v2's chunks carry none),
-// so contiguous spans join back to the original text.
+// so spans that end at a line end join back to the original text. A chunk
+// that does not end in "\n" is a long line cut by ChunkSpans: the next chunk
+// follows it with no separator (joinSpans).
 func pickChunks(chunks []store.StoredChunk, scores map[int64]float64, budget int) (string, bool) {
 	order := make([]int, len(chunks))
 	for i := range order {
@@ -260,11 +262,11 @@ func pickChunks(chunks []store.StoredChunk, scores map[int64]float64, budget int
 		used += cost
 		n++
 	}
-	parts := make([]string, 0, n)
+	spans := make([]span, 0, n)
 	for i, c := range chunks {
 		if picked[i] {
-			parts = append(parts, strings.TrimSuffix(c.Content, "\n"))
+			spans = append(spans, span{id: c.ID, text: strings.TrimSuffix(c.Content, "\n"), cut: !strings.HasSuffix(c.Content, "\n")})
 		}
 	}
-	return strings.Join(parts, "\n"), skipped
+	return joinSpans(spans), skipped
 }

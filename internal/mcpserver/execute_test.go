@@ -204,7 +204,7 @@ func TestExecLabel(t *testing.T) {
 }
 
 func TestPickChunks(t *testing.T) {
-	cs := []store.StoredChunk{{ID: 1, Content: "aaaa"}, {ID: 2, Content: "bb"}, {ID: 3, Content: "cccccc"}}
+	cs := []store.StoredChunk{{ID: 1, Content: "aaaa\n"}, {ID: 2, Content: "bb\n"}, {ID: 3, Content: "cccccc"}}
 	// Scores: 2 best, then 1; 3 has none. Budget 8: "bb" (2) + 1 + "aaaa" (4) = 7, "cccccc" skipped.
 	text, skipped := pickChunks(cs, map[int64]float64{1: 1, 2: 5}, 8)
 	if text != "aaaa\nbb" || !skipped {
@@ -256,4 +256,31 @@ func firstLines(s string, n int) string {
 		lines = lines[:n]
 	}
 	return strings.Join(lines, "\n")
+}
+
+// longLine is a 2,996 B line of "needle " words: ChunkSpans cuts it into three
+// pieces, and the cut ones do not end in "\n".
+var longLine = strings.Repeat("needle ", 428)
+
+// A line longer than a chunk comes back whole: the pieces of a cut line join
+// with no separator.
+func TestPickChunksJoinsCutLine(t *testing.T) {
+	cs := []store.StoredChunk{{ID: 1, Content: "head\nabc"}, {ID: 2, Content: "def"}, {ID: 3, Content: "ghi\n"}, {ID: 4, Content: "next\n"}}
+	text, skipped := pickChunks(cs, nil, 100)
+	if text != "head\nabcdefghi\nnext" || skipped {
+		t.Errorf("got %q, %v", text, skipped)
+	}
+	// Not adjacent: a skipped chunk between two picked ones keeps the "\n".
+	text, _ = pickChunks(cs, map[int64]float64{1: 2, 3: 1}, 12)
+	if text != "head\nabc\nghi" {
+		t.Errorf("gap: got %q", text)
+	}
+}
+
+func TestExecutePreviewKeepsLongLine(t *testing.T) {
+	h := newHarness(t, nil)
+	got, isErr := h.call("ctx_execute", args("language", "shell", "code", `printf 'needle %.0s' $(seq 1 428); echo`, "intent", "needle"))
+	if isErr || got != "exit 0 · 2997 B\n"+longLine {
+		t.Fatalf("the long line is not intact (isError %v):\n%.300s", isErr, got)
+	}
 }

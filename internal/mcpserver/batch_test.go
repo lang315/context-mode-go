@@ -179,3 +179,11 @@ func TestBatchFiveQueriesShowOwnOutput(t *testing.T) {
 		}
 	}
 }
+
+func TestBatchKeepsLongLine(t *testing.T) {
+	h := newHarness(t, nil)
+	got, isErr := h.call("ctx_batch", batchCall([]string{`printf 'needle %.0s' $(seq 1 428); echo`}, []string{"needle"}))
+	if isErr || !strings.Contains(got, "## needle\n"+longLine+"\n") && !strings.HasSuffix(got, "## needle\n"+longLine) {
+		t.Fatalf("the long line is not intact (isError %v):\n%.300s", isErr, got)
+	}
+}
