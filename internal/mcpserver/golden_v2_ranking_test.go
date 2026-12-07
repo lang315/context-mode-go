@@ -10,7 +10,6 @@ package mcpserver
 
 import (
 	"encoding/json"
-	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -18,11 +17,6 @@ import (
 
 	"github.com/lang315/context-mode-go/internal/store"
 )
-
-// v2RankingExpectedFailure lets the test pass while the port is unfinished: it
-// reports how many cases differ and fails only when a case listed in
-// v2RankingKnown matches. Task 7 removes it.
-const v2RankingExpectedFailure = true
 
 // v2RankingKnown maps a case to the text cut from v2's reply before comparing.
 var v2RankingKnown = map[string]string{}
@@ -75,7 +69,6 @@ func TestGoldenV2Ranking(t *testing.T) {
 		t.Fatal(err)
 	}
 	seen := map[string]bool{}
-	var differ []string
 	for _, c := range cases {
 		h := newHarness(t, nil)
 		h.Deps.Session = func() string { return "gen" }
@@ -122,16 +115,10 @@ func TestGoldenV2Ranking(t *testing.T) {
 			want = strings.Replace(want, cut, "", 1)
 		}
 		if text != want || isErr != c.IsError {
-			differ = append(differ, c.ID)
-			if !v2RankingExpectedFailure {
-				t.Errorf("%s %s: isError=%v want %v\n got %q\nwant %q", c.ID, c.Input, isErr, c.IsError, text, want)
-			}
+			t.Errorf("%s %s: isError=%v want %v\n got %q\nwant %q", c.ID, c.Input, isErr, c.IsError, text, want)
 		}
 	}
 	if len(seen) != len(v2RankingKnown) {
 		t.Errorf("%d of %d known diffs seen", len(seen), len(v2RankingKnown))
-	}
-	if v2RankingExpectedFailure {
-		t.Logf("expected failure: %d of %d cases differ from v2: %s", len(differ), len(cases), fmt.Sprint(differ))
 	}
 }

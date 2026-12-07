@@ -48,10 +48,6 @@ func checkHits(t *testing.T, name string, got []SearchResult, want []hit) {
 	}
 }
 
-func TestRRFRerankGolden(t *testing.T) {
-	t.Skip("removed in Task 7: v2 ranking replaces cmgo's rerank")
-}
-
 func TestSearchWithNULInQuery(t *testing.T) {
 	s := openTest(t)
 	if _, err := s.Index(tk("p"), "notes", []Chunk{{Title: "Alpha", Content: "gizmo text"}}); err != nil {

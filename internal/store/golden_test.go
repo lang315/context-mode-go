@@ -156,55 +156,6 @@ type goldenSearchCase struct {
 	Results                              []struct{ Key, ContentType, Highlighted string }
 }
 
-func TestGoldenSearch(t *testing.T) {
-	t.Skip("removed in Task 7")
-	var g struct {
-		Files []goldenFile
-		Cases []goldenSearchCase
-	}
-	loadGolden(t, "search.json", &g)
-	mustCases(t, "search.json", len(g.Cases))
-	s, _ := goldenStore(t, g.Files)
-	for _, c := range g.Cases {
-		id := "search:" + c.ID
-		if c.ID == "q30" { // contentType is gone from ctx_search (upstream surface spec §4)
-			continue
-		}
-		if skipKnown(t, id) {
-			continue
-		}
-		got, err := s.SearchWithFallback(c.Query, SearchOpts{
-			Project: "p", Source: c.Source, SourceExact: c.Mode == "exact",
-			Limit: c.Limit,
-		})
-		if err != nil {
-			t.Fatalf("%s: %v", id, err)
-		}
-		var gotKeys, wantKeys []string
-		for _, r := range got {
-			gotKeys = append(gotKeys, r.Source+"::"+r.Title)
-		}
-		for _, w := range c.Results {
-			wantKeys = append(wantKeys, w.Key)
-		}
-		if !slices.Equal(gotKeys, wantKeys) {
-			t.Errorf("%s %q:\n got %q\nwant %q", id, c.Query, gotKeys, wantKeys)
-			continue
-		}
-		for i, w := range c.Results {
-			hl := got[i].Content
-			if string(got[i].ContentType) != w.ContentType || hl != w.Highlighted {
-				t.Errorf("%s[%d] %s: contentType %s want %s; highlighted equal=%v",
-					id, i, w.Key, got[i].ContentType, w.ContentType, hl == w.Highlighted)
-			}
-		}
-	}
-}
-
-func TestGoldenSnippets(t *testing.T) {
-	t.Skip("removed in Task 7: pins the TS snippet, which v2 replaces")
-}
-
 func clip(s string) string {
 	if r := []rune(s); len(r) > 200 {
 		return string(r[:100]) + " … " + string(r[len(r)-100:])

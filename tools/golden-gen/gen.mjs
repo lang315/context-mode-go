@@ -3,11 +3,11 @@
 //
 //   TS_REPO=/path/to/context-mode node tools/golden-gen/gen.mjs
 //
-// Reads testdata/corpus/ and writes testdata/golden/{chunks,sanitize,search,
-// snippets,html}.json from the TS fork at $TS_REPO (commit a5e6dd31).
+// Reads testdata/corpus/ and writes testdata/golden/{chunks,html}.json from the TS fork at $TS_REPO (commit a5e6dd31).
 // Everything the TS code writes goes to a fresh temp dir: HOME and TMPDIR
 // point there. The TS ctx_search MCP replies (tools.json) are no longer
-// generated: v2-search.json (gen-v2.mjs) covers ctx_search now.
+// generated, and neither are the search, snippet and sanitize goldens (PR 6b):
+// v2-search.json and v2-ranking.json (gen-v2.mjs) cover them.
 // Nothing is written to ~/.claude or $TS_REPO; start.mjs/postinstall never run.
 import { spawnSync, execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -41,66 +41,8 @@ function corpusFiles() {
 // Store phase (runs under tsx: imports $TS_REPO/src/store.ts)
 // ─────────────────────────────────────────────────────────
 
-// [id, query, opts]; opts: limit, source, contentType, mode ("like" | "exact").
-const SEARCH_CASES = [
-  ["q01", "connection pool"],
-  ["q02", "max_connections"],
-  ["q03", "idle_timeout connect_timeout"],
-  ["q04", "rate limiter"],
-  ["q05", "Retry-After"],
-  ["q06", "heartbeat worker"],
-  ["q07", "rollback deploy"],
-  ["q08", "connections"],
-  ["q09", "configuring"],
-  ["q10", "Middlewa"],
-  ["q11", "TestPoolTimeout"],
-  ["q12", "nil pointer dereference"],
-  ["q13", "upstream connection reset"],
-  ["q14", "status=429"],
-  ["q15", "café"],
-  ["q16", "データベース"],
-  ["q17", "😀"],
-  ["q18", "Ada Lovelace"],
-  ["q19", "admin"],
-  ["q20", "src/pool"],
-  ["q21", "the and of"],
-  ["q22", "conection timout"],
-  ["q23", "hearbeat"],
-  ["q24", "authentcation"],
-  ["q25", "zzzz qqqq"],
-  ["q26", "quick brown fox"],
-  ["q27", "sentinelword"],
-  ["q28", "EXPLAIN ANALYZE"],
-  ["q29", "pool", { source: "md/0" }],
-  ["q30", "pool", { contentType: "code" }],
-  ["q31", "connection", { limit: 5 }],
-  ["q32", "connection", { source: "logs/sections.log", mode: "exact" }],
-  ["q33", "ECONNREFUSED"],
-  ["q34", "\"quoted phrase\" (parens) AND NOT pool"],
-  ["q35", "a b"],
-  ["q36", "webhook", { limit: 1 }],
-];
-
-const EXTRA_SANITIZE = [
-  "", "   ", "foo:bar baz^2 ~fuzzy", "NEAR near Near", "Error error ERROR",
-  "x y zz", "café's naïve", "path/to/file.go", "a-b_c d.e", "(nested (parens))",
-];
-
-const SNIPPET_MAXES = [200, 1500, 3000];
-
 async function storePhase(tmp) {
-  const { ContentStore, sanitizeQuery, sanitizeTrigramQuery } = await import(pathToFileURL(join(TS_REPO, "src/store.ts")).href);
-
-  // extractSnippet lives in server.ts and is not reachable without starting
-  // the server, so copy its source slice (positionsFromHighlight,
-  // stripMarkers, extractSnippet) into a temp module.
-  const server = readFileSync(join(TS_REPO, "src/server.ts"), "utf8");
-  const start = server.indexOf('const STX = "\\x02";');
-  const end = server.indexOf("export type BatchQueryScope");
-  if (start < 0 || end < start) throw new Error("extractSnippet slice anchors not found in server.ts");
-  const snippetFile = join(tmp, "snippet.ts");
-  writeFileSync(snippetFile, server.slice(start, end));
-  const { extractSnippet } = await import(pathToFileURL(snippetFile).href);
+  const { ContentStore } = await import(pathToFileURL(join(TS_REPO, "src/store.ts")).href);
 
   const store = new ContentStore(join(tmp, "store.db"));
   const files = corpusFiles();
@@ -117,29 +59,6 @@ async function storePhase(tmp) {
   }
   writeJSON("chunks.json", { tsCommit: TS_COMMIT, files: chunkFiles });
 
-  const sanitize = [];
-  for (const q of [...SEARCH_CASES.map((c) => c[1]), ...EXTRA_SANITIZE]) {
-    sanitize.push({ in: q, porter: sanitizeQuery(q, "OR"), trigram: sanitizeTrigramQuery(q, "OR") });
-  }
-  writeJSON("sanitize.json", { tsCommit: TS_COMMIT, cases: sanitize });
-
-  const cases = [];
-  const snippets = [];
-  for (const [id, query, o = {}] of SEARCH_CASES) {
-    const limit = o.limit ?? 3;
-    const rs = store.searchWithFallback(query, limit, o.source, o.contentType, o.mode ?? "like");
-    cases.push({
-      id, query, limit, source: o.source ?? "", contentType: o.contentType ?? "", mode: o.mode ?? "like",
-      results: rs.map((r) => ({ key: `${r.source}::${r.title}`, contentType: r.contentType, highlighted: r.highlighted ?? "" })),
-    });
-    rs.forEach((r, i) => {
-      const s = {};
-      for (const max of SNIPPET_MAXES) s[max] = extractSnippet(r.content, query, max, r.highlighted);
-      snippets.push({ id: `${id}#${i}`, query, content: r.content, highlighted: r.highlighted ?? "", snippets: s });
-    });
-  }
-  writeJSON("search.json", { tsCommit: TS_COMMIT, files, cases });
-  writeJSON("snippets.json", { tsCommit: TS_COMMIT, cases: snippets });
   store.close();
 }
 

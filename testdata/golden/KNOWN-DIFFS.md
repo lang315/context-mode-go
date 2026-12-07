@@ -6,12 +6,10 @@ listed here. Each one has an ID and the golden case IDs it touches. The Go
 tests skip or normalize exactly these cases and fail if a listed difference
 goes away (so this list cannot go stale silently).
 
-Case ID forms: `chunks:<path>`, `terms:<path>`, `sanitize:<query>`,
-`search:qNN`, `snippet:qNN#i@max` (store); `html:<path>` (fetch).
-`tools.json` (TS `ctx_search` at the MCP level) is deleted, with the
-`gen.mjs` phase that wrote it, and store case `search:q30` (`contentType`) is
-no longer compared: upstream surface spec §4 replaced that tool's surface, and
-`v2-search.json` (v2.2.7) covers it.
+Case ID forms: `chunks:<path>`, `terms:<path>` (store); `html:<path>` (fetch).
+The TS search, snippet and sanitize goldens and `tools.json` are deleted, with
+the `gen.mjs` phases that wrote them: v2.2.7 ranking, snippets and replies are
+covered by `v2-search.json` and `v2-ranking.json`.
 
 ## Bugs (parity bugs, not by design)
 
