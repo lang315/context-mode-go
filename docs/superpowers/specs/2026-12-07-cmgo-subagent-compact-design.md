@@ -39,9 +39,15 @@ Every compaction, main session and subagent, points to a file that holds the who
 
 ### 2.3 Cleanup (Q156)
 
-- When the daily cleanup runs (`CleanupIfDue` in `serve`, the same `last_cleanup` gate), `serve` also removes `<projects>/*/*/tool-results/cmgo-*.txt` files whose mtime is older than 48 h (`store.BashSourceRetention`). The `bash:` source and the file then expire together.
+- At every `serve` start, after `CleanupIfDue`, in the background, `serve` removes `<projects>/*/*/tool-results/cmgo-*.txt` files whose mtime is older than 48 h (`store.BashSourceRetention`). The `bash:` source and the file then expire together.
 - Only regular files whose name matches `cmgo-*.txt` are removed (`Lstat`, no link follow). Errors are skipped, not fatal. Claude Code's own files are never touched.
-- The sweep runs in `serve`, never in `cmgo-hook`.
+- The sweep runs in `serve`, never in `cmgo-hook`. It is not tied to the daily `last_cleanup` gate, because `CleanupIfDue` does not report whether it ran. It is cheap: there were 117 `tool-results` dirs with 458 files on 2026-12-07 (Q160 pending).
+
+### 2.4 Nothing in cmgo blocks the Read
+
+- `routing.Route` has no `Read` case, so PreToolUse passes a Read through. The `Read(...)` deny rules (`internal/security`) apply only to `ctx_index` `path` and `ctx_execute` `file`. The only `Read` deny rule in the owner's settings is for a path outside `~/.claude` (checked 2026-12-07).
+- PostToolUse capture already records every Read, a subagent's included, as a `file_read` event (`capture/tools.go:50`). A recovery Read adds one such event, like any other Read. This is TS parity, so it is not filtered.
+- An agent type with Bash but no Read cannot follow the file line. It still has `ctx_search` or a re-run, and the audit shows it.
 
 ## 3. Replacement text (Q158)
 
@@ -57,8 +63,8 @@ The head, the matching middle lines and the tail stay as `compact.Text` makes th
   - The second line is `compact.HandleLine` unchanged (v2's REPLACE_HANDLE_LINE).
   - `<path>` is quoted with `hookio.QuoteString`.
   - With §2.2 and a non-empty stderr, the first line starts `Full stdout:` instead of `Full output:`.
-  - When a line of the file is over 25,000 bytes, the parenthesis becomes `(a line is too long for Read; use ctx_search.)`. Read refuses a call over 25,000 tokens (spike fact 5), and a token is at least one byte, so a line of at most 25,000 bytes can always be read. With §2.1 the file is at most 30,000 B, so this case is rare there.
-  - The `Verbatim: re-run …` sentence is dropped: the file is verbatim. `# cmgo:full` still skips compaction.
+  - When a line of the file is over 25,000 bytes (Q161 pending; Q158 said about 80 KB), the parenthesis becomes `(a line is too long for Read; use ctx_search.)`. Read refuses a call over 25,000 tokens (spike fact 5), and a token is at least one byte, so a line of at most 25,000 bytes can always be read. With §2.1 the file is at most 30,000 B, so this case is rare there.
+  - The `Verbatim: re-run …` sentence is dropped: the file is verbatim. `# cmgo:full` still skips compaction. This changes the main-session text too (Q163 pending).
 - No file (§2.1 write failed): today's `compact.Pointer`, unchanged.
 - `compact.PersistedLine` goes away; the new file line replaces it.
 - The size check (`worst`) and the stats' `returned` use the text with the file line. The no-file fallback is shorter, so the check still holds.
@@ -78,13 +84,14 @@ The head, the matching middle lines and the tail stay as `compact.Text` makes th
 
 ## 6. Audit and rollback (Q151; Q159 open)
 
-- Rollback (Q151): after 200 subagent compactions, if subagent M3 < 0 or subagent M2 > 30%, the default becomes off (one-line code change). The owner can turn it off at once with `CMGO_SUBAGENT_COMPACT=0`.
+- Rollback (Q151): after 200 subagent compactions (Q162 pending; the same count as bash-compact spec §5), if subagent M3 < 0 or subagent M2 > 30%, the default becomes off (one-line code change). The owner can turn it off at once with `CMGO_SUBAGENT_COMPACT=0`.
 - Proposed in Q159 (pending): `tools/audit/compact_audit.py`:
   - also reads `<projects>/*/*/subagents/agent-*.jsonl`;
   - reports main and subagent separately;
   - takes M1 from the transcripts: the `(<n> B)` of the handle line minus the bytes of the replacement;
   - counts as recovery, within 3 tool calls: a Read of the named file, a `ctx_search` naming the handle, or a re-run of the same command. M3 subtracts the bytes those calls returned;
   - replaces the stale `LABEL_RE` with the current pointer format.
+- The main-session recovery definition changes too (a Read of the file now counts), so main-session M2 after this change is not directly comparable with the measurement weeks before it.
 
 ## 7. Tests
 
@@ -101,7 +108,13 @@ The head, the matching middle lines and the tail stay as `compact.Text` makes th
 - `serve` sweep: removes an old `cmgo-*.txt`, keeps a new one, keeps Claude Code's own `*.txt`, does not follow a link.
 - Bench: `bench/hook-latency.py` p95 stays at most 10 ms (one file write of at most 30 KB per compaction).
 
-## 8. Out of scope
+## 8. Docs and parity rows to update
+
+- `testdata/golden/V2-KNOWN-DIFFS.md` row `handle-escape`: it describes the `Verbatim: re-run …` sentence. Change it to the file line of §3. It is a note-only row (`h-line` still compares `compact.HandleLine`).
+- Existing tests that assert the old text: `internal/compact/compact_test.go`, `internal/hookcmd/compact_test.go`, `internal/hookcmd/persisted_test.go`.
+- CLAUDE.md, hooks paragraph: "compacts a large main-session Bash result" becomes main session and subagents, plus the file and the sweep; config list: `CMGO_SUBAGENT_COMPACT`; store paragraph: `sources.agent_type`, migration 11. The reviewer makes these edits.
+
+## 9. Out of scope
 
 - Read, Grep and WebFetch compaction in subagents.
 - PreToolUse routing in subagents (unchanged).
