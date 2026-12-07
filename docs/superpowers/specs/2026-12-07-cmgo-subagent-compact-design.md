@@ -1,6 +1,6 @@
 # cmgo: compact Bash output in subagents too (design)
 
-Date: 2026-12-07. Branch `subagent-compact`, stacked on `upstream-v2-ranking` (PR 6b). Owner decisions Q147-Q158 (2026-12-07). Research: `docs/superpowers/research/2026-12-07-subagent-compact/` (`facts-cmgo.md`, `facts-cc-data.md`, `spike.md`).
+Date: 2026-12-07. Branch `subagent-compact`, stacked on `upstream-v2-ranking` (PR 6b). Owner decisions Q147-Q163 (2026-12-07). Research: `docs/superpowers/research/2026-12-07-subagent-compact/` (`facts-cmgo.md`, `facts-cc-data.md`, `spike.md`).
 
 Hand-off rule (Q153): the plan goes to the implementer only after #24-#25 are installed live and measured.
 
@@ -41,7 +41,7 @@ Every compaction, main session and subagent, points to a file that holds the who
 
 - At every `serve` start, after `CleanupIfDue`, in the background, `serve` removes `<projects>/*/*/tool-results/cmgo-*.txt` files whose mtime is older than 48 h (`store.BashSourceRetention`). The `bash:` source and the file then expire together.
 - Only regular files whose name matches `cmgo-*.txt` are removed (`Lstat`, no link follow). Errors are skipped, not fatal. Claude Code's own files are never touched.
-- The sweep runs in `serve`, never in `cmgo-hook`. It is not tied to the daily `last_cleanup` gate, because `CleanupIfDue` does not report whether it ran. It is cheap: there were 117 `tool-results` dirs with 458 files on 2026-12-07 (Q160 pending).
+- The sweep runs in `serve`, never in `cmgo-hook`. It is not tied to the daily `last_cleanup` gate, because `CleanupIfDue` does not report whether it ran. It is cheap: there were 117 `tool-results` dirs with 458 files on 2026-12-07 (Q160).
 
 ### 2.4 Nothing in cmgo blocks the Read
 
@@ -63,8 +63,8 @@ The head, the matching middle lines and the tail stay as `compact.Text` makes th
   - The second line is `compact.HandleLine` unchanged (v2's REPLACE_HANDLE_LINE).
   - `<path>` is quoted with `hookio.QuoteString`.
   - With §2.2 and a non-empty stderr, the first line starts `Full stdout:` instead of `Full output:`.
-  - When a line of the file is over 25,000 bytes (Q161 pending; Q158 said about 80 KB), the parenthesis becomes `(a line is too long for Read; use ctx_search.)`. Read refuses a call over 25,000 tokens (spike fact 5), and a token is at least one byte, so a line of at most 25,000 bytes can always be read. With §2.1 the file is at most 30,000 B, so this case is rare there.
-  - The `Verbatim: re-run …` sentence is dropped: the file is verbatim. `# cmgo:full` still skips compaction. This changes the main-session text too (Q163 pending).
+  - When a line of the file is over 25,000 bytes (Q161; this replaces Q158's "about 80 KB"), the parenthesis becomes `(a line is too long for Read; use ctx_search.)`. Read refuses a call over 25,000 tokens (spike fact 5), and a token is at least one byte, so a line of at most 25,000 bytes can always be read. With §2.1 the file is at most 30,000 B, so this case is rare there.
+  - The `Verbatim: re-run …` sentence is dropped: the file is verbatim. `# cmgo:full` still skips compaction. This changes the main-session text too (Q163).
 - No file (§2.1 write failed): today's `compact.Pointer`, unchanged.
 - `compact.PersistedLine` goes away; the new file line replaces it.
 - The size check (`worst`) and the stats' `returned` use the text with the file line. The no-file fallback is shorter, so the check still holds.
@@ -82,10 +82,10 @@ The head, the matching middle lines and the tail stay as `compact.Text` makes th
 - Subagent compactions add to the same `bash-compact` `tool_stats` row of the session window as main-session ones (`returned`, `kept`). `ctx_stats` and the status line show the sum. No new row, no new display.
 - The audit (§6) tells the two apart from the transcripts and from `sources.agent_type`.
 
-## 6. Audit and rollback (Q151; Q159 open)
+## 6. Audit and rollback (Q151, Q159)
 
-- Rollback (Q151): after 200 subagent compactions (Q162 pending; the same count as bash-compact spec §5), if subagent M3 < 0 or subagent M2 > 30%, the default becomes off (one-line code change). The owner can turn it off at once with `CMGO_SUBAGENT_COMPACT=0`.
-- Proposed in Q159 (pending): `tools/audit/compact_audit.py`:
+- Rollback (Q151): after 200 subagent compactions (Q162; the same count as bash-compact spec §5), if subagent M3 < 0 or subagent M2 > 30%, the default becomes off (one-line code change). The owner can turn it off at once with `CMGO_SUBAGENT_COMPACT=0`.
+- Audit (Q159): `tools/audit/compact_audit.py`:
   - also reads `<projects>/*/*/subagents/agent-*.jsonl`;
   - reports main and subagent separately;
   - takes M1 from the transcripts: the `(<n> B)` of the handle line minus the bytes of the replacement;
