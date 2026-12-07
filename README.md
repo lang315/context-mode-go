@@ -43,6 +43,8 @@ cmgo doctor                           # every line [OK]; exits 1 on any [FAIL]
 - writes the skills below to `~/.claude/skills/` (or `$CLAUDE_CONFIG_DIR/skills/`). A skill of yours with the same name, or a cmgo skill you edited, is left alone;
 - opens the database, which migrates it, and runs one `VACUUM` when a quarter of the file is free pages. It then prints `cmgo: compacted <path>: <before> MB -> <after> MB`; when a session's read transaction keeps the WAL from truncating, the line ends with ` (WAL shrinks at the next checkpoint)` and `<after>` is the database file alone. If a session holds the database write lock for more than 2 seconds it prints `cmgo: compaction skipped (...)` instead and still succeeds; run `cmgo install` again after closing Claude Code sessions.
 
+The first open after upgrading to ranking v2 runs migration 10, which rebuilds the chunk index with the v2 tokenizer (a few seconds on a large database); sessions that still run an older `cmgo serve` keep working on the migrated file, but their search ranks without the new tokenizer until restarted.
+
 Restart every open Claude Code session after `cmgo install`, so each one runs the new `cmgo serve`; a session started before the upgrade keeps the old one. Open a new session, or run `/reload-plugins`, to pick up the MCP server.
 
 ### Bring over TS data (optional, once)
