@@ -227,7 +227,7 @@ func answerQueries(d *Deps, label string, queries []string, share int, own map[i
 			}
 			sp, ok := own[h.ChunkID]
 			if !ok {
-				sp = span{id: h.ChunkID, text: store.ExtractSnippet(h.Content, q, snippetMaxBytes, h.Highlighted)}
+				sp = span{id: h.ChunkID, text: store.Snippet(h.Content, q, snippetMaxBytes)}
 			}
 			if sp.text == "" { // a block with no output: its marker only
 				seen[h.ChunkID] = true

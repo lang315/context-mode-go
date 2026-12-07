@@ -159,7 +159,7 @@ func (s *searcher) search(q string, offset, limit int) ([]hit, error) {
 	}
 	out := make([]hit, len(res))
 	for i, r := range res {
-		snip := capBytes(store.ExtractSnippet(r.Content, q, snippetMaxBytes, r.Highlighted), snippetMaxBytes)
+		snip := store.Snippet(r.Content, q, snippetMaxBytes)
 		out[i] = hit{r.Source, r.SourceID, int64(r.Ord), snip}
 	}
 	return out, nil

@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 )
@@ -212,29 +211,7 @@ func TestGoldenSearch(t *testing.T) {
 }
 
 func TestGoldenSnippets(t *testing.T) {
-	var g struct {
-		Cases []struct {
-			ID, Query, Content, Highlighted string
-			Snippets                        map[string]string
-		}
-	}
-	loadGolden(t, "snippets.json", &g)
-	mustCases(t, "snippets.json", len(g.Cases))
-	for _, c := range g.Cases {
-		for maxStr, want := range c.Snippets {
-			id := "snippet:" + c.ID + "@" + maxStr
-			if skipKnown(t, id) {
-				continue
-			}
-			max, err := strconv.Atoi(maxStr)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got := ExtractSnippet(c.Content, c.Query, max, c.Highlighted); got != want {
-				t.Errorf("%s %q:\n got %q\nwant %q", id, c.Query, clip(got), clip(want))
-			}
-		}
-	}
+	t.Skip("removed in Task 7: pins the TS snippet, which v2 replaces")
 }
 
 func clip(s string) string {
