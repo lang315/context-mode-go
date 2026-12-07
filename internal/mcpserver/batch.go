@@ -21,9 +21,6 @@ var batchDeadline = execTimeoutMS * time.Millisecond
 // batchSearchLimit is v2's SEARCH_PAGE_SIZE: hits looked at per query.
 const batchSearchLimit = 20
 
-// snippetMaxBytes is v2's SNIPPET_MAX_BYTES, for a hit from another source.
-const snippetMaxBytes = 800
-
 var batchSpec = toolSpec{
 	Name: "ctx_batch",
 	Desc: "Example: `ctx_batch({commands:[\"git log --oneline -5\"],queries:[\"recent changes\"]})`. Required: commands, queries.\n" +
@@ -229,7 +226,7 @@ func answerQueries(d *Deps, label string, queries []string, share int, own map[i
 			}
 			sp, ok := own[h.ChunkID]
 			if !ok {
-				sp = span{id: h.ChunkID, text: store.Snippet(h.Content, q, snippetMaxBytes)}
+				sp = span{id: h.ChunkID, text: store.Snippet(h.Content, q, store.SnippetMaxBytes)}
 			}
 			if sp.text == "" { // a block with no output: its marker only
 				seen[h.ChunkID] = true

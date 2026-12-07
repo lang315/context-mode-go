@@ -500,3 +500,34 @@ func TestSmallSourceCapEdges(t *testing.T) {
 		t.Fatalf("first hit of each query:\n%s", out)
 	}
 }
+
+// The Same as above: line counts against outputCap like a hit line, and the
+// More: reserve holds (known diff ranking:same-above-budget).
+func TestSameAboveBudget(t *testing.T) {
+	h := searchHarness(t)
+	fence := func(word string, n int) string {
+		return "```\n" + word + " " + strings.Repeat("x", n-len(word)-12) + "\n```"
+	}
+	label := func(w string, i int) string { return fmt.Sprintf("%s-%d-%s", w, i, strings.Repeat("l", 240)) }
+	for i := range 5 {
+		h.index(label("alpha", i), store.Chunk{Title: "a", Content: fence("alpha", 2040)})
+	}
+	for i := range 2 {
+		h.index(label("gamma", i), store.Chunk{Title: "g", Content: fence("gamma", 1600+i*400)})
+	}
+	out, isErr := h.call("ctx_search", `{"queries":["alpha","gamma","alpha"]}`)
+	if isErr || len(out) > outputCap {
+		t.Fatalf("isError=%v, %d B > %d", isErr, len(out), outputCap)
+	}
+	lines := strings.Split(out, "\n")
+	for _, l := range lines {
+		if strings.HasPrefix(l, "Same as above: ") && (strings.Count(l, "(chunk") != 5 || !strings.HasSuffix(l, ")")) {
+			t.Errorf("Same as above line cut: %q", l)
+		}
+	}
+	last := lines[len(lines)-1]
+	if strings.HasPrefix(last, "More: ") && !searchMoreLine.MatchString(last) {
+		t.Errorf("More: line not intact: %q", last)
+	}
+	t.Logf("%d B, %d lines", len(out), len(lines))
+}

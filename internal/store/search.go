@@ -22,7 +22,6 @@ type SearchOpts struct {
 type SearchResult struct {
 	Title, Content, Source string
 	ContentType            ContentType
-	Highlighted            string // content with \x02/\x03 markers, "" if none
 	Rank                   float64
 	IndexedAt              time.Time
 	ChunkID                int64 // chunks rowid (a trigram hit has the same rowid)

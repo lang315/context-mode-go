@@ -192,10 +192,7 @@ func TestGoldenSearch(t *testing.T) {
 			continue
 		}
 		for i, w := range c.Results {
-			hl := got[i].Highlighted
-			if hl == "" { // Go drops marker-free highlights; TS keeps the plain content
-				hl = got[i].Content
-			}
+			hl := got[i].Content
 			if string(got[i].ContentType) != w.ContentType || hl != w.Highlighted {
 				t.Errorf("%s[%d] %s: contentType %s want %s; highlighted equal=%v",
 					id, i, w.Key, got[i].ContentType, w.ContentType, hl == w.Highlighted)

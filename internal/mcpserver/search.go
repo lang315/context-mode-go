@@ -163,7 +163,7 @@ func (s *searcher) search(q string, offset, limit int) ([]hit, error) {
 	}
 	out := make([]hit, len(res))
 	for i, r := range res {
-		snip := store.Snippet(r.Content, q, snippetMaxBytes)
+		snip := store.Snippet(r.Content, q, store.SnippetMaxBytes)
 		out[i] = hit{r.Source, r.SourceID, int64(r.Ord), snip, r.Full, r.SourceBytes}
 	}
 	return out, nil
@@ -219,7 +219,7 @@ func (s *searcher) sessionEvents() (string, error) {
 			return "", err
 		}
 		for _, e := range evs[min(s.offset, len(evs)):] {
-			fetched[i] = append(fetched[i], hit{e.Category, 0, e.ID, capBytes(e.Data, snippetMaxBytes), false, -1})
+			fetched[i] = append(fetched[i], hit{e.Category, 0, e.ID, capBytes(e.Data, store.SnippetMaxBytes), false, -1})
 		}
 	}
 	return s.hitsReply(fetched)
@@ -314,7 +314,10 @@ func (s *searcher) hitsReply(fetched [][]hit) (string, error) {
 				parts[i] = n + " (chunk " + strings.Join(ords[n], ",") + ")"
 			}
 			line := "Same as above: " + strings.Join(parts, "; ")
-			lines, used = append(lines, line), used+len(line)+1
+			// Informational: left out whole when it would pass the cap (ranking:same-above-budget).
+			if used+len(line)+1+reserve <= outputCap {
+				lines, used = append(lines, line), used+len(line)+1
+			}
 		}
 		if cut >= 0 {
 			mores = append(mores, cursor{q, cut})
