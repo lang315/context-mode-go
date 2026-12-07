@@ -15,7 +15,7 @@ Hand-off rule (Q153): the plan goes to the implementer only after #24-#25 are in
 - Bash only, as in the main session. Read, Grep and WebFetch stay out (Read: breaks Read-then-Edit, bash-compact spec §0; Grep: 0 results over 5 KB in subagents; WebFetch: 14).
 - Same conditions as today (bash-compact spec §1, PR 4 spec §7): threshold `CMGO_BASH_COMPACT_MIN_BYTES` (default 5120, `0` = off), `MaxBytes` 30000 unless Claude Code persisted the output, `# cmgo:full` skips, `routing.ReadsFiles` skips, `routing.MCPReady` required, `isImage` skips, a non-empty `tool_use_id` required, the replacement must be shorter.
 - New switch (Q151): `CMGO_SUBAGENT_COMPACT=0` turns compaction off in subagents only. Unset or any other value = on. The main session ignores it.
-- A call is a subagent call when `notNull(agent_id) || notNull(agent_type)` (the test `compactBash` uses today).
+- A call is a subagent call when `agent_id` is a non-empty string, the test `recordCallAgent` uses (PR 5). `agent_type` alone (a main session started with `--agent`) is the main session. Plan review erratum: the spec first said `notNull(agent_id) || notNull(agent_type)`, which would have dropped a `--agent` session's own sources from its state block.
 
 ## 2. The full-output file (Q149, Q154, Q155)
 
@@ -26,11 +26,15 @@ Every compaction, main session and subagent, points to a file that holds the who
 - Path: `<projects>/<slug>/<sid>/tool-results/cmgo-<tool_use_id>.txt`, with `<projects>` = `<claude dir>/projects`.
 - `<slug>` comes from `transcript_path`: its parent dir must be exactly `<projects>/<slug>` (one level), and its base name must be `<sid>.jsonl`. In a subagent, `session_id` and `transcript_path` are the parent's (spike fact 1), so this is the dir where Claude Code puts that session's persisted outputs.
 - `<tool_use_id>` must match `^[A-Za-z0-9_-]{1,128}$`. Otherwise no file is written.
-- Checks, as `readPersisted` does (PR 4): `<sid>` contains no `/`; every path part is non-empty and not `.` or `..`; `<projects>/<slug>` exists and is a dir, not a link. `<sid>` and `tool-results` are created with mode 0700 when missing, and must not be links. The file is opened with `O_WRONLY|O_CREATE|O_EXCL|O_NOFOLLOW`, mode 0600.
+- Checks, as `readPersisted` does (PR 4): `transcript_path` is already clean (`filepath.Clean(p) == p`); `<sid>` is not `.` or `..` and contains no `/`; every path part is non-empty and not `.` or `..`; `<projects>/<slug>` exists and is a dir, not a link. `<sid>` and `tool-results` are created with mode 0700 when missing, and must not be links. The file is opened with `O_WRONLY|O_CREATE|O_EXCL|O_NOFOLLOW`, mode 0600.
 - Content: exactly `compact.Output(stdout, stderr)`, the text the model would have seen.
-- Order: write the file first, then index the store.
-  - If the store write fails, remove the file and print nothing (as today).
-  - If the file write fails (any check, `EEXIST`, a short write), log the error to `hook-errors.log`, remove any partial file, and still compact with the old pointer (§3, no file line).
+- Order: open the store, write the file, then index.
+  - If the store open fails, nothing is written or printed (as today).
+  - If the index write fails, remove the file and print nothing (as today).
+  - If the file write fails (any check, `EEXIST`, a short write), log it to `hook-errors.log`, remove any partial file, and still compact with the old pointer (§3, no file line).
+  - A refused path is logged too when `transcript_path` is non-empty, so a config dir that does not match turns the file off visibly.
+  - Logged errors name the reason only (the failed check or the errno), never the path: the log must not carry the config dir (`TestPersistedRefused`).
+- The dirs below `<projects>/<slug>` are handled through `os.OpenRoot(<projects>/<slug>)`, so no link below it is followed between the checks and the open. `Mkdir` returning `EEXIST` (Claude Code made the dir at the same time) is not a failure: `Lstat` again.
 
 ### 2.2 Claude Code persisted the output (over 30,000 characters)
 
@@ -40,7 +44,7 @@ Every compaction, main session and subagent, points to a file that holds the who
 ### 2.3 Cleanup (Q156)
 
 - At every `serve` start, after `CleanupIfDue`, in the background, `serve` removes `<projects>/*/*/tool-results/cmgo-*.txt` files whose mtime is older than 48 h (`store.BashSourceRetention`). The `bash:` source and the file then expire together.
-- Only regular files whose name matches `cmgo-*.txt` are removed (`Lstat`, no link follow). Errors are skipped, not fatal. Claude Code's own files are never touched.
+- Only regular files whose name matches `cmgo-*.txt` are removed. The walk reads `<projects>`, `<slug>`, `<sid>` and `tool-results` with `os.ReadDir` and skips any entry that is a link, at every level (`filepath.Glob` would follow a linked dir). Errors are skipped, not fatal. Claude Code's own files are never touched.
 - The sweep runs in `serve`, never in `cmgo-hook`. It is not tied to the daily `last_cleanup` gate, because `CleanupIfDue` does not report whether it ran. It is cheap: there were 117 `tool-results` dirs with 458 files on 2026-12-07 (Q160).
 
 ### 2.4 Nothing in cmgo blocks the Read
@@ -80,6 +84,7 @@ The head, the matching middle lines and the tail stay as `compact.Text` makes th
 ## 5. Stats
 
 - Subagent compactions add to the same `bash-compact` `tool_stats` row of the session window as main-session ones (`returned`, `kept`). `ctx_stats` and the status line show the sum. No new row, no new display.
+- So the `By agent` block of `ctx_stats` (PR 5) counts subagent compactions in its `main session` row: that row is the session totals minus the ctx_* rows of `call_agents`. Accepted (Q165 pending); the `stats:by-agent` row of `KNOWN-DIFFS.md` says so.
 - The audit (§6) tells the two apart from the transcripts and from `sources.agent_type`.
 
 ## 6. Audit and rollback (Q151, Q159)
@@ -88,7 +93,7 @@ The head, the matching middle lines and the tail stay as `compact.Text` makes th
 - Audit (Q159): `tools/audit/compact_audit.py`:
   - also reads `<projects>/*/*/subagents/agent-*.jsonl`;
   - reports main and subagent separately;
-  - takes M1 from the transcripts: the `(<n> B)` of the handle line minus the bytes of the replacement;
+  - takes subagent M1 from the transcripts: the `(<n> B)` of the handle line minus the bytes of the replacement, capped at 30000, and 0 for a persisted output (as `kept` is); main-session M1 is the DB `kept` minus subagent M1, and the DB count is compared with main plus subagent transcript counts;
   - counts as recovery, within 3 tool calls: a Read of the named file, a `ctx_search` naming the handle, or a re-run of the same command. M3 subtracts the bytes those calls returned;
   - replaces the stale `LABEL_RE` with the current pointer format.
 - The main-session recovery definition changes too (a Read of the file now counts), so main-session M2 after this change is not directly comparable with the measurement weeks before it.
