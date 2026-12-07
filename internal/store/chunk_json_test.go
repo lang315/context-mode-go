@@ -86,5 +86,5 @@ func TestChunkJSONGolden(t *testing.T) {
 		}
 	}
 	// TS indexJSON falls back to plain text for invalid JSON (js8 golden).
-	checkChunks(t, "js8", ChunkPlainText("not json {", 20), []golden{{"Output", false, 10, "c3f07c17117d"}})
+	checkPlain(t, "js8", ChunkPlainText("not json {", 20), []golden{{"Output", false, 10, "c3f07c17117d"}})
 }

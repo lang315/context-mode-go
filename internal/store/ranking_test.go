@@ -263,3 +263,21 @@ func TestRankEmptyScopeUsesBM25(t *testing.T) {
 	res, _ = s.SearchWithFallback("widget", SearchOpts{Project: "p", Worktree: "p", Scope: "project", Limit: 5})
 	rkWant(t, res, "x#0", "x#1")
 }
+
+// RankChunks reads prefix terms: the intent "config" scores a chunk that only has "configuration".
+func TestRankChunksPrefix(t *testing.T) {
+	s := openTest(t)
+	r, err := s.Index(tk("p"), "x", []Chunk{{Content: "the configuration file"}, {Content: "nothing here"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	scores, err := s.RankChunks(r.SourceID, "config")
+	if err != nil || len(scores) != 1 {
+		t.Fatalf("scores %v, %v; want one chunk", scores, err)
+	}
+	for _, v := range scores {
+		if v <= 0 {
+			t.Errorf("score %v, want > 0", v)
+		}
+	}
+}

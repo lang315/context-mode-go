@@ -206,7 +206,9 @@ func answerQueries(d *Deps, label string, queries []string, share int, own map[i
 	seen := map[int64]bool{}
 	var lines []string
 	for qi, q := range queries {
-		hits, err := d.Store.SearchWithFallback(q, store.SearchOpts{Project: d.Cfg.ProjectKey, Source: label, SourceExact: true, Limit: batchSearchLimit})
+		mine := wide
+		mine.Source, mine.SourceExact = label, true
+		hits, err := d.Store.SearchWithFallback(q, mine)
 		if err != nil {
 			return nil, nil, err
 		}

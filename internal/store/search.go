@@ -2,9 +2,7 @@ package store
 
 import (
 	"database/sql"
-	"regexp"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/lang315/context-mode-go/internal/hookio"
@@ -54,82 +52,7 @@ func scopeWhere(col, scope string, k Key) (string, []any) {
 // rrfK: standard RRF constant (ST:1304).
 const rrfK = 60
 
-var (
-	porterStrip  = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`['"(){}\[\]*:^~]`) })
-	trigramStrip = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`["'(){}\[\]*:^~]`) })
-)
-
 func jsFields(s string) []string { return strings.FieldsFunc(s, hookio.IsJSSpace) }
-
-// dedupeTokens keeps the first spelling of case-insensitive duplicates (ST:77).
-func dedupeTokens(tokens []string) []string {
-	seen := map[string]bool{}
-	var out []string
-	for _, t := range tokens {
-		if k := strings.ToLower(t); !seen[k] {
-			seen[k] = true
-			out = append(out, t)
-		}
-	}
-	return out
-}
-
-// quoteOr drops stopwords (unless all are stopwords) and joins quoted terms
-// with " OR ".
-func quoteOr(words []string) string {
-	var meaningful []string
-	for _, w := range words {
-		if !stopwords[strings.ToLower(w)] {
-			meaningful = append(meaningful, w)
-		}
-	}
-	if len(meaningful) == 0 {
-		meaningful = words
-	}
-	for i, w := range meaningful {
-		meaningful[i] = `"` + w + `"`
-	}
-	return strings.Join(meaningful, " OR ")
-}
-
-// SanitizeQuery builds the porter MATCH expression, OR mode (ST:90-111).
-func SanitizeQuery(q string) string {
-	q = strings.ReplaceAll(q, "\x00", "") // a NUL ends the MATCH string in SQLite
-	var words []string
-	for _, w := range jsFields(porterStrip().ReplaceAllString(q, " ")) {
-		switch strings.ToUpper(w) {
-		case "AND", "OR", "NOT", "NEAR":
-			continue
-		}
-		words = append(words, w)
-	}
-	words = dedupeTokens(words)
-	if len(words) == 0 {
-		return `""`
-	}
-	return quoteOr(words)
-}
-
-// SanitizeTrigramQuery builds the trigram MATCH expression, OR mode; "" means
-// skip the trigram search (ST:113-125).
-func SanitizeTrigramQuery(q string) string {
-	q = strings.ReplaceAll(q, "\x00", "")
-	cleaned := hookio.JSTrim(trigramStrip().ReplaceAllString(q, ""))
-	if u16len(cleaned) < 3 {
-		return ""
-	}
-	var words []string
-	for _, w := range jsFields(cleaned) {
-		if u16len(w) >= 3 {
-			words = append(words, w)
-		}
-	}
-	words = dedupeTokens(words)
-	if len(words) == 0 {
-		return ""
-	}
-	return quoteOr(words)
-}
 
 // likeParam escapes LIKE metacharacters for ESCAPE '\' (ST:1160-1173).
 func likeParam(s string) string {
@@ -157,14 +80,23 @@ func scopeSQL(o SearchOpts) (string, []any) {
 // RankChunks scores the chunks of one source against query with the porter
 // table: score = -bm25(chunks), higher is better. The terms are joined with
 // OR, as v2's rankTexts does. Chunks with no match are absent; a query that
-// sanitizes to nothing gives an empty map.
+// has no term gives an empty map.
 func (s *Store) RankChunks(sourceID int64, query string) (map[int64]float64, error) {
 	scores := map[int64]float64{}
-	match := SanitizeQuery(query)
-	if match == `""` {
+	match := buildMatch(query).Porter
+	if match == "" {
 		return scores, nil
 	}
-	rows, err := s.db.Query("SELECT rowid, -bm25(chunks, 5.0, 1.0) FROM chunks WHERE chunks MATCH ? AND source_id = ?", match, sourceID)
+	var first sql.NullInt64
+	var count int
+	if err := s.db.QueryRow("SELECT first_chunk, chunk_count FROM sources WHERE id = ?", sourceID).Scan(&first, &count); err != nil {
+		if err == sql.ErrNoRows {
+			return scores, nil
+		}
+		return nil, err
+	}
+	cf, cargs := chunkFilter(first, count, sourceID)
+	rows, err := s.db.Query("SELECT rowid, -bm25(chunks, 1.0, 1.0) FROM chunks WHERE chunks MATCH ? AND "+cf, append([]any{match}, cargs...)...)
 	if err != nil {
 		return nil, err
 	}

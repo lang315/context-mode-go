@@ -19,6 +19,18 @@ type golden struct {
 	sum   string
 }
 
+// checkPlain is checkChunks for text chunks: the TS titles in want are pinned
+// as TS output, and cmgo's titles are empty (PR 6b spec §6, KNOWN-DIFFS chunks:title-empty).
+func checkPlain(t *testing.T, name string, got []Chunk, want []golden) {
+	t.Helper()
+	w := make([]golden, len(want))
+	for i, g := range want {
+		g.title = ""
+		w[i] = g
+	}
+	checkChunks(t, name, got, w)
+}
+
 func checkChunks(t *testing.T, name string, got []Chunk, want []golden) {
 	t.Helper()
 	if len(got) != len(want) {

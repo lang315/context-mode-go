@@ -22,6 +22,17 @@ and this list together.
 | ID | Cases | Test | Description |
 |---|---|---|---|
 
+## By design: PR 6b (ranking spec §6)
+
+`TestGoldenChunks` compares these cases with every expected title set to `""`
+(`titleEmpty` in `golden_test.go`) and fails if the TS golden already has empty
+titles. The inline TS pins in `chunk_text_test.go` and `chunk_json_test.go` use
+`checkPlain` the same way.
+
+| ID | Cases | TS | cmgo |
+|---|---|---|---|
+| `chunks:title-empty` | `chunks:logs/long.log`, `chunks:logs/sections.log`, `chunks:logs/short.log` (plain text), and the plain-text fallback of invalid JSON | A text chunk is titled by its first line, `Output`, `Section N` or `Lines a-b` | `ChunkPlainText` and `ChunkSpans` give every chunk the title `""`, as v2's text chunks have. Titles are never shown; this changes ranking only. |
+
 ## By design: Turndown vs html-to-markdown v2 (spec §5.2)
 
 Applied by `internal/fetch/golden_test.go` (`htmlNormalizers`, `htmlKnown`)

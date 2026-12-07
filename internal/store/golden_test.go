@@ -95,6 +95,10 @@ func goldenStore(t *testing.T, files []goldenFile) (*Store, map[string]int64) {
 	return s, ids
 }
 
+// titleEmpty lists the plain-text corpus files whose titles differ from TS
+// (KNOWN-DIFFS.md chunks:title-empty).
+var titleEmpty = map[string]bool{"logs/long.log": true, "logs/sections.log": true, "logs/short.log": true}
+
 func TestGoldenChunks(t *testing.T) {
 	var g struct{ Files []goldenFile }
 	loadGolden(t, "chunks.json", &g)
@@ -108,6 +112,16 @@ func TestGoldenChunks(t *testing.T) {
 		if len(got) != len(f.Chunks) {
 			t.Errorf("%s: %d chunks, want %d", id, len(got), len(f.Chunks))
 			continue
+		}
+		if titleEmpty[f.Path] { // chunks:title-empty: text chunks have no title (KNOWN-DIFFS.md)
+			stale := true
+			for i := range f.Chunks {
+				stale = stale && f.Chunks[i].Title == ""
+				f.Chunks[i].Title = ""
+			}
+			if stale {
+				t.Errorf("%s: listed in chunks:title-empty but TS has empty titles", id)
+			}
 		}
 		for i, w := range f.Chunks {
 			if got[i] != w {
@@ -132,26 +146,6 @@ func TestGoldenDistinctiveTerms(t *testing.T) {
 		}
 		if !slices.Equal(got, f.Terms) { // nil and [] both mean none
 			t.Errorf("%s:\n got %q\nwant %q", id, got, f.Terms)
-		}
-	}
-}
-
-func TestGoldenSanitize(t *testing.T) {
-	var g struct {
-		Cases []struct{ In, Porter, Trigram string }
-	}
-	loadGolden(t, "sanitize.json", &g)
-	mustCases(t, "sanitize.json", len(g.Cases))
-	for _, c := range g.Cases {
-		id := "sanitize:" + c.In
-		if skipKnown(t, id) {
-			continue
-		}
-		if got := SanitizeQuery(c.In); got != c.Porter {
-			t.Errorf("%s porter = %q, want %q", id, got, c.Porter)
-		}
-		if got := SanitizeTrigramQuery(c.In); got != c.Trigram {
-			t.Errorf("%s trigram = %q, want %q", id, got, c.Trigram)
 		}
 	}
 }

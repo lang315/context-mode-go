@@ -111,7 +111,7 @@ func TestIndexReplyLongLabel(t *testing.T) {
 func TestIndexURLContentRouting(t *testing.T) {
 	site := newFetchSite(t)
 	h := newHarness(t, nil)
-	for path, title := range map[string]string{"/data.json": "alpha", "/bad.json": "Output", "/plain": "Output"} {
+	for path, title := range map[string]string{"/data.json": "alpha", "/bad.json": "", "/plain": ""} {
 		u := site.URL + path
 		if text, isErr := h.call("ctx_index", indexCall(u)); isErr || !strings.HasPrefix(text, "Indexed 1 source(s), ") {
 			t.Fatalf("%s: isError=%v text %q", path, isErr, text)

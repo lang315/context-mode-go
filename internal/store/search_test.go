@@ -48,46 +48,8 @@ func checkHits(t *testing.T, name string, got []SearchResult, want []hit) {
 	}
 }
 
-func TestSanitizeGolden(t *testing.T) {
-	// Expected values from TS sanitizeQuery(q, "OR") / sanitizeTrigramQuery(q, "OR").
-	cases := []struct{ in, porter, trigram string }{
-		{"connection pool", "\"connection\" OR \"pool\"", "\"connection\" OR \"pool\""},
-		{"the AND or", "\"the\"", "\"the\" OR \"AND\""},
-		{"Error error ERROR", "\"Error\"", "\"Error\""},
-		{"foo:bar (baz) \"quoted\" *star*", "\"foo\" OR \"bar\" OR \"baz\" OR \"quoted\" OR \"star\"", "\"foobar\" OR \"baz\" OR \"quoted\" OR \"star\""},
-		{"a b", "\"a\" OR \"b\"", ""},
-		{"x", "\"x\"", ""},
-		{"update the tests", "\"update\" OR \"the\" OR \"tests\"", "\"update\" OR \"the\" OR \"tests\""},
-		{"  near NEAR not  ", "\"\"", "\"near\""},
-		{"ab abc abcd", "\"ab\" OR \"abc\" OR \"abcd\"", "\"abc\" OR \"abcd\""},
-		{"café's naïve", "\"café\" OR \"s\" OR \"naïve\"", "\"cafés\" OR \"naïve\""},
-	}
-	for _, c := range cases {
-		if got := SanitizeQuery(c.in); got != c.porter {
-			t.Errorf("SanitizeQuery(%q) = %q, want %q", c.in, got, c.porter)
-		}
-		if got := SanitizeTrigramQuery(c.in); got != c.trigram {
-			t.Errorf("SanitizeTrigramQuery(%q) = %q, want %q", c.in, got, c.trigram)
-		}
-	}
-}
-
 func TestRRFRerankGolden(t *testing.T) {
 	t.Skip("removed in Task 7: v2 ranking replaces cmgo's rerank")
-}
-
-// A NUL byte pasted into a query must not reach SQLite (it ends the MATCH string).
-func TestSanitizeStripsNUL(t *testing.T) {
-	for in, want := range map[string]string{"\x00gizmo": `"gizmo"`, "giz\x00mo": `"gizmo"`, "\x00": `""`} {
-		if got := SanitizeQuery(in); got != want {
-			t.Errorf("SanitizeQuery(%q) = %q; want %q", in, got, want)
-		}
-	}
-	for in, want := range map[string]string{"\x00gizmo": `"gizmo"`, "gi\x00": "", "\x00": ""} {
-		if got := SanitizeTrigramQuery(in); got != want {
-			t.Errorf("SanitizeTrigramQuery(%q) = %q; want %q", in, got, want)
-		}
-	}
 }
 
 func TestSearchWithNULInQuery(t *testing.T) {
