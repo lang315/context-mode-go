@@ -27,9 +27,8 @@ func (s *Store) PurgeSession(sessionID, project string) (rows int64, err error) 
 
 // PurgeProject deletes every source of project with its porter and trigram
 // chunks, the events and meta rows of the project's sessions, and the
-// project's tool_stats rows and stats_totals row (stats spec §4). The shared
-// vocabulary is kept. Returns the sources, sessions (meta rows) and tool_stats
-// rows deleted.
+// project's tool_stats rows and stats_totals row (stats spec §4). Returns the sources, sessions (meta
+// rows) and tool_stats rows deleted.
 // This replaces the TS project scope, which unlinked the per-project DB files
 // (purge.ts:277-338); cmgo's DB is shared, so only this project's rows go.
 func (s *Store) PurgeProject(project string) (sources, sessions, stats int64, err error) {

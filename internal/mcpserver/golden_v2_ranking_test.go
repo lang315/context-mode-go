@@ -77,10 +77,16 @@ func TestGoldenV2Ranking(t *testing.T) {
 				t.Fatalf("%s: source ids are not 1..n (%d at %d); the reply handles would need mapping", c.ID, s.ID, i)
 			}
 			var chunks []store.Chunk
+			sum := 0
 			for _, ch := range c.Chunks {
 				if ch.SourceID == s.ID {
 					chunks = append(chunks, store.Chunk{Title: ch.Title, Content: ch.Body})
+					sum += len(ch.Body)
 				}
+			}
+			// cmgo computes bytes_total from the chunks; a regen that breaks this must fail.
+			if sum != s.BytesTotal {
+				t.Fatalf("%s: source %d bytes_total %d, chunk bodies sum to %d", c.ID, s.ID, s.BytesTotal, sum)
 			}
 			wt := s.Worktree
 			if wt == "<PROJ>" {
