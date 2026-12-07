@@ -51,8 +51,17 @@ type replaySummary struct {
 }
 
 func runReplay(dir, dbPath, inPath string) (*replaySummary, error) {
-	cp := filepath.Join(dir, "replay.db")
-	if err := copyFile(dbPath, cp); err != nil {
+	// VACUUM INTO from a read-only open reads the main file and the WAL as one
+	// consistent snapshot; copying the main file alone would lose frames that
+	// are not checkpointed.
+	src, err := OpenReadOnly(dbPath)
+	if err != nil {
+		return nil, err
+	}
+	cp := filepath.Join(dir, "cmgo.db")
+	_, err = src.db.Exec("VACUUM INTO ?", cp)
+	src.Close()
+	if err != nil {
 		return nil, err
 	}
 	s, err := Open(cp)
@@ -101,13 +110,24 @@ func runReplay(dir, dbPath, inPath string) (*replaySummary, error) {
 						}
 					}
 					id := config.Resolve(c.Cwd)
-					scope := "project"
-					if slices.Contains(keys, id.Key) {
-						scope = "worktree"
+					scope := c.Input.Scope // recorded; the old rule only when absent
+					if scope != "session" && scope != "worktree" && scope != "project" {
+						scope = "project"
+						if slices.Contains(keys, id.Key) {
+							scope = "worktree"
+						}
 					}
-					o := SearchOpts{Project: id.Key, Worktree: id.Worktree, Session: c.Session, Scope: scope, Limit: 6}
-					if c.Input.Source != "" {
+					k := Key{Project: id.Key, Worktree: id.Worktree, Session: c.Session}
+					o := SearchOpts{Project: k.Project, Worktree: k.Worktree, Session: k.Session, Scope: scope, Limit: 6}
+					if c.Input.Source != "" { // as ctx_search resolves it: label, handle, label without #suffix
+						p, err := s.ResolveSource(k, scope, c.Input.Source, true)
+						if err != nil {
+							sum.Errors++
+						}
 						o.Source, o.SourceExact = c.Input.Source, true
+						if p.ID != 0 {
+							o.Source = p.Label
+						}
 					}
 					for _, q := range qs {
 						t0 := time.Now()
@@ -144,23 +164,6 @@ func runReplay(dir, dbPath, inPath string) (*replaySummary, error) {
 		sum.P95Ms = times[min(len(times)-1, len(times)*95/100)]
 	}
 	return sum, nil
-}
-
-func copyFile(from, to string) error {
-	src, err := os.Open(from)
-	if err != nil {
-		return err
-	}
-	defer src.Close()
-	dst, err := os.Create(to)
-	if err != nil {
-		return err
-	}
-	if _, err := io.Copy(dst, src); err != nil {
-		dst.Close()
-		return err
-	}
-	return dst.Close()
 }
 
 // A temp DB and a 4-line JSONL give the expected counts: a hit, a zero-hit
@@ -201,5 +204,43 @@ func TestReplaySynthetic(t *testing.T) {
 	}
 	if len(sum.Top5[0]) != 1 || sum.Top5[0][0] != [2]any{"docs", 0} {
 		t.Fatalf("top5[0] = %v", sum.Top5[0])
+	}
+}
+
+// The snapshot includes WAL frames that are not checkpointed, honors a
+// recorded scope and session, and resolves a source handle.
+func TestReplayFidelity(t *testing.T) {
+	dir := t.TempDir()
+	proj := filepath.Join(dir, "proj")
+	if err := os.MkdirAll(proj, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	id := config.Resolve(proj)
+	db := filepath.Join(dir, "src.db")
+	s, err := Open(db) // stays open: its WAL is not checkpointed
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	r, err := s.Index(Key{Project: id.Key, Worktree: id.Worktree, Session: "s1"}, "docs", []Chunk{{Content: "gizmo handling notes"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := func(in string) string {
+		return `{"id":"1","cwd":"` + proj + `","session":"` + in
+	}
+	jl := filepath.Join(dir, "in.jsonl")
+	lines := call(`s1","input":{"queries":["gizmo"],"scope":"session"}}`) + "\n" + // hit
+		call(`s2","input":{"queries":["gizmo"],"scope":"session"}}`) + "\n" + // other session: none
+		call(`s2","input":{"queries":["gizmo"],"scope":"worktree","source":"`+SourceHandle(r.SourceID)+`"}}`) + "\n" // handle: hit
+	if err := os.WriteFile(jl, []byte(lines), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sum, err := runReplay(dir, db, jl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.Queries != 3 || sum.ZeroHits != 1 || sum.Errors != 0 {
+		t.Fatalf("summary %+v; want 3 queries, 1 zero-hit (the other session)", sum)
 	}
 }

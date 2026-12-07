@@ -53,7 +53,7 @@ Port of F6 §1 and F6b §1.
   - `rank_b` orders by `sources.indexed_at DESC, source_id DESC, rowid ASC`. v2 uses `created_ts`; cmgo has whole seconds (Q134).
 - Trigram list order: `bm25 ASC, source_id DESC, rowid ASC`.
 - Fusion per chunk rowid: `s = 1/(60+i+1)` from the porter position `i`, plus `1/(60+j+1)` from the trigram position `j`. A trigram-only chunk has `full` false and porter rank "infinite".
-- Final sort: `tier DESC` (session match counts 2, worktree match 1, summed), `full DESC`, `s DESC`, porter rank ASC, `source_id DESC`, `rowid ASC`. Then `offset` and `limit`.
+- Final sort: `tier DESC` (session match counts 2 when `Session` is not empty; worktree match counts 1 when `Worktree` is not empty, a `''` worktree row of an older binary included; summed), `full DESC`, `s DESC`, porter rank ASC, `source_id DESC`, `rowid ASC`. Then `offset` and `limit`.
 - Removed: cmgo's rerank (title, proximity and phrase boosts), the 200-candidate pool, the `source::title` fold, and the separate plain path. Every search runs the path above. `ctx_batch` passes its own options (§8).
 
 ## 4. Typo correction (v2)
@@ -105,7 +105,7 @@ Restart every session after `cmgo install`, as before.
 ## 6. Titles (Q132)
 
 - `ChunkSpans` and `ChunkPlainText` give every chunk the title `""`. This matches v2's text chunks.
-- `ChunkMarkdown` keeps the heading path. `ChunkJSON` keeps the key path.
+- `ChunkMarkdown` keeps the heading path. `ChunkJSON` keeps the key path for valid JSON; invalid JSON falls back to `ChunkPlainText`, so its titles are `""` too.
 - Titles are never shown to the model (F6b-cmgo §2), so this changes ranking only: a span's first line no longer counts twice.
 - Old rows keep their titles until they age out. There is no migration for them.
 - The TS golden `chunks.json` keeps the old titles for these chunkers. Goldens are TS output and are never edited by hand (CLAUDE.md), so each affected case gets a `KNOWN-DIFFS.md` row (`chunks:title-empty`).
@@ -136,6 +136,7 @@ It replaces `ExtractSnippet` for `ctx_search` hits and for another source's hits
 The reply format (`Query "<q>":`, `<label> #<ord>: <snippet>`, `More:` lines, the 16384 cap with a reserved `More:` per query, empty-result texts) is already v2's from 2b. Added, from F6 §3 (`U:tools/search.ts:220-375`):
 - **Lean hits:** when the top hit is `full`, show 3 hits, then keep adding hits while the next one is also `full`, up to 5. Otherwise show the page (5). Hits not shown go behind `More:`.
 - **`Same as above:`:** a hit already printed for an earlier query in this call (same source and ord) is not printed again. The query block ends with `Same as above: <label> (chunk <ord>,<ord>); <label> (chunk <ord>)`, with labels grouped and in v2's order and text.
+  - The line is budgeted like a hit line, keeping the `More:` reserve. When it does not fit, it is left out whole. v2 lets the 16384 cap cut it mid-line, losing any `More:` after it (known diff `ranking:same-above-budget`).
 - **Small-source cap** (Q138): per source, the bytes of its hit lines (each line's bytes + 1) must stay at most `bytes_total * 0.5 * (qi+1) / n`.
   - `n` is the number of queries; `qi` is the 0-based query index.
   - `bytes_total` is the sum of the source's chunk byte lengths, as v2 computes it (`reserveSource` sums `c.bytes`; checkpoint 0 measured it). For span chunks it equals the text length; for Markdown it is a little smaller, because blank lines between sections are dropped.
