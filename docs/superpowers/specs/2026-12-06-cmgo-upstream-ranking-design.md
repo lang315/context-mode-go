@@ -187,6 +187,7 @@ Label display (handles, long labels) is unchanged from 2b.
   - p95 is at most 150 ms;
   - if p95 is over 150 ms, each list is capped at 1,000 rows, the cap is recorded as known diff `ranking:list-cap-1000`, and the gate runs again.
 - **Reported in the PR:** mean hits, p50, top-1 and top-5 overlap with base.
+- **Synthetic 20k-chunk benchmark (checkpoint A):** with about 1 KiB chunks, the 2-word phrase query takes 258 ms on base and 283 ms on this branch. Most of that cost is trigram `bm25` over every match, which base pays too. A 1,000-row cap per list saves only about 15% (240 ms), because `bm25` is still computed for every match before the LIMIT. So the cap is not applied; it would add a parity difference without fixing the cost. The replay p95 above stays the gate.
 - **Limit, stated in the PR:** 297 of the 309 `source`-scoped calls name expired sources, so source-scoped ranking is not replayed.
 
 ## 12. Parity notes and docs
