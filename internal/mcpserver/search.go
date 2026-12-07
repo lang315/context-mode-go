@@ -15,6 +15,8 @@ import (
 )
 
 const (
+	leanHits          = 3    // LEAN_HITS: hits shown when the top hit holds every query word
+	smallSourceShare  = 0.5  // SMALL_SOURCE_SHARE
 	searchReplyHits   = 5    // SEARCH_REPLY_HITS: hits per query in a relevance reply
 	searchPageSize    = 20   // SEARCH_PAGE_SIZE: rows of a timeline page
 	labelPageBytes    = 8192 // LABEL_PAGE_BYTES: one page of a label in the source card
@@ -146,6 +148,8 @@ type hit struct {
 	id      int64 // source id for a long label's handle; 0 = none
 	ord     int64
 	snippet string
+	full    bool  // holds every query word
+	bytes   int64 // the source's chunk bytes; -1 = no small-source cap
 }
 
 func (s *searcher) search(q string, offset, limit int) ([]hit, error) {
@@ -160,13 +164,12 @@ func (s *searcher) search(q string, offset, limit int) ([]hit, error) {
 	out := make([]hit, len(res))
 	for i, r := range res {
 		snip := store.Snippet(r.Content, q, snippetMaxBytes)
-		out[i] = hit{r.Source, r.SourceID, int64(r.Ord), snip}
+		out[i] = hit{r.Source, r.SourceID, int64(r.Ord), snip, r.Full, r.SourceBytes}
 	}
 	return out, nil
 }
 
-// relevance is U:search.ts:304-374 without the small-source share, "Same as
-// above", lean hits, memory hits and the position listing.
+// relevance is U:search.ts:304-374 without memory hits and the position listing.
 func (s *searcher) relevance() (string, error) {
 	fetched := make([][]hit, len(s.queries))
 	none := 0 // queries with no hit in the named source at offset 0
@@ -216,15 +219,31 @@ func (s *searcher) sessionEvents() (string, error) {
 			return "", err
 		}
 		for _, e := range evs[min(s.offset, len(evs)):] {
-			fetched[i] = append(fetched[i], hit{e.Category, 0, e.ID, capBytes(e.Data, snippetMaxBytes)})
+			fetched[i] = append(fetched[i], hit{e.Category, 0, e.ID, capBytes(e.Data, snippetMaxBytes), false, -1})
 		}
 	}
 	return s.hitsReply(fetched)
 }
 
+// replyHits is U:search.ts:240-245: a top hit that holds every query word
+// shows leanHits hits, plus any further full hit up to the page; otherwise the page.
+func replyHits(hits []hit) int {
+	size := min(searchReplyHits, len(hits))
+	if size == 0 || !hits[0].full {
+		return size
+	}
+	n := min(leanHits, size)
+	for n < size && hits[n].full {
+		n++
+	}
+	return n
+}
+
 // hitsReply builds the hit lines of every query. Hits are kept whole: when
 // the next line would pass outputCap, that query and every later one get a
-// More: line from the first hit not shown (U:search.ts:304-374).
+// More: line from the first hit not shown. A hit shown for an earlier query
+// is named in a Same as above: line, and a source's hit lines stay within
+// smallSourceShare of its bytes, spread over the queries (U:search.ts:304-374).
 func (s *searcher) hitsReply(fetched [][]hit) (string, error) {
 	empty := true
 	for _, h := range fetched {
@@ -250,6 +269,8 @@ func (s *searcher) hitsReply(fetched [][]hit) (string, error) {
 		pos int
 	}
 	var mores []cursor
+	spent := map[int64]int{}     // hit bytes shown so far, per source
+	shown := map[[2]int64]bool{} // (source id, ord) of every hit line already in the reply
 	stopped := false
 	for qi, q := range s.queries {
 		if stopped {
@@ -258,20 +279,47 @@ func (s *searcher) hitsReply(fetched [][]hit) (string, error) {
 		}
 		head := "Query " + string(hookio.QuoteString(q)) + ":"
 		lines, used = append(lines, head), used+len(head)+1
-		page := fetched[qi][:min(searchReplyHits, len(fetched[qi]))]
+		take := replyHits(fetched[qi])
+		page := fetched[qi][:take]
+		var again []string // labels with a chunk shown above, in first-seen order
+		ords := map[string][]string{}
+		mine := map[int64]bool{} // sources with a new hit line in this query
 		cut := -1
 		for i, h := range page {
-			line := shownLabel(h.label, h.id) + " #" + strconv.FormatInt(h.ord, 10) + ": " + h.snippet
+			key := [2]int64{h.id, h.ord}
+			name := shownLabel(h.label, h.id)
+			if shown[key] {
+				if ords[name] == nil {
+					again = append(again, name)
+				}
+				ords[name] = append(ords[name], strconv.FormatInt(h.ord, 10))
+				continue
+			}
+			line := name + " #" + strconv.FormatInt(h.ord, 10) + ": " + h.snippet
 			if used+len(line)+1+reserve > outputCap {
 				cut, stopped = s.offset+i, true
 				break
 			}
+			if h.bytes >= 0 && mine[h.id] && float64(spent[h.id]+len(line)+1) > float64(h.bytes)*smallSourceShare*float64(qi+1)/float64(len(s.queries)) {
+				cut = s.offset + i
+				break
+			}
+			lines, used = append(lines, line), used+len(line)+1
+			shown[key], mine[h.id] = true, true
+			spent[h.id] += len(line) + 1
+		}
+		if len(again) > 0 {
+			parts := make([]string, len(again))
+			for i, n := range again {
+				parts[i] = n + " (chunk " + strings.Join(ords[n], ",") + ")"
+			}
+			line := "Same as above: " + strings.Join(parts, "; ")
 			lines, used = append(lines, line), used+len(line)+1
 		}
 		if cut >= 0 {
 			mores = append(mores, cursor{q, cut})
-		} else if len(fetched[qi]) > len(page) {
-			mores = append(mores, cursor{q, s.offset + len(page)})
+		} else if len(fetched[qi]) > take {
+			mores = append(mores, cursor{q, s.offset + take})
 		}
 	}
 	// Queries that stop at one cursor share one More: line, in first-appearance order.
