@@ -12,6 +12,8 @@
 
 Hand-off (Q153): give this plan to the implementer only after #24-#25 are installed live.
 
+The owner approved this plan and Q165 on 2026-12-08.
+
 ## Global Constraints
 
 - Branch `subagent-compact` (stacked on `upstream-v2-ranking`). If 6b changed after `12e85b6`, rebase on its tip first. Do not push.

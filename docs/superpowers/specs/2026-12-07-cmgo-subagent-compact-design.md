@@ -1,6 +1,6 @@
 # cmgo: compact Bash output in subagents too (design)
 
-Date: 2026-12-07. Branch `subagent-compact`, stacked on `upstream-v2-ranking` (PR 6b). Owner decisions Q147-Q163 (2026-12-07). Research: `docs/superpowers/research/2026-12-07-subagent-compact/` (`facts-cmgo.md`, `facts-cc-data.md`, `spike.md`).
+Date: 2026-12-07. Branch `subagent-compact`, stacked on `upstream-v2-ranking` (PR 6b). Owner decisions Q147-Q163 (2026-12-07) and Q165 (2026-12-08). Research: `docs/superpowers/research/2026-12-07-subagent-compact/` (`facts-cmgo.md`, `facts-cc-data.md`, `spike.md`).
 
 Hand-off rule (Q153): the plan goes to the implementer only after #24-#25 are installed live and measured.
 
@@ -84,7 +84,7 @@ The head, the matching middle lines and the tail stay as `compact.Text` makes th
 ## 5. Stats
 
 - Subagent compactions add to the same `bash-compact` `tool_stats` row of the session window as main-session ones (`returned`, `kept`). `ctx_stats` and the status line show the sum. No new row, no new display.
-- So the `By agent` block of `ctx_stats` (PR 5) counts subagent compactions in its `main session` row: that row is the session totals minus the ctx_* rows of `call_agents`. Accepted (Q165 pending); the `stats:by-agent` row of `KNOWN-DIFFS.md` says so.
+- So the `By agent` block of `ctx_stats` (PR 5) counts subagent compactions in its `main session` row: that row is the session totals minus the ctx_* rows of `call_agents`. Accepted (Q165); the `stats:by-agent` row of `KNOWN-DIFFS.md` says so.
 - The audit (§6) tells the two apart from the transcripts and from `sources.agent_type`.
 
 ## 6. Audit and rollback (Q151, Q159)
