@@ -66,10 +66,9 @@ func vocabWords(text string) []string {
 	return out
 }
 
-// Index replaces the (project, worktree, label) source with chunks in one transaction
-// and adds their words to the vocabulary. Port of #insertChunks
-// (ST:1085-1143). Vocabulary comes from the chunk contents because the raw
-// text is not passed in.
+// Index replaces the (project, worktree, label) source with chunks in one
+// transaction. Port of #insertChunks (ST:1085-1143), without the vocabulary
+// write: typo correction reads chunks_vocab since migration 10.
 func (s *Store) Index(k Key, label string, chunks []Chunk) (IndexResult, error) {
 	return s.index(k, func(*sql.Tx) (string, error) { return label, nil }, chunks, "")
 }
@@ -116,7 +115,7 @@ func (s *Store) index(k Key, labelOf func(*sql.Tx) (string, error), chunks []Chu
 	if err := replaceSource(tx, k, label); err != nil {
 		return res, err
 	}
-	id, added, err := insertSource(tx, k, label, "", chunks, true)
+	id, err := insertSource(tx, k, label, "", chunks)
 	if err != nil {
 		return res, err
 	}
@@ -131,9 +130,6 @@ func (s *Store) index(k Key, labelOf func(*sql.Tx) (string, error), chunks []Chu
 	}
 
 	s.mu.Lock()
-	if added > 0 { // new words can change fuzzy answers (ST:1694)
-		s.fuzzyKeys, s.fuzzyVals = nil, map[string]string{}
-	}
 	s.indexCalls++
 	optimize := s.indexCalls%optimizeEvery == 0
 	s.mu.Unlock()
@@ -144,27 +140,23 @@ func (s *Store) index(k Key, labelOf func(*sql.Tx) (string, error), chunks []Chu
 	return res, nil
 }
 
-// insertSource writes one sources row, its chunks in both FTS tables and,
-// when vocab is true, their words, inside tx. indexedAt "" means
-// datetime('now'). It returns the source id and the number of new
-// vocabulary words.
-func insertSource(tx *sql.Tx, k Key, label, indexedAt string, chunks []Chunk, vocab bool) (int64, int64, error) {
+// insertSource writes one sources row and its chunks in both FTS tables inside
+// tx. indexedAt "" means datetime('now'). It returns the source id.
+func insertSource(tx *sql.Tx, k Key, label, indexedAt string, chunks []Chunk) (int64, error) {
 	code := 0
-	contents := make([]string, len(chunks))
-	for i, c := range chunks {
+	for _, c := range chunks {
 		if c.HasCode {
 			code++
 		}
-		contents[i] = c.Content
 	}
 	r, err := tx.Exec("INSERT INTO sources (project, worktree, session_id, label, chunk_count, code_chunk_count, indexed_at) VALUES (?, ?, ?, ?, ?, ?, COALESCE(NULLIF(?, ''), datetime('now')))",
 		k.Project, k.Worktree, k.Session, label, len(chunks), code, indexedAt)
 	if err != nil {
-		return 0, 0, err
+		return 0, err
 	}
 	id, err := r.LastInsertId()
 	if err != nil {
-		return 0, 0, err
+		return 0, err
 	}
 	ids := make([]int64, len(chunks))
 	for _, table := range []string{"chunks", "chunks_trigram"} {
@@ -174,7 +166,7 @@ func insertSource(tx *sql.Tx, k Key, label, indexedAt string, chunks []Chunk, vo
 		}
 		stmt, err := tx.Prepare(q)
 		if err != nil {
-			return 0, 0, err
+			return 0, err
 		}
 		for i, c := range chunks {
 			ct := Prose
@@ -188,12 +180,12 @@ func insertSource(tx *sql.Tx, k Key, label, indexedAt string, chunks []Chunk, vo
 			r, err := stmt.Exec(args...)
 			if err != nil {
 				stmt.Close()
-				return 0, 0, err
+				return 0, err
 			}
 			if table == "chunks" {
 				if ids[i], err = r.LastInsertId(); err != nil {
 					stmt.Close()
-					return 0, 0, err
+					return 0, err
 				}
 			}
 		}
@@ -201,30 +193,10 @@ func insertSource(tx *sql.Tx, k Key, label, indexedAt string, chunks []Chunk, vo
 	}
 	if len(chunks) > 0 {
 		if _, err := tx.Exec("UPDATE sources SET first_chunk = ? WHERE id = ?", ids[0], id); err != nil {
-			return 0, 0, err
+			return 0, err
 		}
 	}
-	var added int64
-	if !vocab {
-		return id, 0, nil
-	}
-	if words := vocabWords(strings.Join(contents, "\n")); len(words) > 0 {
-		stmt, err := tx.Prepare("INSERT OR IGNORE INTO vocabulary (word) VALUES (?)")
-		if err != nil {
-			return 0, 0, err
-		}
-		for _, w := range words {
-			r, err := stmt.Exec(w)
-			if err != nil {
-				stmt.Close()
-				return 0, 0, err
-			}
-			n, _ := r.RowsAffected()
-			added += n
-		}
-		stmt.Close()
-	}
-	return id, added, nil
+	return id, nil
 }
 
 // SourceByLabel returns the (project, label) source, or nil if missing.

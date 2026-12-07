@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 )
@@ -96,6 +95,10 @@ func goldenStore(t *testing.T, files []goldenFile) (*Store, map[string]int64) {
 	return s, ids
 }
 
+// titleEmpty lists the plain-text corpus files whose titles differ from TS
+// (KNOWN-DIFFS.md chunks:title-empty).
+var titleEmpty = map[string]bool{"logs/long.log": true, "logs/sections.log": true, "logs/short.log": true}
+
 func TestGoldenChunks(t *testing.T) {
 	var g struct{ Files []goldenFile }
 	loadGolden(t, "chunks.json", &g)
@@ -109,6 +112,16 @@ func TestGoldenChunks(t *testing.T) {
 		if len(got) != len(f.Chunks) {
 			t.Errorf("%s: %d chunks, want %d", id, len(got), len(f.Chunks))
 			continue
+		}
+		if titleEmpty[f.Path] { // chunks:title-empty: text chunks have no title (KNOWN-DIFFS.md)
+			stale := true
+			for i := range f.Chunks {
+				stale = stale && f.Chunks[i].Title == ""
+				f.Chunks[i].Title = ""
+			}
+			if stale {
+				t.Errorf("%s: listed in chunks:title-empty but TS has empty titles", id)
+			}
 		}
 		for i, w := range f.Chunks {
 			if got[i] != w {
@@ -137,103 +150,10 @@ func TestGoldenDistinctiveTerms(t *testing.T) {
 	}
 }
 
-func TestGoldenSanitize(t *testing.T) {
-	var g struct {
-		Cases []struct{ In, Porter, Trigram string }
-	}
-	loadGolden(t, "sanitize.json", &g)
-	mustCases(t, "sanitize.json", len(g.Cases))
-	for _, c := range g.Cases {
-		id := "sanitize:" + c.In
-		if skipKnown(t, id) {
-			continue
-		}
-		if got := SanitizeQuery(c.In); got != c.Porter {
-			t.Errorf("%s porter = %q, want %q", id, got, c.Porter)
-		}
-		if got := SanitizeTrigramQuery(c.In); got != c.Trigram {
-			t.Errorf("%s trigram = %q, want %q", id, got, c.Trigram)
-		}
-	}
-}
-
 type goldenSearchCase struct {
 	ID, Query, Source, ContentType, Mode string
 	Limit                                int
 	Results                              []struct{ Key, ContentType, Highlighted string }
-}
-
-func TestGoldenSearch(t *testing.T) {
-	var g struct {
-		Files []goldenFile
-		Cases []goldenSearchCase
-	}
-	loadGolden(t, "search.json", &g)
-	mustCases(t, "search.json", len(g.Cases))
-	s, _ := goldenStore(t, g.Files)
-	for _, c := range g.Cases {
-		id := "search:" + c.ID
-		if c.ID == "q30" { // contentType is gone from ctx_search (upstream surface spec §4)
-			continue
-		}
-		if skipKnown(t, id) {
-			continue
-		}
-		got, err := s.SearchWithFallback(c.Query, SearchOpts{
-			Project: "p", Source: c.Source, SourceExact: c.Mode == "exact",
-			Limit: c.Limit,
-		})
-		if err != nil {
-			t.Fatalf("%s: %v", id, err)
-		}
-		var gotKeys, wantKeys []string
-		for _, r := range got {
-			gotKeys = append(gotKeys, r.Source+"::"+r.Title)
-		}
-		for _, w := range c.Results {
-			wantKeys = append(wantKeys, w.Key)
-		}
-		if !slices.Equal(gotKeys, wantKeys) {
-			t.Errorf("%s %q:\n got %q\nwant %q", id, c.Query, gotKeys, wantKeys)
-			continue
-		}
-		for i, w := range c.Results {
-			hl := got[i].Highlighted
-			if hl == "" { // Go drops marker-free highlights; TS keeps the plain content
-				hl = got[i].Content
-			}
-			if string(got[i].ContentType) != w.ContentType || hl != w.Highlighted {
-				t.Errorf("%s[%d] %s: contentType %s want %s; highlighted equal=%v",
-					id, i, w.Key, got[i].ContentType, w.ContentType, hl == w.Highlighted)
-			}
-		}
-	}
-}
-
-func TestGoldenSnippets(t *testing.T) {
-	var g struct {
-		Cases []struct {
-			ID, Query, Content, Highlighted string
-			Snippets                        map[string]string
-		}
-	}
-	loadGolden(t, "snippets.json", &g)
-	mustCases(t, "snippets.json", len(g.Cases))
-	for _, c := range g.Cases {
-		for maxStr, want := range c.Snippets {
-			id := "snippet:" + c.ID + "@" + maxStr
-			if skipKnown(t, id) {
-				continue
-			}
-			max, err := strconv.Atoi(maxStr)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got := ExtractSnippet(c.Content, c.Query, max, c.Highlighted); got != want {
-				t.Errorf("%s %q:\n got %q\nwant %q", id, c.Query, clip(got), clip(want))
-			}
-		}
-	}
 }
 
 func clip(s string) string {

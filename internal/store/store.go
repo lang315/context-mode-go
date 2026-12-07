@@ -37,10 +37,17 @@ type Store struct {
 	db *sql.DB
 
 	mu         sync.Mutex
-	indexCalls int               // Index calls in this process; FTS optimize every 50 (ST:1132)
-	fuzzyKeys  []string          // LRU order of fuzzyVals, oldest first (ST:470)
-	fuzzyVals  map[string]string // word -> correction; "" means no correction
+	indexCalls int // Index calls in this process; FTS optimize every 50 (ST:1132)
+
+	stemMu sync.Mutex // guards stemDB, the in-memory table queryStems fills
+	stemDB *sql.DB
 }
+
+// ftsTokenize is the tokenizer of the chunks table (v2's FTS_TOKENIZE): porter
+// stemming over unicode61, with remove_diacritics 2 so a query without accents
+// matches accented text. Migration 10 and the stemming table of typo
+// correction both use it.
+const ftsTokenize = "porter unicode61 remove_diacritics 2"
 
 // migrations[i] moves the schema from user_version i to i+1.
 var migrations = []string{
@@ -193,6 +200,19 @@ INSERT INTO chunks_trigram_v9 (rowid, title, content, source_id, content_type)
 DROP TABLE chunks_trigram;
 ALTER TABLE chunks_trigram_v9 RENAME TO chunks_trigram;
 INSERT INTO chunks (chunks) VALUES ('optimize');`,
+	// Migration 10 (PR 6b spec §5): v2's tokenizer on chunks, rowids kept, and
+	// chunks_vocab, the porter terms typo correction reads. vocabulary is emptied
+	// and kept for older binaries; new code never reads or writes it.
+	`CREATE VIRTUAL TABLE chunks_v10 USING fts5(
+  title, content, source_id UNINDEXED, content_type UNINDEXED,
+  tokenize = '` + ftsTokenize + `');
+INSERT INTO chunks_v10 (rowid, title, content, source_id, content_type)
+  SELECT rowid, title, content, source_id, content_type FROM chunks;
+DROP TABLE chunks;
+ALTER TABLE chunks_v10 RENAME TO chunks;
+INSERT INTO chunks (chunks) VALUES ('optimize');
+CREATE VIRTUAL TABLE chunks_vocab USING fts5vocab(chunks, 'row');
+DELETE FROM vocabulary;`,
 }
 
 // LatestSchema is the user_version this binary migrates a DB to.
@@ -243,7 +263,7 @@ func OpenWith(path string, opts Options) (*Store, error) {
 	db.SetMaxOpenConns(1)
 	db.SetConnMaxLifetime(0)
 	db.SetConnMaxIdleTime(0)
-	s := &Store{db: db, fuzzyVals: map[string]string{}}
+	s := &Store{db: db}
 	if err := s.ensureWAL(busy); err != nil {
 		db.Close()
 		return nil, err
@@ -334,7 +354,14 @@ func (s *Store) migrate() error {
 }
 
 // Close closes the DB (SQLite checkpoints the WAL on last close).
-func (s *Store) Close() error { return s.db.Close() }
+func (s *Store) Close() error {
+	s.stemMu.Lock()
+	if s.stemDB != nil {
+		s.stemDB.Close()
+	}
+	s.stemMu.Unlock()
+	return s.db.Close()
+}
 
 // cleanupDue reports whether meta.last_cleanup is missing or older than every.
 func cleanupDue(q interface {

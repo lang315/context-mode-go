@@ -30,10 +30,10 @@ func TestChunkSpansConcat(t *testing.T) {
 			t.Errorf("join of %d pieces != input (%d bytes)", len(chunks), len(text))
 		}
 	}
-	if c := ChunkSpans("\n\n", 4096); len(c) != 1 || c[0].Title != "Output" {
+	if c := ChunkSpans("\n\n", 4096); len(c) != 1 || c[0].Title != "" {
 		t.Errorf("blank text: %+v", c)
 	}
-	if c := ChunkSpans("  hello  \nworld\n", 4096); c[0].Title != "hello" {
+	if c := ChunkSpans("  hello  \nworld\n", 4096); c[0].Title != "" {
 		t.Errorf("title = %q", c[0].Title)
 	}
 	if c := ChunkSpans("", 4096); c != nil {

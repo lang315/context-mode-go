@@ -111,9 +111,9 @@ func TestImportSource(t *testing.T) {
 	}
 	var tri, vocab int
 	s.db.QueryRow("SELECT count(*) FROM chunks_trigram WHERE source_id = ?", src.ID).Scan(&tri)
-	s.db.QueryRow("SELECT count(*) FROM vocabulary WHERE word = 'pgbouncer'").Scan(&vocab)
+	s.db.QueryRow("SELECT count(*) FROM chunks_vocab WHERE term = 'pgbouncer'").Scan(&vocab)
 	if tri != 2 || vocab != 1 {
-		t.Fatalf("trigram rows %d, vocabulary hit %d; want 2, 1", tri, vocab)
+		t.Fatalf("trigram rows %d, chunks_vocab hit %d; want 2, 1", tri, vocab)
 	}
 
 	// An existing (project, label) wins, whether imported or indexed by cmgo.
