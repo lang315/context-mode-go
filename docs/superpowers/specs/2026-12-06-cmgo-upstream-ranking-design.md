@@ -221,3 +221,4 @@ Label display (handles, long labels) is unchanged from 2b.
 - **Q142.** `chunks.json` title changes are `KNOWN-DIFFS.md` rows (`chunks:title-empty`), not hand edits.
 - **Q143.** `chunks_vocab` is shared across projects; known diff `ranking:vocab-shared`.
 - **Q144.** The `ctx_execute` preview builds its terms with §2 (prefix, v2 stopwords), joined by OR.
+- **Q145.** The replay gate counts as passed: the branch had one more zero-hit query than base (1,011 against 1,010), and that query's base hits matched only the stopwords `how`/`it`, which v2 drops by design. No query lost a content-word hit; 0 errors; p95 22.3 ms against 86.0 ms.
