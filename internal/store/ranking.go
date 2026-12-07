@@ -40,7 +40,7 @@ const porterOrder = ` ORDER BY (session_id = ? AND ? <> '') DESC, (? <> '' AND (
 
 // porterSQL returns the porter list statement for scope.
 func porterSQL(match, scope string) string {
-	if scope == "session" || scope == "worktree" {
+	if scope != "project" {
 		return "WITH m AS (" + match + ") SELECT rid, source_id, session_id, worktree, full, -bm AS score FROM m" + porterOrder
 	}
 	return "WITH m AS (" + match + "), r AS (SELECT *, ROW_NUMBER() OVER (ORDER BY full DESC, bm ASC, source_id DESC, rid ASC) AS rank_a, " +

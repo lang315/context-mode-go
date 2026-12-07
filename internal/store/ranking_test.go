@@ -198,13 +198,68 @@ func BenchmarkSearchCommonPrefix(b *testing.B) {
 			b.Fatal(err)
 		}
 	}
-	for name, q := range map[string]string{"short": "co", "phrase": "network request"} {
-		b.Run(name, func(b *testing.B) {
+	// phrase-1k: chunks of about 1 KiB (the ctx_execute size), so content spans
+	// pages and the lists read source_id after it.
+	big, err := Open(b.TempDir() + "/cmgo.db")
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer big.Close()
+	for src := range 200 {
+		var text strings.Builder
+		for c := 0; text.Len() < 100*1024; c++ {
+			fmt.Fprintf(&text, "%s %s %s number %d of %d with unique%d%d and some more padding words to fill the line out a bit ", words[(src+c)%10], words[(src*3+c)%10], words[(c*7)%10], c, src, src, c)
+			if c%8 == 7 {
+				text.WriteString("\n")
+			}
+		}
+		if _, err := big.Index(tk("p"), fmt.Sprintf("src%d", src), ChunkSpans(text.String(), 1024)); err != nil {
+			b.Fatal(err)
+		}
+	}
+	// phrase-1k: chunks of about 1 KiB (the ctx_execute size), so content spans
+	// pages and the lists read source_id after it.
+	big, err2 := Open(b.TempDir() + "/cmgo.db")
+	if err2 != nil {
+		b.Fatal(err2)
+	}
+	defer big.Close()
+	for src := range 200 {
+		var text strings.Builder
+		for c := 0; text.Len() < 100*1024; c++ {
+			fmt.Fprintf(&text, "%s %s %s number %d of %d with unique%d%d and some more padding words to fill the line out a bit ", words[(src+c)%10], words[(src*3+c)%10], words[(c*7)%10], c, src, src, c)
+			if c%8 == 7 {
+				text.WriteString("\n")
+			}
+		}
+		if _, err := big.Index(tk("p"), fmt.Sprintf("src%d", src), ChunkSpans(text.String(), 1024)); err != nil {
+			b.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		name, q string
+		st      *Store
+	}{{"short", "co", s}, {"phrase", "network request", s}, {"phrase-1k", "network request", big}} {
+		b.Run(c.name, func(b *testing.B) {
 			for range b.N {
-				if _, err := s.SearchWithFallback(q, SearchOpts{Project: "p", Worktree: "p", Scope: "worktree", Limit: 6}); err != nil {
+				if _, err := c.st.SearchWithFallback(c.q, SearchOpts{Project: "p", Worktree: "p", Scope: "worktree", Limit: 6}); err != nil {
 					b.Fatal(err)
 				}
 			}
 		})
 	}
+}
+
+// An empty scope scores by BM25, as v2 does for everything but "project": the
+// strong chunk 1 comes before chunk 0, which inner RRF (a tie, then rowid) would not do.
+func TestRankEmptyScopeUsesBM25(t *testing.T) {
+	s := openTest(t)
+	rkIndex(t, s, tk("p"), "x", "widget "+strings.Repeat("filler ", 40), "widget widget widget")
+	res, err := s.SearchWithFallback("widget", SearchOpts{Project: "p", Worktree: "p", Limit: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rkWant(t, res, "x#1", "x#0")
+	res, _ = s.SearchWithFallback("widget", SearchOpts{Project: "p", Worktree: "p", Scope: "project", Limit: 5})
+	rkWant(t, res, "x#0", "x#1")
 }

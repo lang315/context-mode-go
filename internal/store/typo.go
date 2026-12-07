@@ -87,6 +87,7 @@ func (s *Store) correctTerms(words []string) ([]string, bool, error) {
 	type cand struct {
 		term string
 		u16  []uint16
+		n    int // length(term): code points, as v2's r.n
 		doc  int
 	}
 	rows, err := s.db.Query("SELECT term, doc FROM chunks_vocab WHERE length(term) BETWEEN ? AND ?", lo-typoMaxDist, hi+typoMaxDist)
@@ -101,6 +102,7 @@ func (s *Store) correctTerms(words []string) ([]string, bool, error) {
 			return nil, false, err
 		}
 		c.u16 = utf16.Encode([]rune(c.term))
+		c.n = utf8.RuneCountInString(c.term)
 		cands = append(cands, c)
 	}
 	rows.Close()
@@ -117,7 +119,7 @@ func (s *Store) correctTerms(words []string) ([]string, bool, error) {
 		su := utf16.Encode([]rune(st))
 		bestD, bestDoc, best := typoMaxDist+1, 0, ""
 		for _, c := range cands {
-			if len(c.u16) < len(su)-typoMaxDist || len(c.u16) > len(su)+typoMaxDist {
+			if c.n < len(su)-typoMaxDist || c.n > len(su)+typoMaxDist {
 				continue
 			}
 			d := levenshtein(su, c.u16)

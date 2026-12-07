@@ -355,9 +355,11 @@ func (s *Store) migrate() error {
 
 // Close closes the DB (SQLite checkpoints the WAL on last close).
 func (s *Store) Close() error {
+	s.stemMu.Lock()
 	if s.stemDB != nil {
 		s.stemDB.Close()
 	}
+	s.stemMu.Unlock()
 	return s.db.Close()
 }
 

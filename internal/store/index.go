@@ -66,10 +66,9 @@ func vocabWords(text string) []string {
 	return out
 }
 
-// Index replaces the (project, worktree, label) source with chunks in one transaction
-// and adds their words to the vocabulary. Port of #insertChunks
-// (ST:1085-1143). Vocabulary comes from the chunk contents because the raw
-// text is not passed in.
+// Index replaces the (project, worktree, label) source with chunks in one
+// transaction. Port of #insertChunks (ST:1085-1143), without the vocabulary
+// write: typo correction reads chunks_vocab since migration 10.
 func (s *Store) Index(k Key, label string, chunks []Chunk) (IndexResult, error) {
 	return s.index(k, func(*sql.Tx) (string, error) { return label, nil }, chunks, "")
 }
