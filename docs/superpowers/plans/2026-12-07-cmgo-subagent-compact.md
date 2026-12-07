@@ -17,7 +17,8 @@ Hand-off (Q153): give this plan to the implementer only after #24-#25 are instal
 - Branch `subagent-compact` (stacked on `upstream-v2-ranking`). If 6b changed after `12e85b6`, rebase on its tip first. Do not push.
 - Migration 11, appended to `migrations` in `internal/store/store.go`, is exactly `ALTER TABLE sources ADD COLUMN agent_type TEXT NOT NULL DEFAULT ''`. Never edit an existing entry. `LatestSchema()` becomes 11.
 - Switch: `CMGO_SUBAGENT_COMPACT=0` turns compaction off in subagents only; unset or any other value = on. The main session ignores it.
-- A call is a subagent call when `notNull(h.in, "agent_id") || notNull(h.in, "agent_type")`. Its agent type is the `agent_type` string when non-empty, else `agent`.
+- A call is a subagent call when `agent_id` is a non-empty string (as `recordCallAgent`, `callagent.go:19`). Its agent type is the `agent_type` string when non-empty, else `agent`. `agent_type` alone (a `--agent` main session) is the main session: compacted, `agent_type` `''`, the switch does not apply.
+- Logged errors name the failed check or the errno, never a path (`TestPersistedRefused`, `persisted_test.go:209`).
 - File line text (spec §3), exact:
   - `Full output: "<path>" (Read it with offset and limit; they count lines.)`
   - `Full stdout:` instead of `Full output:` when the file is Claude Code's persisted file and stderr is non-empty.
@@ -34,7 +35,7 @@ Hand-off (Q153): give this plan to the implementer only after #24-#25 are instal
 ## Review Focus
 
 1. A real Claude Code payload always has `transcript_path`, but existing tests send none. With no `transcript_path` there is no file, and the old `compact.Pointer` is printed. Existing main-session tests must pass unchanged for that reason, not because the file path was skipped by accident. Test: `TestCompactNoTranscriptOldPointer` (Task 4).
-2. The output is written to a file but the store write fails: the file must be removed and nothing printed. Otherwise an orphan file with no handle is left. Test: `TestCompactFileRemovedOnIndexError` (Task 4).
+2. The output is written to a file but the index write fails: the file must be removed and nothing printed. Otherwise an orphan file with no handle is left. The file is written only after `openStore` succeeds, so a busy DB at open writes nothing. Test: `TestCompactFileRemovedOnIndexError` (Task 4), which fails at index time, not at open.
 3. Two hooks for the same `tool_use_id` (a retry): the second finds the file (`EEXIST`), must not overwrite it, and falls back to the old pointer. Test: `TestWriteFullExists` (Task 3).
 4. A subagent payload whose `transcript_path` is the subagent's own `…/<sid>/subagents/agent-*.jsonl` (not seen in the spike, but possible in a later Claude Code): the parent-dir check fails, so no file is written. Compaction still happens with the old pointer. Test: `TestFullPathRefusals` (Task 3) includes this path.
 5. The state block when a session has 85 or more main sources and newer subagent sources: it must list the 85 newest main ones. Test: `TestStateInputSkipsAgentSources` (Task 2).
@@ -97,15 +98,17 @@ Hand-off (Q153): give this plan to the implementer only after #24-#25 are instal
 **Interfaces:**
 - Produces:
   - `func fullPath(claudeDir, transcriptPath, sid, toolUseID string) (string, bool)`: pure, no I/O. Returns `<claudeDir>/projects/<slug>/<sid>/tool-results/cmgo-<toolUseID>.txt`, and false when:
-    - `filepath.Clean(transcriptPath)`'s dir is not exactly `<claudeDir>/projects/<one part>`;
+    - `filepath.Clean(transcriptPath) != transcriptPath`;
+    - its dir is not exactly `<claudeDir>/projects/<one part>`;
     - its base name is not `<sid>.jsonl`;
-    - `sid` is empty or holds `/`;
+    - `sid` is empty, `.`, `..`, or holds `/`;
     - `toolUseID` does not match `^[A-Za-z0-9_-]{1,128}$`.
   - `func writeFull(path, text string) error`:
-    - `<projects>/<slug>` must `Lstat` as a dir, not a link;
-    - `<sid>` and `tool-results` are created 0700 when missing, else must `Lstat` as dirs, not links;
-    - the file is opened with the flags and mode of Global Constraints;
-    - on a write or close error it removes the file and returns the error.
+    - `<projects>/<slug>` must `Lstat` as a dir, not a link; then `os.OpenRoot` it and do every later step through the root;
+    - `<sid>` and `tool-results` are created 0700 (`root.Mkdir`) when missing; `EEXIST` from `Mkdir` is not an error. Then each must `root.Lstat` as a dir, not a link;
+    - the file is opened with `root.OpenFile` and the flags and mode of Global Constraints;
+    - on a write or close error it removes the file and returns the error;
+    - returned errors carry no path (wrap the check name or the errno only).
   - `func SweepFullFiles(claudeDir string, now time.Time) int`: the sweep of Global Constraints. Returns the number removed.
 
 - [ ] **Step 1: Write the failing tests** (all paths under `t.TempDir()`):
@@ -117,7 +120,8 @@ Hand-off (Q153): give this plan to the implementer only after #24-#25 are instal
     - base `xyz.jsonl` with sid `abc`;
     - sid `a/b`; sid `""`;
     - id `a/b`; id `..`; id 129 bytes;
-    - transcript `<c>/projects/-p/../x/abc.jsonl`.
+    - transcript `<c>/projects/-p/../x/abc.jsonl` (not clean);
+    - sid `..` with transcript `<c>/projects/-p/...jsonl`; sid `.`.
   - `TestWriteFull`: the `-p` dir exists, `<sid>` does not. After `writeFull`, the content is exact, the file mode is 0600, and the dirs are 0700.
   - `TestWriteFullExists`: a second `writeFull` to the same path returns an error and leaves the first content.
   - `TestWriteFullLinks`: each of these returns an error and writes nothing through the link:
@@ -128,12 +132,13 @@ Hand-off (Q153): give this plan to the implementer only after #24-#25 are instal
   - `TestSweepFullFiles`:
     - removes a `cmgo-a.txt` with mtime now-49h;
     - keeps a `cmgo-b.txt` with mtime now-1h, a `bg72epakm.txt` with mtime now-49h, and a `cmgo-c.txt` that is a dir;
-    - skips a `cmgo-d.txt` symlink (with mtime now-49h): neither the link nor its target is removed.
+    - skips a `cmgo-d.txt` symlink (with mtime now-49h): neither the link nor its target is removed;
+    - skips an old `cmgo-e.txt` reached through a `<sid>` dir that is a symlink to a dir outside `projects`.
     - Returns 1.
 - [ ] **Step 2: Run** `go test ./internal/hookcmd -run 'TestFullPath|TestWriteFull|TestSweepFullFiles' -count=1`. Expected: FAIL (undefined). If `hookcmd` does not build yet because of Task 1, do Step 3 together with Task 4 Step 3's one-line `PersistedLine` swap, so the package builds.
 - [ ] **Step 3: Implement** the three functions in `fullfile.go`.
-  - `SweepFullFiles` uses `filepath.Glob(<claudeDir>/projects/*/*/tool-results/cmgo-*.txt)`.
-  - In `serve.go`, right after the `CleanupIfDue` block, add `go hookcmd.SweepFullFiles(cfg.ClaudeDir, time.Now())`. Use the existing import in `cmd/cmgo/main.go`'s package.
+  - `SweepFullFiles` walks `<claudeDir>/projects`, then `<slug>`, `<sid>`, `tool-results` with `os.ReadDir`, and skips every entry whose `Type()` has `os.ModeSymlink`, at every level (`filepath.Glob` follows linked dirs). It removes `cmgo-*.txt` entries that are regular files with mtime older than 48 h.
+  - In `serve.go`, right after the `CleanupIfDue` block, add `go hookcmd.SweepFullFiles(cfg.ClaudeDir, time.Now())`, and import `internal/hookcmd` in `serve.go` (imports are per file).
 - [ ] **Step 4: Run** `go test ./internal/hookcmd -run 'TestFullPath|TestWriteFull|TestSweepFullFiles' -count=1`. Expected: PASS.
 - [ ] **Step 5: Commit** `feat(hookcmd): full-output file writer and sweep`.
 
@@ -148,12 +153,12 @@ Hand-off (Q153): give this plan to the implementer only after #24-#25 are instal
 - Consumes: `compact.FileLine` (Task 1), `IndexBashOutput(..., agentType)` (Task 2), `fullPath`, `writeFull` (Task 3).
 
 Flow of `compactBash` after this task:
-1. Skip a subagent call only when `h.getenv("CMGO_SUBAGENT_COMPACT") == "0"`.
+1. Drop the `agent_id`/`agent_type` skip. Skip a subagent call (Global Constraints) only when `h.getenv("CMGO_SUBAGENT_COMPACT") == "0"`.
 2. Keep all other conditions.
 3. Persisted: the pointer is `compact.FileLine(persisted, stderr != "", text) + "\n" + compact.HandleLine(...)`.
-4. Not persisted: when `fullPath(h.cfg.ClaudeDir, transcript_path, h.sid, id)` is ok, the pointer is `compact.FileLine(path, false, output) + "\n" + compact.HandleLine(...)`; else `compact.Pointer`.
+4. Not persisted: when `fullPath(h.cfg.ClaudeDir, transcript_path, h.sid, id)` is ok, the pointer is `compact.FileLine(path, false, output) + "\n" + compact.HandleLine(...)`; else `compact.Pointer`, plus an error to log (no path in it) when `transcript_path` is non-empty.
 5. Compute `worst` with that pointer, and check it as today.
-6. Not persisted with a path: call `writeFull(path, output)`.
+6. `openStore` (as today; on error return, nothing written). Then, not persisted with a path: call `writeFull(path, output)`.
    - On error, keep the error to return (logged), and switch the pointer to `compact.Pointer`.
    - Recompute nothing else: the fallback is shorter.
 7. Call `IndexBashOutput` with the agent type (`""` in the main session).
@@ -162,15 +167,17 @@ Flow of `compactBash` after this task:
 
 - [ ] **Step 1: Write the failing tests.** Use `persistedEnv` for a `CLAUDE_CONFIG_DIR`, and create `<c>/projects/-p/`. Add `transcript_path:"<c>/projects/-p/s1.jsonl"` to the payloads.
   - `TestCompactSubagent`: `compactInput` plus `,"agent_id":"a1","agent_type":"Explore","transcript_path":…`.
-    - The output stdout ends with `Full output: "<path>" (Read it with offset and limit; they count lines.)\nctx_search({queries:[`.
+    - The output stdout has the suffix `compact.FileLine(path, false, bigStdout()) + "\n" + compact.HandleLine("go test ./...", handle, len(bigStdout()))`, with the handle of the new source.
     - The file at `<c>/projects/-p/s1/tool-results/cmgo-tu1.txt` equals `bigStdout()`.
     - The source row has `agent_type = 'Explore'`.
   - `TestCompactSubagentNoType`: only `agent_id` gives `agent_type = 'agent'`.
+  - `TestCompactAgentTypeOnly`: only `agent_type` (a `--agent` main session), with `CMGO_SUBAGENT_COMPACT=0`: compacted, `agent_type = ''`.
+  - `TestCompactRefusedPathLogged`: `transcript_path` outside `<c>/projects`: old pointer, and `hook-errors.log` has one line that does not contain `<c>`.
   - `TestCompactSubagentOff`: env `CMGO_SUBAGENT_COMPACT=0`. A subagent payload prints nothing; the same payload without agent keys is compacted.
   - `TestCompactMainFile`: a main-session payload with `transcript_path` gets the file line and the file; `agent_type` is `''`.
   - `TestCompactNoTranscriptOldPointer`: `compactInput` with no `transcript_path` ends with `compact.Pointer(...)` text (`Verbatim: re-run`), and writes no file under `<c>/projects`.
   - `TestCompactFileExistsFallsBack`: pre-create the `cmgo-tu1.txt` file with `"old"`. The output ends with the `Verbatim: re-run` sentence, the file still holds `"old"`, and the hook still exits 0.
-  - `TestCompactFileRemovedOnIndexError`: like `TestCompactBashIndexFails`, with `transcript_path`. Nothing is printed and no `cmgo-tu1.txt` remains.
+  - `TestCompactFileRemovedOnIndexError`: with `transcript_path`, first open the DB once (so it exists and migrates), then add `CREATE TRIGGER t BEFORE INSERT ON source_text BEGIN SELECT RAISE(ABORT,'x'); END`. Nothing is printed, no `cmgo-tu1.txt` remains, and `<c>/projects/-p/s1/tool-results` exists (proof the file was written, then removed).
   - `persisted_test.go`:
     - change the `PersistedLine` expectations in `TestPersistedReplaced` and `TestPersistedSingleLine` to the file line;
     - with stderr non-empty, assert `Full stdout: "<path>"`;
@@ -182,6 +189,7 @@ Flow of `compactBash` after this task:
 - [ ] **Step 4: Update the two known-diff rows.**
   - `posttooluse:bash-compact`: "A main-session Bash result" becomes "A Bash result, in the main session or a subagent (off in subagents with `CMGO_SUBAGENT_COMPACT=0`)". Replace "plus how to re-run it verbatim" and "with the file path in place of the re-run line" with the file line of spec §3 and the fallback.
   - `handle-escape`: describe the `Full output: …` line, and the `Verbatim: re-run …` sentence only as the no-file fallback.
+  - `stats:by-agent` (`KNOWN-DIFFS.md:81`): add that the `main session` row also holds subagent Bash compactions, since they share the session's `bash-compact` row (spec §5).
 - [ ] **Step 5: Run** `go test ./... -count=1` and `go vet ./...`. Expected: PASS, all packages.
 - [ ] **Step 6: Commit** `feat(hookcmd): compact Bash in subagents, full-output file pointer`.
 
@@ -203,10 +211,12 @@ Flow of `compactBash` after this task:
 - [ ] **Step 3: Implement.**
   - Replace `LABEL_RE` with a regex on the handle line, `source:"(s[0-9a-z]+)"\}\) \((\d+) B\)`, and a second one for the file line, `Full (?:output|stdout): ("(?:[^"\\]|\\.)*")`. Decode the path with `json.loads`.
   - Recovery within `WINDOW` calls: a `Read` whose `file_path` is that path; a `ctx_search` whose `source` is the handle; a re-run (as today).
-  - `scan` returns `full` (the `(<n> B)` number) and the result's own size, so M1 = `full - size`.
+  - `scan` returns `full` (the `(<n> B)` number), the result's own size and whether a `Full …` line names a Claude Code file (not `cmgo-*.txt`, i.e. persisted). Per compaction, M1 = `min(full - size, 30000)`, or 0 when persisted (as `kept`).
   - `main` also globs `ROOT/*/*/subagents/agent-*.jsonl` and prints two blocks, `main session` and `subagents`:
-    - main keeps M1 from the DB, as today;
-    - subagents take M1 from the transcripts.
+    - subagents take M1 from the transcripts;
+    - main M1 = DB `kept` minus subagent M1;
+    - the DB-vs-transcript count warning compares DB `calls` with main plus subagent transcript counts.
+  - Rewrite the existing `self_test` cases that use the old `[cmgo: the full output is indexed as` text to the current pointer; they break when `LABEL_RE` goes.
   - Subagent verdict (Q151, Q162): `not enough data` under 200 compactions; `roll back: default off (Q151)` if M3 < 0 or M2 > 30%; else `keep`.
   - The main-session verdict lines stay as they are.
   - Keep `--since`. Read-only on `~/.claude`, as today.
