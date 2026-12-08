@@ -34,7 +34,7 @@ Every compaction, main session and subagent, points to a file that holds the who
   - If the file write fails (any check, `EEXIST`, a short write), log it to `hook-errors.log`, remove any partial file, and still compact with the old pointer (§3, no file line).
   - A refused path is logged too when `transcript_path` is non-empty, so a config dir that does not match turns the file off visibly.
   - Logged errors name the reason only (the failed check or the errno), never the path: the log must not carry the config dir (`TestPersistedRefused`).
-- The dirs below `<projects>/<slug>` are handled through `os.OpenRoot(<projects>/<slug>)`, so no link below it is followed between the checks and the open. `Mkdir` returning `EEXIST` (Claude Code made the dir at the same time) is not a failure: `Lstat` again.
+- The dirs below `<projects>/<slug>` are handled through `os.OpenRoot(<projects>/<slug>)`. A Root refuses any link that leads outside it, absolute or not, but it follows a relative link that stays inside `<slug>` (checked with Go 1.27.4). So the `Lstat` checks on `<sid>` and `tool-results` are still needed, and after `OpenRoot` the root must be the same dir that `Lstat` saw (`os.SameFile`), since `OpenRoot` follows a linked `<slug>`. What is left is a swap inside the user's own `<slug>` between check and open, which can only move the write to another session dir of the same project. `Mkdir` returning `EEXIST` (Claude Code made the dir at the same time) is not a failure: `Lstat` again.
 
 ### 2.2 Claude Code persisted the output (over 30,000 characters)
 
@@ -50,7 +50,7 @@ Every compaction, main session and subagent, points to a file that holds the who
 ### 2.4 Nothing in cmgo blocks the Read
 
 - `routing.Route` has no `Read` case, so PreToolUse passes a Read through. The `Read(...)` deny rules (`internal/security`) apply only to `ctx_index` `path` and `ctx_execute` `file`. The only `Read` deny rule in the owner's settings is for a path outside `~/.claude` (checked 2026-12-07).
-- PostToolUse capture already records every Read, a subagent's included, as a `file_read` event (`capture/tools.go:50`). A recovery Read adds one such event, like any other Read. This is TS parity, so it is not filtered.
+- PostToolUse capture already records every Read, a subagent's included, as a `file_read` event (`capture/tools.go:59`). A recovery Read adds one such event, like any other Read. This is TS parity, so it is not filtered.
 - An agent type with Bash but no Read cannot follow the file line. It still has `ctx_search` or a re-run, and the audit shows it.
 
 ## 3. Replacement text (Q158)
@@ -76,7 +76,7 @@ The head, the matching middle lines and the tail stay as `compact.Text` makes th
 ## 4. Subagent sources stay out of the state block (Q157)
 
 - Migration 11: `ALTER TABLE sources ADD COLUMN agent_type TEXT NOT NULL DEFAULT ''`. Older binaries ignore the column; rows they write get `''`.
-- `IndexBashOutput` takes the agent type. A subagent compaction stores `agent_type` from the payload, or `agent` when only `agent_id` is set. Main-session rows and every other writer store `''`.
+- `IndexBashOutput` takes the agent type. A subagent compaction stores `agent_type` from the payload, or `subagent` when only `agent_id` is set, as `recordCallAgent` does (`callagent.go:25`). Main-session rows and every other writer store `''`.
 - `StateInput` adds `AND agent_type = ''` to its sources query, so the 85-row list (`stateSources`) keeps the main session's sources. Subagent compactions use the parent's `session_id`, about 150 a day, and would otherwise push them out.
 - `ctx_search` is unchanged: subagent sources are found like any other `bash:` source in scope.
 - Retention is unchanged: `bash:%` sources are deleted after 48 h.
