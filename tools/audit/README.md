@@ -23,3 +23,5 @@ A question is "not enough data" when its post-install sample is under 30 events 
 ## Dates and constants inside the script
 
 `ERA_CMGO` (2026-10-21T08:00Z, first cmgo `tool_stats` row), `PY_COUNTERS` (Python counters installed, 2026-10-22 05:36Z), `UNMEAS_COL` (migration 4, 2026-10-22 06:30Z), `TEST_WINDOW` (the 2.79 MB test call of session `5f9ecd0a`). Test projects are those whose directory name contains `scratchpad` or `-e2e`, or starts with `-private-tmp`.
+
+`python3 -I tools/audit/net_audit.py [--since ISO] [--until ISO] [--self-test]`: does cmgo save more re-sent context than it injects? Bash compaction and ctx_* kept bytes vs SessionStart, PreToolUse and subagent-prompt injections, each times its re-send factor (requests of its segment after it, segments split at `compact_boundary`). Default period is from the 2026-12-06 install to now. Numbers only; DB read through a temp copy. `--rows-before T` limits `tool_stats` rows to those updated before T (a DB as it was then, for checking old periods).
