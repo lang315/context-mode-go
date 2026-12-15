@@ -34,10 +34,10 @@ func (p *Policy) AskCode(language, code string) string {
 }
 
 func askMatch(rules []*fileRules, cmd string) string {
-	if pat := askElements(rules, collectCommandElements(cmd)); pat != "" {
+	if pat := askElements(rules, elementsFor(collectCommandElements(cmd))); pat != "" {
 		return pat
 	}
-	return askElements(rules, lineSegments(cmd)) // line fallback, see lineSegments
+	return askElements(rules, elementsFor(lineSegments(cmd))) // line fallback, see lineSegments
 }
 
 func askElements(rules []*fileRules, els []string) string {

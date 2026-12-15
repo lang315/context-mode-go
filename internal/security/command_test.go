@@ -184,3 +184,28 @@ func TestEvaluateCommandNestedSubshell(t *testing.T) {
 		t.Errorf("EvaluateCommand = %q, %q, want deny Bash(zap *)", d, pat)
 	}
 }
+
+func TestCheckCommandUnwrap(t *testing.T) {
+	p, project, _, _ := newTestPolicy(t)
+	writeFile(t, sharedSettings(project), `{"permissions":{"deny":["Bash(rm -rf *)"]}}`)
+	for _, cmd := range []string{
+		"sudo rm -rf /tmp/x",
+		"bash -c 'rm -rf /tmp/x'",
+		"env A=1 timeout 5 rm -rf /tmp/x",
+		"# don't\nsudo rm -rf /tmp/x", // line fallback + unwrap
+	} {
+		if blocked, pat := p.CheckCommand(cmd); !blocked || pat != "Bash(rm -rf *)" {
+			t.Errorf("CheckCommand(%q) = %v, %q; want blocked by Bash(rm -rf *)", cmd, blocked, pat)
+		}
+	}
+	if blocked, _ := p.CheckCommand("sudo ls /tmp/x"); blocked {
+		t.Error("sudo ls blocked")
+	}
+	// The element itself is checked first, so its own rule is the one reported.
+	for _, rules := range []string{`"Bash(sudo *)","Bash(rm -rf *)"`, `"Bash(rm -rf *)","Bash(sudo *)"`} {
+		writeFile(t, sharedSettings(project), `{"permissions":{"deny":[`+rules+`]}}`)
+		if _, pat := p.CheckCommand("sudo rm -rf /tmp/x"); pat != "Bash(sudo *)" {
+			t.Errorf("rules %s: pattern %q, want Bash(sudo *)", rules, pat)
+		}
+	}
+}
