@@ -129,8 +129,6 @@ func splitChainedCommands(command string) []string {
 // backtick substitutions outside single quotes. Backtick bodies are expanded
 // recursively here; $(...) bodies are recursed by collectCommandElements.
 // Arithmetic $(( is not a substitution, but substitutions inside it are found.
-// A $(...) body nested in another $(...) is not returned: the caller recurses
-// into the outer body and finds it there.
 func extractSubshellCommands(command string) []string {
 	var subs []string
 	inSingle, inDouble := false, false
@@ -181,11 +179,7 @@ func extractSubshellCommands(command string) []string {
 				if n := len(depths); n > 0 && parenDepth == depths[n-1] {
 					start := starts[n-1]
 					depths, starts = depths[:n-1], starts[:n-1]
-					// Only the outermost body: collectCommandElements recurses
-					// into it, so inner bodies are not listed twice (2^n work).
-					if len(depths) == 0 {
-						subs = append(subs, command[start:i])
-					}
+					subs = append(subs, command[start:i])
 				}
 			}
 		}
@@ -193,13 +187,25 @@ func extractSubshellCommands(command string) []string {
 	return subs
 }
 
-// collectCommandElements ports security.ts:304-314.
+// collectCommandElements ports security.ts:304-314. extractSubshellCommands
+// lists a nested body at every depth, so a plain recursion would visit it once
+// per path (2^n for depth n). Each body is recursed into once; the list is the
+// ported one with the repeated subtrees left out, so the first match, and its
+// pattern, are the same.
 func collectCommandElements(command string) []string {
+	return collectElements(command, map[string]bool{})
+}
+
+func collectElements(command string, seen map[string]bool) []string {
 	var els []string
 	for _, seg := range splitChainedCommands(command) {
 		els = append(els, seg)
 		for _, sub := range extractSubshellCommands(seg) {
-			els = append(els, collectCommandElements(sub)...)
+			if seen[sub] {
+				continue
+			}
+			seen[sub] = true
+			els = append(els, collectElements(sub, seen)...)
 		}
 	}
 	return els

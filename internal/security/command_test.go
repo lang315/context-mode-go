@@ -44,7 +44,7 @@ func TestExtractSubshellCommands(t *testing.T) {
 		want []string
 	}{
 		{"echo $(sudo rm -rf /)", []string{"sudo rm -rf /"}},
-		{"git checkout $(echo $(uname))", []string{"echo $(uname)"}},
+		{"git checkout $(echo $(uname))", []string{"uname", "echo $(uname)"}},
 		{"echo `sudo rm -rf /`", []string{"sudo rm -rf /"}},
 		{"echo '$(sudo rm -rf /)'", nil},
 		{`echo "$(sudo rm -rf /)"`, []string{"sudo rm -rf /"}},
@@ -125,42 +125,62 @@ func TestBlockedMessage(t *testing.T) {
 	}
 }
 
-// The element set of nested substitutions is what it was when every depth was
-// returned by extractSubshellCommands (sets taken from the code before the change).
-func TestCollectCommandElementsNestedSet(t *testing.T) {
+// Each want is the list the code at 3d9c54b returned, with the repeated
+// subtrees left out (a body already collected is not collected again; a
+// repeated top-level segment such as the second "$(a)" is kept). Order is
+// checked: the first match, and so its pattern, must not change.
+func TestCollectCommandElementsBaseOrder(t *testing.T) {
 	cases := []struct {
 		in   string
 		want []string
 	}{
-		{"echo $(a $(b $(c d) e) f) && g", []string{"a $(b $(c d) e) f", "b $(c d) e", "c d", "echo $(a $(b $(c d) e) f)", "g"}},
-		{"x $(a `b $(c)`) $(d $(e))", []string{"a `b $(c)`", "b $(c)", "c", "d $(e)", "e", "x $(a `b $(c)`) $(d $(e))"}},
+		{"git checkout $(echo $(uname))", []string{"git checkout $(echo $(uname))", "uname", "echo $(uname)"}},
+		{"x $(a `b $(c)`) $(d $(e))", []string{"x $(a `b $(c)`) $(d $(e))", "b $(c)", "c", "a `b $(c)`", "e", "d $(e)"}},
+		{`x $(echo "(" $(zap ls))`, []string{`x $(echo "(" $(zap ls))`, "zap ls"}},
+		{`echo "$(echo ' $(zap ls) ')"`, []string{`echo "$(echo ' $(zap ls) ')"`, "zap ls", "echo ' $(zap ls) '"}},
+		{"$(a) ; $(a)", []string{"$(a)", "a", "$(a)"}},
 	}
 	for _, c := range cases {
-		set := map[string]bool{}
-		for _, e := range collectCommandElements(c.in) {
-			set[e] = true
-		}
-		got := make([]string, 0, len(set))
-		for e := range set {
-			got = append(got, e)
-		}
-		slices.Sort(got)
-		if !slices.Equal(got, c.want) {
-			t.Errorf("collectCommandElements(%q) set = %q, want %q", c.in, got, c.want)
+		if got := collectCommandElements(c.in); !slices.Equal(got, c.want) {
+			t.Errorf("collectCommandElements(%q) = %q, want %q", c.in, got, c.want)
 		}
 	}
 }
 
-func TestNestedSubshellLinear(t *testing.T) {
-	cmd := "x"
-	for i := 0; i < 30; i++ {
-		cmd = "echo $(" + cmd + ")"
+// The base code visited a nested body once per path: depth n cost 2^n.
+func TestNestedSubshellNotExponential(t *testing.T) {
+	nest := func(depth int) string {
+		cmd := "x"
+		for i := 0; i < depth; i++ {
+			cmd = "echo $(" + cmd + ")"
+		}
+		return cmd
 	}
 	start := time.Now()
-	if n := len(collectCommandElements(cmd)); n < 30 {
-		t.Errorf("%d elements, want at least 30", n)
+	if n := len(collectCommandElements(nest(30))); n != 31 {
+		t.Errorf("depth 30: %d elements, want 31", n)
 	}
-	if d := time.Since(start); d > 100*time.Millisecond {
-		t.Errorf("depth 30 took %v, want linear work", d)
+	if d := time.Since(start); d > time.Second {
+		t.Errorf("depth 30 took %v", d)
+	}
+	// Cost is quadratic in the depth (accepted, Q209), and finishes.
+	if n := len(collectCommandElements(nest(2000))); n != 2001 {
+		t.Errorf("depth 2000: %d elements, want 2001", n)
+	}
+}
+
+// Decisions and patterns equal the ones at 3d9c54b, including when an outer
+// $( never closes because a ( sits inside double quotes.
+func TestEvaluateCommandNestedSubshell(t *testing.T) {
+	p, project, _, _ := newTestPolicy(t)
+	writeFile(t, sharedSettings(project), `{"permissions":{"deny":["Bash(zap *)"]}}`)
+	for _, c := range []string{`x $(echo "(" $(zap ls))`, `echo "$(echo ' $(zap ls) ')"`} {
+		if d, pat := p.EvaluateCommand(c); d != "deny" || pat != "Bash(zap *)" {
+			t.Errorf("EvaluateCommand(%q) = %q, %q, want deny Bash(zap *)", c, d, pat)
+		}
+	}
+	writeFile(t, sharedSettings(project), `{"permissions":{"deny":["Bash(zap *)","Bash(echo *)"]}}`)
+	if d, pat := p.EvaluateCommand("x $(echo $(zap ls))"); d != "deny" || pat != "Bash(zap *)" {
+		t.Errorf("EvaluateCommand = %q, %q, want deny Bash(zap *)", d, pat)
 	}
 }
