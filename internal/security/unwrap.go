@@ -133,22 +133,24 @@ func unwrapForms(el string, depth int) []string {
 	ws := shellWords(el)
 	var forms []string
 	i := 0
-	// A subshell's `(`: strip it from the element's first word.
-	if len(ws) > 0 && el[ws[0].start] == '(' {
-		n := 0
-		for ws[0].start+n < len(el) && el[ws[0].start+n] == '(' {
-			n++
-		}
-		ws[0].start += n
-		ws[0].val = strings.TrimLeft(ws[0].val, "(")
-		if ws[0].val == "" {
-			ws = ws[1:]
-		}
-		if len(ws) > 0 {
-			forms = append(forms, strings.TrimSpace(el[ws[0].start:]))
-		}
-	}
 	for peels := 0; ; {
+		// A subshell's `(` before a word: strip it, here and after a compound prefix.
+		parens := false
+		for i < len(ws) && el[ws[i].start] == '(' {
+			n := 0
+			for ws[i].start+n < len(el) && el[ws[i].start+n] == '(' {
+				n++
+			}
+			ws[i].start += n
+			ws[i].val = strings.TrimLeft(ws[i].val, "(")
+			parens = true
+			if ws[i].val == "" {
+				i++
+			}
+		}
+		if parens && i < len(ws) {
+			forms = append(forms, strings.TrimSpace(el[ws[i].start:]))
+		}
 		skipped := false
 		for i < len(ws) && assignRe.MatchString(ws[i].val) {
 			i++

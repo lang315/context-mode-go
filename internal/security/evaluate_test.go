@@ -79,6 +79,8 @@ func TestEvaluateCommandUnwrapCompound(t *testing.T) {
 		{"if sudo rm -rf /x; then :; fi", "deny", "Bash(rm -rf *)"},
 		{"sudo \\\nrm -rf /x", "deny", "Bash(rm -rf *)"},
 		{"timeout .5 rm -rf /x", "deny", "Bash(rm -rf *)"},
+		{"! (sudo rm -rf /x)", "deny", "Bash(rm -rf *)"},
+		{"if (sudo rm -rf /x); then :; fi", "deny", "Bash(rm -rf *)"},
 		{"sudo ls", "ask", ""},
 	})
 }
