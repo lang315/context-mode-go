@@ -157,6 +157,13 @@ def main(binary, runs):
         for n in range(1, 9):
             with open(os.path.join(project, f"f{n}.txt"), "wb") as f:
                 f.write(b"y" * 4096)
+        # An ask rule, so the ctx_execute cases read and parse a real settings file.
+        # Own project dir: the Bash cases above run with no settings file, as before.
+        ask_project = os.path.join(root, "ask-project")
+        os.makedirs(os.path.join(ask_project, ".claude"))
+        with open(os.path.join(ask_project, ".claude", "settings.json"), "w") as f:
+            json.dump({"permissions": {"ask": ["Bash(git push:*)"]}}, f)
+        ask_env = dict(env, CMGO_PROJECT_DIR=ask_project)
         cases = [
             ("pretooluse passthrough", "pretooluse",
              lambda i: {"tool_name": "Bash", "tool_input": {"command": "git status"}, "session_id": "bench"},
@@ -194,6 +201,26 @@ def main(binary, runs):
              lambda out: b"<context_mode_state" in out),
         ]
         ok = True
+        # ctx_execute cases (ask spec §5): own project dir with an ask rule.
+        ctx_ok = True
+        for name, code, check in (
+                ("pretooluse ctx_execute shell", "ls -la", lambda out: out == b""),
+                ("pretooluse ctx_execute ask", "git push x", lambda out: b'"permissionDecision":"ask"' in out)):
+            times = []
+            for i in range(runs):
+                ms, out = fire(binary, ask_env, "pretooluse", {
+                    "tool_name": "mcp__cmgo__ctx_execute", "session_id": "bench",
+                    "tool_input": {"language": "shell", "code": code}})
+                if i == 0 and not check(out):
+                    if name.endswith("ask") and out == b"":
+                        print(f"{name}: not supported by this binary, skipped")
+                        times = []
+                        break
+                    raise SystemExit(f"{name}: unexpected stdout {out[:200]!r}")
+                times.append(ms)
+            if times:
+                ctx_ok &= report(name, times)
+        ok &= ctx_ok
         for name, event, payload, check in cases:
             times = []
             for i in range(runs):

@@ -75,6 +75,9 @@ func checkHooks(path string, st install.Status, err error) string {
 	if len(missing) > 0 {
 		return "[WARN] Hooks: missing " + strings.Join(missing, ", ") + " — fix: cmgo install"
 	}
+	if len(st.StaleMatchers) > 0 {
+		return "[WARN] Hooks: " + strings.Join(st.StaleMatchers, ", ") + " matcher out of date — fix: cmgo install"
+	}
 	// The PostToolUse and PostToolUseFailure entries that record a ctx_*
 	// call's subagent (PR 5 spec §3.4).
 	missing = nil

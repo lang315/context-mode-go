@@ -39,7 +39,7 @@ func TestInspectPartial(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Status{Events: []string{"PreToolUse", "SessionStart"}, HookBinary: "/old dir/cmgo", StatusLine: "ccline", TSPlugins: []string{"context-mode@context-mode"}}
+	want := Status{Events: []string{"PreToolUse", "SessionStart"}, StaleMatchers: []string{"PreToolUse"}, HookBinary: "/old dir/cmgo", StatusLine: "ccline", TSPlugins: []string{"context-mode@context-mode"}}
 	if !reflect.DeepEqual(st, want) {
 		t.Fatalf("Inspect = %+v\nwant %+v", st, want)
 	}
@@ -84,8 +84,42 @@ func TestInspectTellsMatchersApart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Status{Events: []string{"PostToolUseFailure"}, CallAgentEvents: []string{"PostToolUse"}, HookBinary: "/x/cmgo-hook"}
+	want := Status{Events: []string{"PostToolUseFailure"}, StaleMatchers: []string{"PostToolUseFailure"}, CallAgentEvents: []string{"PostToolUse"}, HookBinary: "/x/cmgo-hook"}
 	if !reflect.DeepEqual(st, want) {
 		t.Fatalf("Inspect = %+v\nwant %+v", st, want)
+	}
+}
+
+func TestInspectStaleMatcher(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	writeSettings(t, path, `{
+  "hooks": {
+    "PreToolUse": [{"matcher": "Bash|WebFetch|Agent", "hooks": [{"type": "command", "command": "/x/cmgo-hook pretooluse"}]}]
+  }
+}`, 0o644)
+	st, err := Inspect(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(st.Events, []string{"PreToolUse"}) || !reflect.DeepEqual(st.StaleMatchers, []string{"PreToolUse"}) {
+		t.Fatalf("Events %v, StaleMatchers %v", st.Events, st.StaleMatchers)
+	}
+	o, _ := newOpts(t)
+	if err := Install(o); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := Inspect(o.SettingsPath); err != nil || len(st.StaleMatchers) != 0 {
+		t.Fatalf("fresh install: %v, %v", st.StaleMatchers, err)
+	}
+	// Install over the stale file clears it.
+	writeSettings(t, o.SettingsPath, `{"hooks":{"PreToolUse":[{"matcher":"Bash|WebFetch|Agent","hooks":[{"type":"command","command":"`+hookBin+` pretooluse"}]}]}}`, 0o644)
+	if st, _ := Inspect(o.SettingsPath); len(st.StaleMatchers) != 1 {
+		t.Fatalf("stale file: %v", st.StaleMatchers)
+	}
+	if err := Install(o); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := Inspect(o.SettingsPath); err != nil || len(st.StaleMatchers) != 0 {
+		t.Fatalf("after Install over a stale file: %v, %v", st.StaleMatchers, err)
 	}
 }

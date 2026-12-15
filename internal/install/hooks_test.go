@@ -25,7 +25,7 @@ func mustParse(t *testing.T, s string) *object {
 func TestHookEvents(t *testing.T) {
 	post := "Bash|Read|Write|Edit|NotebookEdit|Glob|Grep|TodoWrite|TaskCreate|TaskUpdate|EnterPlanMode|ExitPlanMode|Skill|Agent|AskUserQuestion|EnterWorktree"
 	want := []struct{ Event, Arg, Matcher string }{
-		{"PreToolUse", "pretooluse", "Bash|WebFetch|Agent"},
+		{"PreToolUse", "pretooluse", "Bash|WebFetch|Agent|mcp__cmgo__ctx_execute|mcp__cmgo__ctx_batch"},
 		{"PostToolUse", "posttooluse", post},
 		{"PostToolUseFailure", "posttoolusefailure", post},
 		{"UserPromptSubmit", "userpromptsubmit", ""},
@@ -47,7 +47,7 @@ func TestHookEvents(t *testing.T) {
 
 // Read and Grep leave the matcher: nothing routes them (upstream surface spec §2.6, Q39).
 func TestPreToolUseMatcher(t *testing.T) {
-	if m := HookEvents[0].Matcher; HookEvents[0].Event != "PreToolUse" || m != "Bash|WebFetch|Agent" {
+	if m := HookEvents[0].Matcher; HookEvents[0].Event != "PreToolUse" || m != "Bash|WebFetch|Agent|mcp__cmgo__ctx_execute|mcp__cmgo__ctx_batch" {
 		t.Fatalf("PreToolUse matcher %q", m)
 	}
 }

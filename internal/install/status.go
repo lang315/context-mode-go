@@ -9,10 +9,13 @@ type Status struct {
 	// CallAgentEvents are the events holding a cmgo command for their own arg
 	// under CallAgentMatcher; Events counts only entries under other matchers.
 	CallAgentEvents []string
-	HookBinary      string   // the binary of the first such command; "" when none
-	StatusLine      string   // statusLine.command; "" when not set
-	OwnStatusLine   bool     // StatusLine runs cmgo-hook statusline
-	TSPlugins       []string // enabled context-mode@ plugin keys
+	// StaleMatchers are the Events whose cmgo entry sits under a matcher other
+	// than the one HookEvents lists: an install older than this binary.
+	StaleMatchers []string
+	HookBinary    string   // the binary of the first such command; "" when none
+	StatusLine    string   // statusLine.command; "" when not set
+	OwnStatusLine bool     // StatusLine runs cmgo-hook statusline
+	TSPlugins     []string // enabled context-mode@ plugin keys
 }
 
 // Inspect reads settingsPath. A missing or blank file is an empty Status; a
@@ -27,11 +30,14 @@ func Inspect(settingsPath string) (Status, error) {
 	hooks, _ := hv.(*object)
 	for _, he := range HookEvents {
 		callAgent := he.Matcher == CallAgentMatcher
-		if bin, ok := ownBinary(hooks, he.Event, he.Arg, callAgent); ok {
+		if bin, matcher, ok := ownBinary(hooks, he.Event, he.Arg, callAgent); ok {
 			if callAgent {
 				st.CallAgentEvents = append(st.CallAgentEvents, he.Event)
 			} else {
 				st.Events = append(st.Events, he.Event)
+				if matcher != he.Matcher {
+					st.StaleMatchers = append(st.StaleMatchers, he.Event)
+				}
 			}
 			if st.HookBinary == "" {
 				st.HookBinary = bin
@@ -56,12 +62,12 @@ func Inspect(settingsPath string) (Status, error) {
 }
 
 // ownBinary finds a cmgo command for arg under hooks[event] and returns its
-// binary, looking only at entries whose matcher is CallAgentMatcher when
+// binary and matcher, looking only at entries whose matcher is CallAgentMatcher when
 // callAgent is set, else only at the others. Values of an unexpected shape
 // are skipped, as stripHooks does.
-func ownBinary(hooks *object, event, arg string, callAgent bool) (string, bool) {
+func ownBinary(hooks *object, event, arg string, callAgent bool) (bin, matcher string, ok bool) {
 	if hooks == nil {
-		return "", false
+		return "", "", false
 	}
 	entries, _ := hooks.vals[event].([]any)
 	for _, e := range entries {
@@ -69,7 +75,8 @@ func ownBinary(hooks *object, event, arg string, callAgent bool) (string, bool) 
 		if !ok {
 			continue
 		}
-		if m, _ := eo.vals["matcher"].(string); (m == CallAgentMatcher) != callAgent {
+		m, _ := eo.vals["matcher"].(string)
+		if (m == CallAgentMatcher) != callAgent {
 			continue
 		}
 		inner, _ := eo.vals["hooks"].([]any)
@@ -80,11 +87,11 @@ func ownBinary(hooks *object, event, arg string, callAgent bool) (string, bool) 
 			}
 			if c, ok := ho.vals["command"].(string); ok && ownArg(c) == arg {
 				bin, _, _ := shellWord(c)
-				return bin, true
+				return bin, m, true
 			}
 		}
 	}
-	return "", false
+	return "", "", false
 }
 
 // MCPServer returns the command and args of the user-scope cmgo MCP server

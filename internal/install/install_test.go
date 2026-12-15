@@ -490,3 +490,25 @@ func TestInstallCallAgentEntries(t *testing.T) {
 		t.Fatalf("uninstall left cmgo entries:\n%s", got)
 	}
 }
+
+// An install made before the ctx_* matchers existed is rewritten to one entry
+// with the new matcher.
+func TestInstallUpdatesMatcher(t *testing.T) {
+	o, _ := newOpts(t)
+	writeSettings(t, o.SettingsPath, `{"hooks":{"PreToolUse":[{"matcher":"Bash|WebFetch|Agent","hooks":[{"type":"command","command":"`+hookBin+` pretooluse"}]}]}}`, 0o644)
+	if err := Install(o); err != nil {
+		t.Fatal(err)
+	}
+	hooks, _ := mustParse(t, readFile(t, o.SettingsPath)).get("hooks")
+	arr, _ := hooks.(*object).get("PreToolUse")
+	entries := arr.([]any)
+	if len(entries) != 1 {
+		t.Fatalf("%d PreToolUse entries, want 1", len(entries))
+	}
+	if m, _ := entries[0].(*object).get("matcher"); m != "Bash|WebFetch|Agent|mcp__cmgo__ctx_execute|mcp__cmgo__ctx_batch" {
+		t.Fatalf("matcher %q", m)
+	}
+	if st, err := Inspect(o.SettingsPath); err != nil || len(st.StaleMatchers) != 0 {
+		t.Fatalf("StaleMatchers after Install: %v, %v", st.StaleMatchers, err)
+	}
+}
