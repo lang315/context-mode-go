@@ -1,6 +1,6 @@
 # PR 8: unwrap command wrappers before Bash(...) rule matching
 
-Status: approved (Q212-Q221, 2026-12-15). Facts: `docs/superpowers/research/2026-12-15-upstream-v2.2.20/facts-8.md`. Base: PR 7b (`upstream-v2220-ask`).
+Status: approved (Q212-Q221, 2026-12-15; review corrections and Q226, Q227 the same day). Facts: `docs/superpowers/research/2026-12-15-upstream-v2.2.20/facts-8.md`. Base: PR 7b (`upstream-v2220-ask`).
 
 ## Problem
 
@@ -24,30 +24,33 @@ The element itself always comes first, so every rule that matches today still ma
 
 `unwrapForms(el string, depth int) []string`, new file `internal/security/unwrap.go`.
 
-Words: split `el` into shell words with their byte offsets: whitespace separates words outside quotes; `'…'` is literal; `"…"` honours `\"` and `\\`; outside quotes a backslash escapes the next byte; an unterminated quote runs to the end. Each word has its raw span and its dequoted value.
+Words: split `el` into shell words with their byte offsets: whitespace separates words outside quotes; `'…'` is literal; `"…"` honours `\"` and `\\`; outside quotes a backslash escapes the next byte; an unterminated quote runs to the end; a backslash-newline (`\` then `\n` or `\r\n`) outside quotes is whitespace. Each word has its raw span and its dequoted value.
 
 Peel loop, starting at word 0, with `forms` empty:
 
+0. Leading `(` (Q226): strip every leading `(` of the current word; a word that is only `(` is skipped. If anything was stripped, append the remainder (raw text to the end of `el`, trimmed) as a form. This runs at the top of every step, so `! (sudo rm -rf /x)` peels through the paren.
+
 1. Leading assignments: while the word's dequoted value matches `^[A-Za-z_][A-Za-z0-9_]*\+?=`, skip it. If any were skipped and a word remains, append the raw text from that word to the end of `el` (trimmed) as a form.
 2. Wrapper: lowercase the dequoted word (ASCII). If it is `bash`, `sh` or `zsh`, apply Shells (below) and end. Otherwise compare it with the table below. Not a wrapper: stop.
-3. Skip the wrapper's options: `--` ends options (skip it); a bare `-` is not an option, it is the next word (so `env - git push x` peels to `- git push x` and stops there: not unwrapped, as upstream); a `--long` word is skipped, and its next word too when it is in the wrapper's value-taking long list (a `--long=value` word is one word); a `-xyz` cluster is skipped, and when its first char that is a value-taking short is the cluster's last char, the next word is skipped too; a cluster with a refused char (`command -v`, `-V`) is not a wrapper shape: stop. `sudo` and `env` also skip `NAME=val` words here. `timeout` then needs a duration word (`^[0-9][0-9.]*[smhd]?$`), else stop.
+3. Skip the wrapper's options: `--` ends options (skip it); a bare `-` is not an option, it is the next word (so `env - git push x` peels to `- git push x` and stops there: not unwrapped, as upstream); a `--long` word is skipped, and its next word too when it is in the wrapper's value-taking long list (a `--long=value` word is one word); a `-xyz` cluster is skipped, and when its first char that is a value-taking short is the cluster's last char, the next word is skipped too; a cluster with a refused char (`command -v`, `-V`) is not a wrapper shape: stop. `sudo` and `env` also skip `NAME=val` words here. `timeout` then needs a duration word (`^\.?[0-9]`: macOS `/usr/bin/timeout` accepts `.5`, `1e3`, `0x5`), else stop.
 4. No word left: stop (the wrapper stays as written; e.g. `env -S 'git push x'`, whose `-S` takes the string as its value: known limit, as upstream). Else append the raw text from the next word to the end of `el` as a form and go to step 1 with that word. At most 32 peels per element (Q218 cap); then stop.
 
 | wrapper | value shorts | value longs | other |
 |---|---|---|---|
 | `sudo` | `ugpChDrtUTR` | `--user --group --prompt --chdir --host` | skips `NAME=val` |
-| `env` | `uCS` | `--unset --chdir --split-string` | skips `NAME=val` |
+| `env` | `uCSP` | `--unset --chdir --split-string` | skips `NAME=val` |
 | `time` | `fo` | `--format --output` | |
 | `nice` | `n` | `--adjustment` | |
 | `timeout` | `sk` | `--signal --kill-after` | duration word required |
 | `command` | | | refuses `-v`, `-V` |
-| `xargs` | `aEdILnPs` | `--arg-file --delimiter --max-args --max-procs --max-chars` | |
+| `xargs` | `aEdILnPsJR` | `--arg-file --delimiter --max-args --max-procs --max-chars` | |
 | `nohup`, `builtin`, `noglob` | | | |
+| `!`, `{`, `if`, `then`, `elif`, `else`, `do`, `while`, `until` (Q226) | | | no options are walked |
 | `stdbuf` | `ioe` | `--input --output --error` | |
 
-(Upstream's table for the first seven; `nohup`, `stdbuf`, `builtin`, `noglob` from Claude Code's list. Not handled: `rtk`, `doas`, `eval`, `su -c`, `exec`, `setsid`, `ionice`, `dash`/`ksh`/`fish -c`.)
+(Upstream's table for the first seven, plus the macOS value options `env -P`, `xargs -J`/`-R`; `nohup`, `stdbuf`, `builtin`, `noglob` from Claude Code's list. Not handled: `rtk`, `doas`, `eval`, `su -c`, `exec`, `setsid`, `ionice`, `dash`/`ksh`/`fish -c`.)
 
-Shells: when the current word (lowercased) is `bash`, `sh` or `zsh`: walk its options; a `-`/`+` word containing `c` marks a script; `-o +o -O +O` skip their next word; a `--long` word is skipped. The first non-option word is the script when a `c` flag was seen, else stop (`bash script.sh` is not unwrapped). The script is the word's dequoted value. Its forms are, in order, each element `e` of `collectCommandElements(script)` followed by `unwrapForms(e, depth+1)`, while `depth < 32`; at the cap the script is not opened. The shell form ends the loop (words after the script are `$0` and arguments).
+Shells: when the current word (lowercased) is `bash`, `sh` or `zsh`: walk its options; a `-`/`+` word containing `c` marks a script; `-o +o -O +O` and `--rcfile`, `--init-file` skip their next word; a `--long` word is skipped. The first non-option word is the script when a `c` flag was seen, else stop (`bash script.sh` is not unwrapped). The script is the word's dequoted value. Its forms are, in order, each element `e` of `collectCommandElements(script)` followed by `unwrapForms(e, depth+1)`, while `depth < 32`; at the cap the script is not opened. The shell form ends the loop (words after the script are `$0` and arguments).
 
 Forms keep the raw text as written: quotes stay, `/usr/bin/git push` is not shortened to `git push` (Q215 known limit), and a wrapper written as a path (`/usr/bin/sudo`) is not recognized.
 
@@ -75,6 +78,8 @@ Ask rule `Bash(git push *)`, deny rule `Bash(rm -rf *)`:
 | `bash script.sh` | none |
 | `sudo rm -rf /tmp/x` | deny `Bash(rm -rf *)` via the form; with `Bash(sudo *)` also present, deny reports `Bash(sudo *)` (element first) |
 | `SUDO git push x` | ask (wrapper name lowercased) |
+| `(sudo rm -rf /x)`, `{ sudo rm -rf /x; }`, `! sudo rm -rf /x`, `! (sudo rm -rf /x)`, `if sudo rm -rf /x; then :; fi`, `sudo \⏎rm -rf /x`, `timeout .5 rm -rf /x` | deny `Bash(rm -rf *)`, on the Bash route too (Q226) |
+| `env -P /usr/bin git push x`, `xargs -J % git push %`, `bash --rcfile /dev/null -c 'git push x'` | ask |
 | `/usr/bin/sudo git push x`, `sudo /usr/bin/git push x` | none (Q215 limit) |
 | `sudo` alone, `env` alone | none, no panic |
 | 200 × `sudo ` + `git push x` | terminates, no panic; forms stop after 32 peels, so `git push x` is not reached (cap) |
@@ -96,4 +101,4 @@ Unwrap runs only where rules are read (Bash route with a policy, ctx_* calls). T
 
 ## Not in scope
 
-`/usr/bin/` path wrappers and basename matching; `eval`, `su -c`, `doas`, `rtk`; unwrap for non-rule checks; `Read(...)` rules; the quadratic nested `$(` cost (7b Q209).
+`/usr/bin/` path wrappers and basename matching; abbreviated long options (`timeout --sig KILL`, Q227); `eval`, `su -c`, `doas`, `rtk`; unwrap for non-rule checks; `Read(...)` rules; the quadratic nested `$(` cost (7b Q209).
