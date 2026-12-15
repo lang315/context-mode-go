@@ -26,7 +26,7 @@
 1. A session with both a long and a short scratchpad: the long one wins (upstream order). Test: `TestScratchpadDirShort` row "both" (Task 1).
 2. A short scratchpad dir that is a symlink, or `s` itself a symlink, to a dir the user owns: refused. Test: `TestScratchpadDirShort` rows "link" (Task 1).
 3. A handle whose text is also a stored label: the label wins and the purge or search still covers every source with that label. Test: `TestPurgeSourceHandleVsLabel` (Task 2).
-4. A handle naming a source in another worktree, default scope `worktree`: zero hits and the `is stored in scope "project"` hint, never the current worktree's same-label source. Test: `TestSearchHandleOtherWorktree` (Task 2).
+4. A handle naming a source in another worktree, default scope `worktree`: zero hits, never the current worktree's same-label source; the `is stored in scope "project"` hint only when the current worktree has no source with that label. Test: `TestSearchHandleOtherWorktree` (Task 2).
 5. An https to `file:` redirect keeps the old message (the scheme check runs first). Test: `TestFollowRedirectDowngrade` row "https to file" (Task 3).
 
 ---
@@ -49,7 +49,7 @@
     - "link pad": `s/682865243779/scratchpad` is a symlink to an owned dir; `""`.
     - "link id": `s/682865243779` is a symlink; `""`.
     - "link s": `s` is a symlink to an owned dir holding `682865243779/scratchpad`; `""`.
-    - "other owner": with `uid+1`, `""`.
+    - "other owner": with `uid+1`, `""` (refused at the `base` check already; kept as a guard).
   - `TestScratchpadCacheRechecked` gets a short-layout twin: `TestScratchpadCacheRecheckedShort`. Find the short pad once, swap it for a link, and the next `localRoots()` no longer lists it.
 - [ ] **Step 2: Run** `go test ./internal/mcpserver -run 'TestShortScratchpadID|TestScratchpadDir|TestScratchpadCacheRechecked' -count=1`. Expected: FAIL (`undefined: shortScratchpadID`, then "short" rows).
 - [ ] **Step 3: Implement.**
@@ -62,7 +62,7 @@
 ### Task 2: A handle names one source (spec §2)
 
 **Files:**
-- Modify: `internal/store/search.go` (`SearchOpts.SourceID`, `scopeSQL`), `internal/store/timeline.go` (`Timeline`), `internal/store/purge.go` (`PurgeSource`), `internal/mcpserver/search.go` (`(*searcher).search`, the `Timeline` call), `internal/store/replay_test.go` (set `o.SourceID`), `internal/store/timeline_test.go` (callers get the new argument)
+- Modify: `internal/store/search.go` (`SearchOpts.SourceID`, `scopeSQL`), `internal/store/timeline.go` (`Timeline` and its doc comment), `internal/store/purge.go` (`PurgeSource` and its doc comment at :68-71), `internal/mcpserver/purge.go` (doc comment at :76), `internal/mcpserver/search.go` (`(*searcher).search`, the `Timeline` call), `internal/store/replay_test.go` (set `o.SourceID`), `internal/store/timeline_test.go` (callers get the new argument)
 - Test: `internal/store/sources_test.go`, `internal/store/timeline_test.go`, `internal/mcpserver/search_test.go`, `internal/mcpserver/purge_test.go`
 
 **Interfaces:**
@@ -78,11 +78,13 @@ Fixture for every test below: one project `/p`, two worktrees `/p` and `/p/wt2` 
     - `TestSearchSourceID`: `SearchWithFallback("SNAPSHOT", SearchOpts{Project:"/p", Scope:"project", Source:"snap", SourceExact:true, SourceID:A})` returns only source A; with `SourceID: 0` it returns both.
     - `TestTimelineSourceID`: `Timeline(tk("/p"), "project", "snap", A, 0, 10, nil)` lists only A's row; with 0 it lists both.
     - `TestPurgeSourceHandle`: `PurgeSource("/p", SourceHandle(A))` returns 2 (1 chunk + 1 row). Then B still exists (`ResolveSource(..., "project", "snap", false)` gives ID B). `PurgeSource("/p", "snap")` on a fresh pair returns 4.
-    - `TestPurgeSourceHandleVsLabel`: also index a label equal to `SourceHandle(A)` (content `x`) in `/p`. `PurgeSource("/p", SourceHandle(A))` deletes that label's source only (`Via` is `"label"`), and A and B remain.
+    - `TestPurgeSourceHandleVsLabel` (a guard: it passes before the change too, since the label wins): also index a label equal to `SourceHandle(A)` (content `x`) in `/p`. `PurgeSource("/p", SourceHandle(A))` deletes that label's source only (`Via` is `"label"`), and A and B remain.
     - Keep `TestPurgeSource` and the `storage_test.go` purge tests passing unchanged.
-  - `mcpserver` (harness worktree is `/p`'s role; index the second worktree's row through `h.Deps.Store.Index` with a `Key` whose `Worktree` differs):
+  - `mcpserver`: index A with the harness's `h.index` helper (current worktree); index B with `h.Deps.Store.Index(k2, "snap", ...)` where `k2 := h.Deps.key()` with `Worktree` changed to another dir (the project key is the lowercased temp path, not `/p`):
     - `TestSearchHandleProject`: `ctx_search {"queries":["SNAPSHOT"],"source":"<handle A>","scope":"project"}` contains `phase=OLD` and not `phase=NEW`; with handle B, the reverse; with `"source":"snap"`, both.
-    - `TestSearchHandleOtherWorktree`: `ctx_search {"queries":["SNAPSHOT"],"source":"<handle B>"}` (default scope) has no `phase=OLD` and contains `is stored in scope "project"` (the zero-hit hint built at `internal/mcpserver/search.go:370`).
+    - `TestSearchHandleOtherWorktree`, two rows, default scope:
+      - `"source":"<handle B>"` replies exactly `No hits in scope "worktree" across 1 source(s).` (the count is by label and A shares it), with no `phase=OLD`;
+      - also index C with label `only-b` in the other worktree only; `"source":"<handle C>"` replies with no hit and contains `is stored in scope "project"` (built at `internal/mcpserver/search.go:372-373`).
     - `TestSearchHandleTimeline`: `ctx_search {"queries":[],"source":"<handle A>","sort":"timeline","scope":"project"}` lists `phase=OLD` and not `phase=NEW`.
     - `TestPurgeHandleKeepsOther`: `ctx_purge {"source":"<handle A>","confirm":true}` replies `ctx_purge: deleted 2 rows (scope: source). This cannot be undone.`; then a project search for `SNAPSHOT` still shows `phase=NEW`.
 - [ ] **Step 2: Run** `go test ./internal/store ./internal/mcpserver -run 'SourceID|Handle' -count=1`. Expected: FAIL (compile errors first, then the wrong results).
@@ -103,13 +105,13 @@ Fixture for every test below: one project `/p`, two worktrees `/p` and `/p/wt2` 
 - Test: `internal/fetch/fetch_test.go`, `internal/mcpserver/fetchindex_test.go`
 
 - [ ] **Step 1: Write the failing tests.**
-  - `TestFollowRedirectDowngrade` in `fetch` (package-internal). Use a fake `http.RoundTripper` that records each request URL and answers per URL: a 302 with the row's `Location`, or a 200 with body `page`. Call `f.follow(ctx, rt, u)` with `f := New(false)` and `u, _ := url.Parse(start)`. Rows:
+  - `TestFollowRedirectDowngrade` in `fetch` (package-internal). Use a fake `http.RoundTripper` that records each request URL and answers per URL (every response needs a non-nil `Body`, e.g. `io.NopCloser(strings.NewReader(""))`; `follow` closes it on a 3xx): a 302 with the row's `Location`, or a 200 with body `page`. Call `f.follow(ctx, rt, u)` with `f := New(false)` and `u, _ := url.Parse(start)`. Rows:
     - "https to http": start `https://a.test/x`, Location `http://a.test/y`. Error text exactly `redirect from https to http refused (downgrade)`; only `https://a.test/x` was requested.
     - "https to https": Location `https://a.test/y`. A 200 response; both URLs were requested.
     - "http to https": start `http://a.test/x`, Location `https://a.test/y`. Followed.
     - "relative on https": Location `/y`, which stays https. Followed.
     - "https to file": Location `file:///etc/passwd`. Error `SSRF blocked: redirect to non-http(s) scheme file:`.
-  - In `fetchindex_test.go`, check the reply wording through `fetchErrorText`: `fetchErrorText("https://a.test/x", errors.New("redirect from https to http refused (downgrade)"))` gives `Failed to fetch https://a.test/x: redirect from https to http refused (downgrade)`. If `fetchErrorText` already has such a table test, add this as a row; no new server is needed.
+  - Wording pin (passes before the change too): in `fetchindex_test.go`, check the reply wording through `fetchErrorText`: `fetchErrorText("https://a.test/x", errors.New("redirect from https to http refused (downgrade)"))` gives `Failed to fetch https://a.test/x: redirect from https to http refused (downgrade)`. If `fetchErrorText` already has such a table test, add this as a row; no new server is needed.
 - [ ] **Step 2: Run** `go test ./internal/fetch -run TestFollowRedirectDowngrade -count=1`. Expected: FAIL on the "https to http" row (the redirect is followed).
 - [ ] **Step 3: Implement.** In `follow`, after the scheme check: `if u.Scheme == "https" && next.Scheme == "http" { return nil, hop, errors.New("redirect from https to http refused (downgrade)") }`. Add a one-line comment citing `U:src/core/sandbox/fetch.ts:318-319` and spec 7a §3.
 - [ ] **Step 4: Run** `go test ./internal/fetch ./internal/mcpserver -count=1`. Expected: PASS.
