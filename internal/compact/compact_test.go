@@ -159,3 +159,15 @@ func TestFileLine(t *testing.T) {
 		}
 	}
 }
+
+func TestTextIsBodyWithPointer(t *testing.T) {
+	out := numbered(500, map[int]string{250: "error: boom"})
+	for _, p := range []string{"P", "ptr\nline two"} {
+		if got, want := Text(out, p), WithPointer(Body(out), p); got != want {
+			t.Errorf("Text(%q) = %q, want %q", p, got, want)
+		}
+	}
+	if got := Text(out, "P"); !strings.HasSuffix(got, "\n\nP") {
+		t.Errorf("Text does not end with the pointer after a blank line: %q", got[len(got)-20:])
+	}
+}

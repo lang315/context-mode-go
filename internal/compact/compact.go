@@ -110,7 +110,11 @@ func FileLine(path string, stdoutOnly bool, content string) string {
 // Text returns what the model sees instead of output: the first and last
 // edgeBytes cut at line boundaries, up to maxMatches lines of the middle that
 // match error|fail|panic|warn, and the pointer line to the rest.
-func Text(output, pointer string) string {
+func Text(output, pointer string) string { return WithPointer(Body(output), pointer) }
+
+// Body is Text without the pointer: the part that depends on output only. A
+// caller that needs Text for several pointers builds Body once.
+func Body(output string) string {
 	head := cutHead(output, edgeBytes)
 	tail := cutTail(output[len(head):], edgeBytes)
 	middle := output[len(head) : len(output)-len(tail)]
@@ -139,9 +143,11 @@ func Text(output, pointer string) string {
 	}
 	b.WriteString("...\n")
 	b.WriteString(strings.TrimRight(tail, "\n"))
-	b.WriteString("\n\n" + pointer)
 	return b.String()
 }
+
+// WithPointer is Text of the output Body was built from.
+func WithPointer(body, pointer string) string { return body + "\n\n" + pointer }
 
 // cutHead returns at most the first n bytes of s, cut back to the last
 // newline when there is one, else to a UTF-8 boundary.
