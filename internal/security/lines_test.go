@@ -16,6 +16,12 @@ func TestLineFallbackAsk(t *testing.T) {
 		"git  push x",
 		"echo don't\r\ngit push x",
 		"cat <<E\nit's\nE\ngit push x",
+		"if git push x; then :; fi",
+		"while git push x; do :; done",
+		"until git push x; do :; done",
+		"git \\\npush x",
+		"git \\\r\npush x",
+		"echo a#b; git push x",
 	} {
 		if got := p.AskCommand(c); got != "Bash(git push *)" {
 			t.Errorf("AskCommand(%q) = %q, want Bash(git push *)", c, got)
@@ -55,5 +61,15 @@ func TestLineFallbackLimits(t *testing.T) {
 	// known limit (spec 7b §2, Q207): the later line of a multi-line quoted string is checked as a command.
 	if blocked, _ := p.CheckCommand("echo 'x\nsudo ls'"); !blocked {
 		t.Error("multi-line quoted string not over-matched")
+	}
+}
+
+func TestLineFallbackComments(t *testing.T) {
+	p, project, _, _ := newTestPolicy(t)
+	writeFile(t, sharedSettings(project), `{"permissions":{"ask":["Bash(git push *)"]}}`)
+	for _, c := range []string{"# (git push x)", "echo hi # (git push x)", "echo hi\n# git push x"} {
+		if got := p.AskCommand(c); got != "" {
+			t.Errorf("AskCommand(%q) = %q, want none", c, got)
+		}
 	}
 }
