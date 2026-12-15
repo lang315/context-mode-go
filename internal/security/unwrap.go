@@ -11,7 +11,7 @@ const maxUnwrap = 32
 
 var (
 	assignRe   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*\+?=`)
-	durationRe = regexp.MustCompile(`^[0-9][0-9.]*[smhd]?$`)
+	durationRe = regexp.MustCompile(`^\.?[0-9]`)
 )
 
 // wrapper describes one command wrapper's option syntax (spec 8 §2 table).
@@ -21,18 +21,27 @@ type wrapper struct {
 	skipAssign bool     // NAME=val words are skipped among the options
 	refuse     string   // option chars that make this not a wrapper call
 	duration   bool     // a duration word follows the options
+	noOpts     bool     // compound prefix (`if`, `!`, `{`...): the next word is the command
 }
 
 var wrappers = map[string]wrapper{
 	"sudo":    {shorts: "ugpChDrtUTR", longs: []string{"--user", "--group", "--prompt", "--chdir", "--host"}, skipAssign: true},
-	"env":     {shorts: "uCS", longs: []string{"--unset", "--chdir", "--split-string"}, skipAssign: true},
+	"env":     {shorts: "uCSP", longs: []string{"--unset", "--chdir", "--split-string"}, skipAssign: true},
 	"time":    {shorts: "fo", longs: []string{"--format", "--output"}},
 	"nice":    {shorts: "n", longs: []string{"--adjustment"}},
 	"timeout": {shorts: "sk", longs: []string{"--signal", "--kill-after"}, duration: true},
 	"command": {refuse: "vV"},
-	"xargs":   {shorts: "aEdILnPs", longs: []string{"--arg-file", "--delimiter", "--max-args", "--max-procs", "--max-chars"}},
+	"xargs":   {shorts: "aEdILnPsJR", longs: []string{"--arg-file", "--delimiter", "--max-args", "--max-procs", "--max-chars"}},
 	"nohup":   {}, "builtin": {}, "noglob": {},
 	"stdbuf": {shorts: "ioe", longs: []string{"--input", "--output", "--error"}},
+}
+
+// Shell keywords and `{`/`!` put a command after them (Q226). The Bash route
+// has no line fallback, so the element itself has to peel them.
+func init() {
+	for _, k := range []string{"!", "{", "if", "then", "elif", "else", "do", "while", "until"} {
+		wrappers[k] = wrapper{noOpts: true}
+	}
 }
 
 // elementsFor lists each element followed by its unwrapped forms, so a deny
@@ -62,9 +71,13 @@ func shellWords(el string) []word {
 			i++
 			continue
 		}
+		if n := lineCont(el, i); n > 0 {
+			i += n
+			continue
+		}
 		w := word{start: i}
 		var b strings.Builder
-		for i < len(el) && !isSpace(el[i]) {
+		for i < len(el) && !isSpace(el[i]) && lineCont(el, i) == 0 {
 			switch c := el[i]; c {
 			case '\'':
 				i++
@@ -100,6 +113,18 @@ func shellWords(el string) []word {
 	return ws
 }
 
+// lineCont is the length of a backslash-newline at el[i] (outside quotes it
+// separates words), else 0.
+func lineCont(el string, i int) int {
+	switch {
+	case strings.HasPrefix(el[i:], "\\\n"):
+		return 2
+	case strings.HasPrefix(el[i:], "\\\r\n"):
+		return 3
+	}
+	return 0
+}
+
 func isSpace(c byte) bool { return c == ' ' || c == '\t' || c == '\n' || c == '\r' }
 
 // unwrapForms returns the commands hidden behind the wrappers of el, in peel
@@ -108,6 +133,21 @@ func unwrapForms(el string, depth int) []string {
 	ws := shellWords(el)
 	var forms []string
 	i := 0
+	// A subshell's `(`: strip it from the element's first word.
+	if len(ws) > 0 && el[ws[0].start] == '(' {
+		n := 0
+		for ws[0].start+n < len(el) && el[ws[0].start+n] == '(' {
+			n++
+		}
+		ws[0].start += n
+		ws[0].val = strings.TrimLeft(ws[0].val, "(")
+		if ws[0].val == "" {
+			ws = ws[1:]
+		}
+		if len(ws) > 0 {
+			forms = append(forms, strings.TrimSpace(el[ws[0].start:]))
+		}
+	}
 	for peels := 0; ; {
 		skipped := false
 		for i < len(ws) && assignRe.MatchString(ws[i].val) {
@@ -130,9 +170,10 @@ func unwrapForms(el string, depth int) []string {
 			return forms
 		}
 		i++
-		i, ok = skipOptions(ws, i, wr)
-		if !ok {
-			return forms
+		if !wr.noOpts {
+			if i, ok = skipOptions(ws, i, wr); !ok {
+				return forms
+			}
 		}
 		if wr.duration {
 			if i >= len(ws) || !durationRe.MatchString(ws[i].val) {
@@ -189,6 +230,8 @@ func shellScriptForms(ws []word, depth int) []string {
 	for i := 0; i < len(ws); i++ {
 		w := ws[i].val
 		switch {
+		case w == "--rcfile" || w == "--init-file":
+			i++
 		case strings.HasPrefix(w, "--"):
 		case w == "-o" || w == "+o" || w == "-O" || w == "+O":
 			i++

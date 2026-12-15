@@ -133,6 +133,7 @@ func TestAskUnwrap(t *testing.T) {
 		{"bash -c 'sudo X=1 git push x'", gp},
 		{"sudo FOO=1 git push x", gp},
 		{"echo ok; sudo git push x", gp},
+		{"X='a\nb' sudo git push x", gp}, // only the element pass sees this one
 		{"echo $(sudo git push x)", gp},
 		// The intermediate form matches too: Bash(env *) sees sudo env ...
 		{"sudo env FOO=1 ls", "Bash(env *)"},

@@ -66,3 +66,19 @@ func TestEvaluateCommandUnwrap(t *testing.T) {
 		{"sudo git status", "ask", ""}, // allow is not unwrapped
 	})
 }
+
+// Compound prefixes (Q226): the Bash route has no line fallback, so the
+// element itself must peel `(`, `{`, `!` and the if/then/do keywords.
+func TestEvaluateCommandUnwrapCompound(t *testing.T) {
+	p, _, home, _ := newTestPolicy(t)
+	writeFile(t, homeSettings(home), `{"permissions":{"deny":["Bash(rm -rf *)"]}}`)
+	checkEval(t, p, []evalCase{
+		{"(sudo rm -rf /x)", "deny", "Bash(rm -rf *)"},
+		{"{ sudo rm -rf /x; }", "deny", "Bash(rm -rf *)"},
+		{"! sudo rm -rf /x", "deny", "Bash(rm -rf *)"},
+		{"if sudo rm -rf /x; then :; fi", "deny", "Bash(rm -rf *)"},
+		{"sudo \\\nrm -rf /x", "deny", "Bash(rm -rf *)"},
+		{"timeout .5 rm -rf /x", "deny", "Bash(rm -rf *)"},
+		{"sudo ls", "ask", ""},
+	})
+}
