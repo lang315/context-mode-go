@@ -1,5 +1,6 @@
 // Package compact builds the text cmgo-hook puts in place of a large Bash
-// result in the main session (bash-compact spec §1, §3). No I/O.
+// result in the main session or a subagent (bash-compact spec §1, §3,
+// subagent-compact spec §1). No I/O.
 package compact
 
 import (
@@ -79,12 +80,6 @@ func Label(intent, toolUseID string) string {
 		intent = intent[:n]
 	}
 	return "bash:" + intent + "#" + toolUseID
-}
-
-// PersistedLine follows the handle line of a persisted output: Claude Code's
-// file is the verbatim output (U:constants.ts:77-79, PR 4 spec §7 step 5).
-func PersistedLine(path string) string {
-	return " The whole output is also in " + string(hookio.QuoteString(path)) + "; Read it with offset and limit."
 }
 
 // ReadLineMaxBytes is the longest line FileLine still sends to Read: Read

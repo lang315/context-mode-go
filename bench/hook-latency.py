@@ -10,7 +10,9 @@ precompact and sessionstart compact cases run against a session pre-filled
 to 1000 events (the per-session cap) through the hook itself. The time
 is subprocess.run wall clock, so it includes the fork/exec cost. Then
 posttooluse runs from 4 threads at once, `runs` fires each, into the same DB.
-posttooluse bash compact (20 KB) has its own limit, 25 ms (bash-compact spec §6).
+posttooluse bash compact (20 KB) has its own limit, 25 ms (bash-compact spec §6), as
+has its twin with transcript_path, which also writes the full-output file
+(subagent-compact spec §7).
 Last, `cmgo-hook statusline` runs against a second DB that the binary creates
 and migrates and that this script fills with sqlite3 to 100 sessions x 500
 events plus linked tool_stats rows; the DB file must not change.
@@ -215,6 +217,27 @@ def main(binary, runs):
             times.append(ms)
         if times:
             ok &= report("posttooluse bash compact (20 KB)", times, COMPACT_LIMIT_MS)
+
+        # The same with transcript_path, so the hook also writes the full-output
+        # file (subagent-compact spec §2.1, §7). CLAUDE_CONFIG_DIR is unset: the
+        # scratch HOME's .claude.
+        slug = os.path.join(home, ".claude", "projects", "-bench")
+        os.makedirs(slug)
+        times = []
+        for i in range(runs):
+            ms, out = fire(binary, env, "posttooluse", {
+                "tool_name": "Bash", "tool_use_id": f"bench-file-{i}", "session_id": "bench-file", "cwd": project,
+                "transcript_path": os.path.join(slug, "bench-file.jsonl"),
+                "tool_input": {"command": "go test ./..."},
+                "tool_response": {"stdout": compact_out, "stderr": "", "interrupted": False, "isImage": False}})
+            if i == 0 and b"Full output:" not in out:
+                print("posttooluse bash compact + file (20 KB): not supported by this binary, skipped")
+                break
+            times.append(ms)
+        if times:
+            if len(os.listdir(os.path.join(slug, "bench-file", "tool-results"))) != runs:
+                raise SystemExit("posttooluse bash compact + file: files missing")
+            ok &= report("posttooluse bash compact + file (20 KB)", times, COMPACT_LIMIT_MS)
 
         times, lock, errors = [], threading.Lock(), []
 
