@@ -29,9 +29,9 @@ Words: split `el` into shell words with their byte offsets: whitespace separates
 Peel loop, starting at word 0, with `forms` empty:
 
 1. Leading assignments: while the word's dequoted value matches `^[A-Za-z_][A-Za-z0-9_]*\+?=`, skip it. If any were skipped and a word remains, append the raw text from that word to the end of `el` (trimmed) as a form.
-2. Wrapper: compare the dequoted word, lowercased (ASCII), with the table below. Not a wrapper: stop.
-3. Skip the wrapper's options: `--` ends options (skip it); a `--long` word is skipped, and its next word too when it is in the wrapper's value-taking long list (a `--long=value` word is one word); a `-xyz` cluster is skipped, and when its first char that is a value-taking short is the cluster's last char, the next word is skipped too; a cluster with a refused char (`command -v`, `-V`) is not a wrapper shape: stop. `sudo` and `env` also skip `NAME=val` words here. `timeout` then needs a duration word (`^[0-9][0-9.]*[smhd]?$`), else stop.
-4. No word left: stop (the wrapper stays as written). Else append the raw text from the next word to the end of `el` as a form and go to step 1 with that word.
+2. Wrapper: lowercase the dequoted word (ASCII). If it is `bash`, `sh` or `zsh`, apply Shells (below) and end. Otherwise compare it with the table below. Not a wrapper: stop.
+3. Skip the wrapper's options: `--` ends options (skip it); a bare `-` is not an option, it is the next word (so `env - git push x` peels to `- git push x` and stops there: not unwrapped, as upstream); a `--long` word is skipped, and its next word too when it is in the wrapper's value-taking long list (a `--long=value` word is one word); a `-xyz` cluster is skipped, and when its first char that is a value-taking short is the cluster's last char, the next word is skipped too; a cluster with a refused char (`command -v`, `-V`) is not a wrapper shape: stop. `sudo` and `env` also skip `NAME=val` words here. `timeout` then needs a duration word (`^[0-9][0-9.]*[smhd]?$`), else stop.
+4. No word left: stop (the wrapper stays as written; e.g. `env -S 'git push x'`, whose `-S` takes the string as its value: known limit, as upstream). Else append the raw text from the next word to the end of `el` as a form and go to step 1 with that word. At most 32 peels per element (Q218 cap); then stop.
 
 | wrapper | value shorts | value longs | other |
 |---|---|---|---|
@@ -77,14 +77,15 @@ Ask rule `Bash(git push *)`, deny rule `Bash(rm -rf *)`:
 | `SUDO git push x` | ask (wrapper name lowercased) |
 | `/usr/bin/sudo git push x`, `sudo /usr/bin/git push x` | none (Q215 limit) |
 | `sudo` alone, `env` alone | none, no panic |
-| 200 × `sudo ` + `git push x`; 40-deep nested `bash -c` | terminates, no panic |
+| 200 × `sudo ` + `git push x` | terminates, no panic; forms stop after 32 peels, so `git push x` is not reached (cap) |
+| `bash -c 'git push x'` at depth 31 / at depth 32 | `["git push x"]` / nil (cap) |
 
 `Bash(env *)` matches `sudo env FOO=1 git push x` (intermediate form, Q214; upstream does not). Allow: `EvaluateCommand("sudo git status")` with allow `Bash(git status)` still returns the default ask (allow not unwrapped).
 
 ## §4 Parity bookkeeping (Q221)
 
 - `testdata/golden/HOOKS-KNOWN-DIFFS.md` gains a `routing:wrapper-unwrap` row: deny and ask rules match a command behind the wrappers of §2 on the Bash route and on ctx_execute/ctx_batch; TS fork matches the written text only; follows upstream v2 `unwrap.ts` with the §2 additions.
-- `internal/routing/replay_test.go` gains `TestWrapperUnwrapRowExists` in the style of `TestKnownDiffsRowExists`: the row exists, and `Route("Bash", bash("sudo rm -rf /tmp/x"), …)` with only `Bash(rm -rf *)` denied is a deny (the difference is visible).
+- `internal/routing/replay_test.go` gains `TestWrapperUnwrapRowExists` in the style of `TestKnownDiffsRowExists`: the row exists, and `Route("Bash", bash("timeout 5 sudo ls"), false, testDeps(t))` is a deny with `Bash(sudo *)` (`testDeps` denies `Bash(sudo *)`; the TS fork lets the command through).
 - No golden changes. If one turns red, stop.
 - 7b spec: the "Known limit … does not unwrap" sentence in §2 and the "Not in scope" item get "(lifted by PR 8, spec `2026-12-15-cmgo-upstream-unwrap-design.md`)".
 - CLAUDE.md (reviewer): the `internal/security` sentence names unwrap; "matches the TS fork … byte for byte" gains "except the listed `routing:` extensions".
