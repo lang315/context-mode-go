@@ -94,7 +94,7 @@ The head, the matching middle lines and the tail stay as `compact.Text` makes th
   - also reads `<projects>/*/*/subagents/agent-*.jsonl`;
   - reports main and subagent separately;
   - takes subagent M1 from the transcripts: the `(<n> B)` of the handle line minus the bytes of the replacement, capped at 30000, and 0 for a persisted output (as `kept` is); main-session M1 is the DB `kept` minus subagent M1, and the DB count is compared with main plus subagent transcript counts;
-  - counts as recovery, within 3 tool calls: a Read of the named file, a `ctx_search` naming the handle, or a re-run of the same command. M3 subtracts the bytes those calls returned;
+  - counts as recovery, within 3 tool calls: a Read of the named file, a Bash call whose command contains the named file's path (grep, sed, cat on it; erratum from the whole-branch review), a `ctx_search` naming the handle, or a re-run of the same command. M3 subtracts the bytes those calls returned;
   - replaces the stale `LABEL_RE` with the current pointer format.
 - The main-session recovery definition changes too (a Read of the file now counts), so main-session M2 after this change is not directly comparable with the measurement weeks before it.
 
