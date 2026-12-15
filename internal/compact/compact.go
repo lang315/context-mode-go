@@ -5,7 +5,6 @@ package compact
 
 import (
 	"fmt"
-	"regexp"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -23,7 +22,42 @@ const (
 	maxMatchLine = 200
 )
 
-var matchRE = regexp.MustCompile(`(?i)error|fail|panic|warn`)
+// hasErrorWord reports whether line holds error, fail, panic or warn in any
+// ASCII case: the lines the regexp (?i)error|fail|panic|warn matched, which a
+// Go regexp took ~1 ms for on 20 KB. None of those letters has a non-ASCII
+// simple fold (k and s do), so a byte scan is exact; TestHasErrorWord checks
+// it against the regexp. b|0x20 lowers a letter and maps no other byte to one.
+func hasErrorWord(line string) bool {
+	for i := 0; i < len(line); i++ {
+		var rest string
+		switch line[i] | 0x20 {
+		case 'e':
+			rest = "rror"
+		case 'f':
+			rest = "ail"
+		case 'p':
+			rest = "anic"
+		case 'w':
+			rest = "arn"
+		default:
+			continue
+		}
+		if len(line)-i-1 >= len(rest) && foldEqual(line[i+1:i+1+len(rest)], rest) {
+			return true
+		}
+	}
+	return false
+}
+
+// foldEqual reports whether s is lower in ASCII letters of either case.
+func foldEqual(s, lower string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i]|0x20 != lower[i] {
+			return false
+		}
+	}
+	return true
+}
 
 // MinBytes reads CMGO_BASH_COMPACT_MIN_BYTES: an integer 1-30000 is the
 // threshold, 0 turns compaction off (returned as 0), anything else, unset
@@ -120,7 +154,7 @@ func Body(output string) string {
 	middle := output[len(head) : len(output)-len(tail)]
 	var matches []string
 	for _, line := range strings.Split(middle, "\n") {
-		if matchRE.MatchString(line) {
+		if hasErrorWord(line) {
 			matches = append(matches, line)
 		}
 	}

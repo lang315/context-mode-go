@@ -2,8 +2,11 @@ package compact
 
 import (
 	"fmt"
+	"math/rand"
+	"regexp"
 	"strings"
 	"testing"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -169,5 +172,44 @@ func TestTextIsBodyWithPointer(t *testing.T) {
 	}
 	if got := Text(out, "P"); !strings.HasSuffix(got, "\n\nP") {
 		t.Errorf("Text does not end with the pointer after a blank line: %q", got[len(got)-20:])
+	}
+}
+
+var oldMatchRE = regexp.MustCompile(`(?i)error|fail|panic|warn`)
+
+// The scan must match exactly what the old (?i) regexp matched.
+func TestHasErrorWord(t *testing.T) {
+	check := func(line string) {
+		t.Helper()
+		if got, want := hasErrorWord(line), oldMatchRE.MatchString(line); got != want {
+			t.Errorf("hasErrorWord(%q) = %v, regexp says %v", line, got, want)
+		}
+	}
+	// Every rune that folds, put in each position of each word.
+	words := []string{"error", "fail", "panic", "warn"}
+	for r := rune(0); r <= unicode.MaxRune; r++ {
+		if unicode.SimpleFold(r) == r && r > 0x7f {
+			continue // no fold: cannot differ from the ASCII cases below
+		}
+		for _, w := range words {
+			for i := range w {
+				check(w[:i] + string(r) + w[i+1:])
+			}
+		}
+	}
+	// Named cases: ſ (U+017F) folds to s, K (U+212A) to k, neither is in a pattern.
+	for _, l := range []string{"", "ERROR", "Error", "eRrOr", "FAIL", "failed", "Panic", "WARN", "warning", "erro", "err or", "erroſ",
+		"Kerror", "faſ", "ſ", "K", "wārn", "é", "pan\xffic", "xxerrorxx", "no match here", "e", "w", "ewarn", "FAIl"} {
+		check(l)
+	}
+	// Random lines from a fixed seed.
+	frag := []string{"error", "fail", "panic", "warn", "ERR", "Fa", "il", "pan", "ic", "wa", "rn", "e", "r", "o", " ", "x", "7", "-", "ſ", "K", "é", "İ", "ı", "\xff", "\t", "ok", "FAIL", "Warn"}
+	rng := rand.New(rand.NewSource(1))
+	for n := 0; n < 200000; n++ {
+		var b strings.Builder
+		for k := rng.Intn(8) + 1; k > 0; k-- {
+			b.WriteString(frag[rng.Intn(len(frag))])
+		}
+		check(b.String())
 	}
 }
