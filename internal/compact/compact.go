@@ -87,6 +87,31 @@ func PersistedLine(path string) string {
 	return " The whole output is also in " + string(hookio.QuoteString(path)) + "; Read it with offset and limit."
 }
 
+// ReadLineMaxBytes is the longest line FileLine still sends to Read: Read
+// refuses a call over 25,000 tokens and a token is at least one byte
+// (subagent-compact spec §3, spike fact 5).
+const ReadLineMaxBytes = 25000
+
+// FileLine is the first pointer line, naming the file that holds the whole
+// output (subagent-compact spec §3). stdoutOnly: the file is Claude Code's
+// persisted stdout and stderr was not empty. content is the file's text.
+func FileLine(path string, stdoutOnly bool, content string) string {
+	head := "Full output: "
+	if stdoutOnly {
+		head = "Full stdout: "
+	}
+	how := " (Read it with offset and limit; they count lines.)"
+	for rest := content; rest != ""; {
+		line, after, _ := strings.Cut(rest, "\n")
+		if len(line) > ReadLineMaxBytes {
+			how = " (a line is too long for Read; use ctx_search.)"
+			break
+		}
+		rest = after
+	}
+	return head + string(hookio.QuoteString(path)) + how
+}
+
 // Text returns what the model sees instead of output: the first and last
 // edgeBytes cut at line boundaries, up to maxMatches lines of the middle that
 // match error|fail|panic|warn, and the pointer line to the rest.
