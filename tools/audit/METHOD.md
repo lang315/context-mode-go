@@ -49,3 +49,27 @@ Language is not stored in `tool_stats`; the language mix of `ctx_execute` calls 
 ## Subagent funnel (added 2026-10-22)
 
 For each non-test subagent transcript (`.../subagents/agent-*.jsonl`, type from its `.meta.json`): *block* = the first user message contains `context_window_protection` and a ctx tool name (the Agent hook's routing block); *listed* = a `ctx_*` tool name in a `deferred_tools_delta` attachment; *ToolSearch* = at least one ToolSearch call; *ctx called* = at least one `ctx_*` tool call. Reported for block+listed subagents per agent type, TS-plugin period vs cmgo period. A subagent's context is separate from the main window, so these bytes are subagent cost, not main-context pressure (spec `2026-10-22-cmgo-subagent-routing-design.md` §1.6).
+
+## Session memory resume proxies (`memab_audit.py`, added 2026-12-16)
+
+Recovered from the scratch script `memab.py` (written 2026-11-08, patched the same day; rewritten 2026-11-18 without `asked` and `repeat`, which give the same numbers on the shared proxies). Reads transcripts only, no DB. Question: after an auto compaction, does the model resume better with cmgo's session memory (the `<session_knowledge>` block of the `SessionStart:compact` hook) than without? Observational: long sessions, task type and project differ between groups; at most "consistent with".
+
+**Record.** One per `compact_boundary` system line of a main transcript (sidechain lines ignored; paths containing `scratchpad` or `mem-observer` skipped) followed, before the next human prompt, by a `hook_success` attachment with hookName `SessionStart:compact`, a command containing `cmgo-hook` and an `additionalContext` containing `<session_knowledge`. A compaction without that attachment is not a record. Only `compactMetadata.trigger = auto` records are in the tables.
+
+**Group.** JS string length of that `additionalContext` over 10,000 = *without (spilled)* (Claude Code writes it to a file and shows a 2 KB preview, so the model got no session memory). Else *with, before* if the boundary timestamp is before 2026-11-03T23:17Z (install of 15a6944, the spill fix), else *with, after*.
+
+**Segment.** From the boundary to the next human prompt (a `user` line that is not `isMeta`, `isCompactSummary` or sidechain, has no `tool_result` block, and whose text does not start with `<`, `[Request interrupted`, `Caveat:` or `This session is being continued`), or the end of the file. Requests = distinct `requestId` (else `message.id`) of its non-sidechain assistant lines. Tool calls = its `tool_use` blocks, in order.
+
+**Proxies** (each over the auto records of the group or window; rates carry a 95% Wilson interval):
+- *resumed work by itself*: the segment has at least one tool call.
+- *turn ended with a question*: the last assistant line with text, no tool call and `stop_reason = end_turn` ends with `?` once trailing `*`, `_`, backtick and space are removed.
+- *next prompt repeats the last request*: the human prompt that ends the segment and the last human prompt before the compaction each have at least 3 distinct `\w+` words (lowercase) and a Jaccard overlap of 0.5 or more.
+- *searched session memory*: a `ctx_search` call (any family prefix) with `source = session-events` or `sort = timeline`.
+- *tool calls before the first edit*: number of tool calls before the first `Edit`, `Write`, `MultiEdit`, `NotebookEdit` or Bash command containing `git commit`; median over segments that have one.
+- *re-reads (first 30)*: among the first 30 tool calls, `Read` calls whose `file_path` was read earlier in the same file (outside a segment, or by an earlier call of this or an earlier segment). Mean and median over segments with at least one tool call.
+- *orientation commands (first 30)*: among the first 30 tool calls, Bash commands matching `^\s*(cd \S+ && )?(git (status|log|diff|show)|ls|cat|head|sed -n)\b`. Same denominator.
+- *requests until the next prompt*: median number of requests in the segment.
+
+**Windows.** `--since`/`--until`, or `--a FROM..TO --b FROM..TO` (side by side, same proxies, groups pooled): a record is in a window when `FROM <= boundary timestamp < TO` (UTC, ISO text compare; `Z` ignored, an empty side is open). Use it for "did the proxies get worse after install X": A = before the install, B = after, with the n of each group printed.
+
+**Limit.** Transcripts older than about 30 days are gone (on 2026-12-16 the oldest file dated 2026-11-16; Claude Code's cleanup), so a past window can only be re-measured from sessions that survived (long ones). Record counts of old windows shrink; the 2026-11-08 and 2026-11-19 numbers in the notes cannot be reproduced exactly.
