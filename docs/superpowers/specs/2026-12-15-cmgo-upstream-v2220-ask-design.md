@@ -22,6 +22,8 @@ On this machine, `mygo` has 24 ask rules (`git push`, `gh pr merge`, ...). Upstr
 
 Allow rules are not read for ctx_* (Q195): a new ask-only lookup, not `EvaluateCommand` (which lets an earlier file's allow beat a later file's ask and returns a default `ask` with no pattern, B1). This is upstream parity (A3) and Claude Code's own order (deny, then ask, then allow).
 
+Known limit: a ctx_execute whose `file` the server will refuse (Read-denied or outside the roots) and whose code hits an ask rule gets a prompt and is then blocked; the hook cannot check roots.
+
 A subagent's call is treated the same as the main session's (Q200; upstream parity, A3). An `ask` records no event (as the Bash ask today, B3).
 
 ## §2 Matching (Q194, Q196)
@@ -42,12 +44,12 @@ Settings files: unchanged, `<project>/.claude/settings.local.json`, `<project>/.
 {"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"cmgo: this call matches your ask rule Bash(git push *)"}}
 ```
 
-The Bash route's ask keeps no reason (TS fork parity; `format_test.go` row unchanged).
+The Bash route's ask keeps no reason (TS fork parity; the `format_test.go:25` row changes only its input `Reason` from `"ignored"` to `""`).
 
 ## §4 Install and doctor (Q198, Q199)
 
 - `install.HookEvents` row 0 matcher becomes `Bash|WebFetch|Agent|mcp__cmgo__ctx_execute|mcp__cmgo__ctx_batch` (one row; `Inspect`/`checkHooks` counting unchanged). The live install applies it only after the owner runs `cmgo install` (it strips cmgo entries by command shape and re-adds them).
-- `install.Status` gains `StaleMatchers []string`: the events (non-`CallAgentMatcher` rows) whose cmgo entry is found under a matcher that differs from the row's matcher. `checkHooks`, after the missing-event check and before the CallAgent check, returns `[WARN] Hooks: <events> matcher out of date — fix: cmgo install` when it is non-empty.
+- `install.Status` gains `StaleMatchers []string`: the events (non-`CallAgentMatcher` rows) whose cmgo entry is found under a matcher that differs from the row's matcher. This covers every non-CallAgent row, so an install with an older PostToolUse matcher warns too; with two cmgo entries for one event the first one's matcher counts (`cmgo install` leaves one). `checkHooks`, after the missing-event check and before the CallAgent check, returns `[WARN] Hooks: <events> matcher out of date — fix: cmgo install` when it is non-empty.
 
 ## §5 Latency
 

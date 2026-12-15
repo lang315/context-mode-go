@@ -17,7 +17,7 @@
 - New matcher, exact: `Bash|WebFetch|Agent|mcp__cmgo__ctx_execute|mcp__cmgo__ctx_batch`.
 - Doctor text, exact: `[WARN] Hooks: <events joined by ", "> matcher out of date — fix: cmgo install` (the dash is U+2014, as the other doctor lines).
 - Allow rules are never read for ctx_*. Bash route behavior and output unchanged.
-- `cmd/cmgo-hook` must not import `mcpserver`, `executor`, `fetch` or `walk`.
+- `cmd/cmgo-hook` must not import `mcpserver`, `executor`, `fetch` or `walk`: use `ToolPrefix` and the literal `"shell"`; do not import `executor` or `mcpserver` for language or tool names.
 - No golden file changes (spec §7). No migration.
 - cmgo is installed live: run binaries only with `CMGO_DIR`, `HOME` and `CLAUDE_CONFIG_DIR` in scratch. No `go install`, `cmgo install`, npm, node or `claude`. Never touch `~/.claude`.
 - Commits in English, ending with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. Import grouping: stdlib, blank line, module imports. Do not edit CLAUDE.md, the spec or this plan.
@@ -29,6 +29,7 @@
 3. Malformed `tool_input` (`code` a number, `commands` a string or holding a number, `commands` empty): passthrough, no panic. Test: `TestRouteCtxAsk` rows "bad input" (Task 2).
 4. An `allow` rule in an earlier file (project `settings.local.json`) covering the command, plus the ask rule in a later file: still ask. Test: `TestAskCommandIgnoresAllow` (Task 1).
 5. An install with the old matcher: doctor WARN; a fresh install: OK. Test: `TestCheckHooksStaleMatcher` (Task 3).
+6. The Bash route's ask keeps no reason. Test: `TestRouteBashSecurity` "ask" row, which checks the reason once `check` compares it (Task 2).
 
 ---
 
@@ -58,7 +59,7 @@
     - python `import subprocess\nsubprocess.run("git push", shell=True)` gives it;
     - python `print('git push')` gives `""`;
     - javascript `require('child_process').execSync('git push')` gives it.
-  - nil `*Policy`: both return `""` (match `CheckCommand`'s nil handling; check it first).
+  - nil `*Policy`: both return `""`. `CheckCommand` has no nil guard (it panics on `p.mu`), so add `if p == nil { return "" }` to both new methods.
 - [ ] **Step 2: Run** `go test ./internal/security -run 'TestAsk' -count=1`. Expected: FAIL (`AskCommand undefined`).
 - [ ] **Step 3: Implement.** Loop order as `matchCommand` (elements outer, files inner), over `r.bashAsk` with the existing `firstMatch`.
 - [ ] **Step 4: Run** `go test ./internal/security -count=1`. Expected: PASS.
@@ -68,7 +69,7 @@
 
 **Files:**
 - Modify: `internal/routing/route.go` (`Route`, its doc comment saying there are no ctx_* branches), `internal/routing/format.go` (`Format`)
-- Test: `internal/routing/route_test.go`, `internal/routing/format_test.go`, `internal/hookcmd` (one end-to-end test), `testdata/golden/HOOKS-KNOWN-DIFFS.md` (one sentence per row 25, 26, 28, 29, 30, spec §7)
+- Test: `internal/routing/route_test.go`, `internal/routing/format_test.go`, `internal/hookcmd` (one end-to-end test), `testdata/golden/HOOKS-KNOWN-DIFFS.md` (one sentence per row 25, 26, 28, 29, 30, spec §7) and the matching `ctxMatcher` reason text in `internal/routing/golden_test.go:64` (it says these "are not PreToolUse matchers")
 
 **Interfaces:**
 - Consumes: `AskCommand`, `AskCode` (Task 1); existing `CheckCodeMatch`, `CheckCommand`.
@@ -90,12 +91,13 @@
       - `{}`.
     - "subagent": the "shell ask" input with `subagent=true` gives `ask`.
     - "no policy": `d.Policy = nil` gives `""`.
-  - `TestFormatAskReason`: `Format(Decision{Action:"ask", Reason:"r"})` gives `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"r"}}` + `"\n"`. The existing no-reason ask row stays.
+  - `TestFormatAskReason`: `Format(Decision{Action:"ask", Reason:"r"})` gives `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"r"}}` + `"\n"`. The existing ask row at `format_test.go:25` uses `Reason:"ignored"`; change it to `Reason:""` (same expected output, no reason).
+  - `route_test.go` `check()` (:58-79) has no `case "ask"`; add `case "ask": got = dec.Reason`, so ask rows compare the reason (the Bash "ask" row then checks it is `""`).
   - `hookcmd`: `TestPreToolUseCtxExecuteAsk`, following the existing pretooluse end-to-end tests. Write the scratch project settings with an ask rule and pipe a `mcp__cmgo__ctx_execute` payload. Stdout is the ask JSON with the reason, exit 0, and no `cmgo.db` is created (no store opened).
 - [ ] **Step 2: Run** `go test ./internal/routing ./internal/hookcmd -run 'CtxAsk|FormatAskReason|CtxExecuteAsk' -count=1`. Expected: FAIL.
 - [ ] **Step 3: Implement.**
   - Two `case` labels in `Route` (`ToolPrefix + "ctx_execute"`, `ToolPrefix + "ctx_batch"`).
-  - Read `commands` with `json.Unmarshal(toolInput.Get("commands"), &[]string{})`; an error means passthrough.
+  - Read `commands` as `raw, _ := toolInput.Get("commands"); var cmds []string; if json.Unmarshal(raw, &cmds) != nil || len(cmds) == 0 { passthrough }` (`Get` returns two values; the length check also covers `null`).
   - In `Format`, `case "ask"` sets the reason only when `dec.Reason != ""`.
   - `Events` records nothing for ask; check that it stays so.
 - [ ] **Step 4: Run** `go test ./internal/routing ./internal/hookcmd -count=1`. Expected: PASS, `TestGoldenPreToolUse` included (no golden change).
@@ -117,12 +119,15 @@
   - `TestInspectStaleMatcher`: a settings file whose PreToolUse cmgo entry has matcher `Bash|WebFetch|Agent` gives `StaleMatchers == ["PreToolUse"]` and `Events` still holding PreToolUse. A file written by `Install` gives `StaleMatchers` empty.
   - `TestCheckHooksStaleMatcher`: `checkHooks` with that Status gives `[WARN] Hooks: PreToolUse matcher out of date — fix: cmgo install`. A fresh install gives the `[OK]` line. The missing-event WARN still wins when both apply.
   - `TestInstallUpdatesMatcher`: `Install` over a file with the old matcher leaves exactly one PreToolUse cmgo entry, with the new matcher.
+  - Update `TestInspectPartial` (`status_test.go:42`, PreToolUse matcher `""`: want `StaleMatchers: []string{"PreToolUse"}`) and `TestInspectTellsMatchersApart` (`:87`, PostToolUseFailure `"Bash|Read"`: want `[]string{"PostToolUseFailure"}`); both compare the whole `Status`.
 - [ ] **Step 2: Run** `go test ./internal/install ./internal/doctor -count=1`. Expected: FAIL.
 - [ ] **Step 3: Implement.**
   - Change the row 0 matcher.
   - `Inspect` appends the event to `StaleMatchers` when `matcher != he.Matcher`, for non-CallAgent rows.
   - `checkHooks` checks it after the missing check.
-  - In `bench/hook-latency.py`, add case `pretooluse ctx_execute shell`: payload `tool_name` `mcp__cmgo__ctx_execute`, `tool_input` `{"language":"shell","code":"ls -la"}`, same 10 ms limit as the other pretooluse cases.
+  - In `bench/hook-latency.py`, write `<project>/.claude/settings.json` with ask `["Bash(git push:*)"]` (check the existing bench cases still pass with it), and add two cases with the 10 ms limit of the other pretooluse cases:
+    - `pretooluse ctx_execute shell`: `tool_name` `mcp__cmgo__ctx_execute`, `tool_input` `{"language":"shell","code":"ls -la"}`, output must be empty;
+    - `pretooluse ctx_execute ask`: code `git push x`, output must contain `"permissionDecision":"ask"`.
 - [ ] **Step 4: Run** `go test ./... -count=1`. Expected: PASS.
 - [ ] **Step 5: Commit** `feat(install): PreToolUse matches ctx_execute and ctx_batch; doctor warns on an old matcher`.
 
