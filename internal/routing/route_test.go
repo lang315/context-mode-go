@@ -63,7 +63,7 @@ func check(t *testing.T, name string, dec Decision, action, payload string) {
 	}
 	var got string
 	switch action {
-	case "deny":
+	case "deny", "ask":
 		got = dec.Reason
 	case "modify":
 		b, err := dec.UpdatedInput.MarshalJSON()
@@ -246,4 +246,32 @@ func TestWebFetchMessageNames(t *testing.T) {
 			t.Errorf("old tool name in %q", s)
 		}
 	}
+}
+
+func TestRouteCtxAsk(t *testing.T) {
+	const askReason = "cmgo: this call matches your ask rule Bash(git push:*)"
+	const ex, ba = "mcp__cmgo__ctx_execute", "mcp__cmgo__ctx_batch"
+	d := testDeps(t)
+	cases := []struct {
+		name, tool, in, action, reason string
+	}{
+		{"shell ask", ex, `{"language":"shell","code":"git push origin"}`, "ask", askReason},
+		{"python ask", ex, `{"language":"python","code":"import os\nos.system('git push')"}`, "ask", askReason},
+		{"no hit", ex, `{"language":"shell","code":"ls"}`, "", ""},
+		{"deny and ask", ex, `{"language":"shell","code":"sudo ls && git push"}`, "", ""},
+		{"batch ask", ba, `{"commands":["ls","git push x"],"queries":["a"]}`, "ask", askReason},
+		{"batch deny later", ba, `{"commands":["git push","sudo ls"]}`, "", ""},
+		{"bad input code number", ex, `{"language":"shell","code":5}`, "", ""},
+		{"bad input commands string", ba, `{"commands":"git push"}`, "", ""},
+		{"bad input commands number", ba, `{"commands":["git push",5]}`, "", ""},
+		{"bad input commands empty", ba, `{"commands":[]}`, "", ""},
+		{"bad input empty", ex, `{}`, "", ""},
+		{"bad input batch empty", ba, `{}`, "", ""},
+	}
+	for _, c := range cases {
+		check(t, c.name, Route(c.tool, input(t, c.in), false, d), c.action, c.reason)
+	}
+	check(t, "subagent", Route(ex, input(t, cases[0].in), true, d), "ask", askReason)
+	d.Policy = nil
+	check(t, "no policy", Route(ex, input(t, cases[0].in), false, d), "", "")
 }

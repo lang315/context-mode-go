@@ -61,7 +61,7 @@ func checkRenamesUsed(t *testing.T, used map[int]bool) {
 type knownDiff struct{ reason, want string }
 
 func knownDiffs() map[int]knownDiff {
-	const ctxMatcher = "spec §2.3: ctx_execute, ctx_execute_file and ctx_batch_execute are not PreToolUse matchers; cmgo serve checks deny rules itself"
+	const ctxMatcher = "spec §2.3: the TS tool names ctx_execute, ctx_execute_file and ctx_batch_execute never reach cmgo; its own ctx_execute and ctx_batch get an ask from the hook (ask spec §1), deny stays in cmgo serve"
 	const tips = "upstream surface spec §2.6 (D2): the Read, Grep and Bash tips are dropped"
 	const agentBlock = "upstream surface spec §2.6 (D3): no routing block is appended to Agent prompts"
 	return map[int]knownDiff{

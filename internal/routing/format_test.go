@@ -22,7 +22,7 @@ func TestFormat(t *testing.T) {
 		{"passthrough", Decision{}, ""},
 		{"deny", Decision{Action: "deny", Reason: "no <x> & \u2028"},
 			"{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"no <x> & \u2028\"}}\n"},
-		{"ask", Decision{Action: "ask", Reason: "ignored"},
+		{"ask", Decision{Action: "ask", Reason: ""},
 			`{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask"}}` + "\n"},
 		{"modify agent", Decision{Action: "modify", UpdatedInput: agent},
 			`{"hookSpecificOutput":{"hookEventName":"PreToolUse","updatedInput":{"prompt":"a<b>&c","n":1}}}` + "\n"},
@@ -77,5 +77,12 @@ func TestEvents(t *testing.T) {
 		if got := Events(c.tool, c.dec); !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%s:\n got %+v\nwant %+v", c.name, got, c.want)
 		}
+	}
+}
+
+func TestFormatAskReason(t *testing.T) {
+	want := `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"r"}}` + "\n"
+	if got := string(Format(Decision{Action: "ask", Reason: "r"})); got != want {
+		t.Errorf("got %q want %q", got, want)
 	}
 }
