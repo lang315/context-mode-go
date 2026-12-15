@@ -74,7 +74,7 @@ func purgeTool(d *Deps, raw []byte) *mcp.CallToolResult {
 		}
 		rows = n
 	case hasSource:
-		// The label the source names, exactly or by handle, in every worktree (U:tools/purge.ts:52-57).
+		// The label the source names in every worktree, or the one source a handle names (U:tools/purge.ts:52-62).
 		scope = "source"
 		n, err := d.Store.PurgeSource(d.Cfg.ProjectKey, source)
 		if err != nil {

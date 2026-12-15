@@ -67,8 +67,10 @@ func (s *Store) PurgeProject(project string) (sources, sessions, stats int64, er
 
 // PurgeSource deletes the sources of project with the label given resolves
 // to (exact label, then handle; no suffix: a delete names one label), in
-// every worktree, with their chunks, in one transaction. The count is chunks
-// rows plus sources rows (upstream surface plan decision 8); no match is 0.
+// every worktree, with their chunks, in one transaction. A handle that no
+// label equals deletes that one source only (U:tools/purge.ts:52-62, spec 7a
+// §2). The count is chunks rows plus sources rows (upstream surface plan
+// decision 8); no match is 0.
 func (s *Store) PurgeSource(project, given string) (int64, error) {
 	p, err := s.ResolveSource(Key{Project: project}, "project", given, false)
 	if err != nil || p.ID == 0 {
@@ -79,11 +81,15 @@ func (s *Store) PurgeSource(project, given string) (int64, error) {
 		return 0, err
 	}
 	defer tx.Rollback()
-	chunks, err := deleteSourceChunks(tx, "project = ? AND label = ?", project, p.Label)
+	where, arg := "project = ? AND label = ?", any(p.Label)
+	if p.Via == "handle" {
+		where, arg = "project = ? AND id = ?", p.ID
+	}
+	chunks, err := deleteSourceChunks(tx, where, project, arg)
 	if err != nil {
 		return 0, err
 	}
-	sources, err := execCount(tx, "DELETE FROM sources WHERE project = ? AND label = ?", project, p.Label)
+	sources, err := execCount(tx, "DELETE FROM sources WHERE "+where, project, arg)
 	if err != nil {
 		return 0, err
 	}

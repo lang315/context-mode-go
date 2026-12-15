@@ -142,6 +142,16 @@ func (s *searcher) label() string {
 	return s.source
 }
 
+// handleID is the source id when the source resolved through a handle that no
+// label equals, else 0: such a pick searches that one source (U:search.ts:118-120,
+// spec 7a §2).
+func (s *searcher) handleID() int64 {
+	if s.pick != nil && s.pick.Via == "handle" && s.pick.ID != 0 {
+		return s.pick.ID
+	}
+	return 0
+}
+
 // hit is one hit line: "<name> #<ord>: <snippet>".
 type hit struct {
 	label   string
@@ -157,6 +167,7 @@ func (s *searcher) search(q string, offset, limit int) ([]hit, error) {
 	if s.pick != nil {
 		o.Source, o.SourceExact = s.pick.Label, true
 	}
+	o.SourceID = s.handleID()
 	res, err := s.d.Store.SearchWithFallback(q, o)
 	if err != nil {
 		return nil, err
@@ -473,7 +484,7 @@ func (s *searcher) timeline() (string, error) {
 			s.mem = append(s.mem, store.TimelineRow{TS: ts, Label: "memory " + f.Label, Text: f.Text, Kind: 2})
 		}
 	}
-	rows, more, err := s.d.Store.Timeline(s.k, s.scope, s.label(), s.after, searchPageSize, s.mem)
+	rows, more, err := s.d.Store.Timeline(s.k, s.scope, s.label(), s.handleID(), s.after, searchPageSize, s.mem)
 	if err != nil {
 		return "", err
 	}

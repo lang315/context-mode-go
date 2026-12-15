@@ -531,3 +531,61 @@ func TestSameAboveBudget(t *testing.T) {
 	}
 	t.Logf("%d B, %d lines", len(out), len(lines))
 }
+
+// indexOther stores chunks under label in another worktree of the harness
+// project and returns the source's handle.
+func (h *harness) indexOther(label string, chunks ...store.Chunk) string {
+	h.t.Helper()
+	k := h.Deps.key()
+	k.Worktree += "/wt2"
+	r, err := h.Deps.Store.Index(k, label, chunks)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return store.SourceHandle(r.SourceID)
+}
+
+// snapPair indexes label snap in the current worktree (A, phase=OLD) and in
+// another worktree (B, phase=NEW) and returns their handles (spec 7a §2).
+func snapPair(h *harness) (a, b string) {
+	a = store.SourceHandle(h.index("snap", store.Chunk{Title: "snap", Content: "SNAPSHOT phase=OLD"}))
+	b = h.indexOther("snap", store.Chunk{Title: "snap", Content: "SNAPSHOT phase=NEW"})
+	return a, b
+}
+
+func TestSearchHandleProject(t *testing.T) {
+	h := searchHarness(t)
+	a, b := snapPair(h)
+	for _, c := range []struct{ source, want, not string }{{a, "phase=OLD", "phase=NEW"}, {b, "phase=NEW", "phase=OLD"}} {
+		out, _ := h.call("ctx_search", `{"queries":["SNAPSHOT"],"source":"`+c.source+`","scope":"project"}`)
+		if !strings.Contains(out, c.want) || strings.Contains(out, c.not) {
+			t.Errorf("source %s:\n%s", c.source, out)
+		}
+	}
+	out, _ := h.call("ctx_search", `{"queries":["SNAPSHOT"],"source":"snap","scope":"project"}`)
+	if !strings.Contains(out, "phase=OLD") || !strings.Contains(out, "phase=NEW") {
+		t.Errorf("label:\n%s", out)
+	}
+}
+
+// A handle of another worktree's source finds nothing in scope worktree,
+// never the current worktree's source with the same label.
+func TestSearchHandleOtherWorktree(t *testing.T) {
+	h := searchHarness(t)
+	_, b := snapPair(h)
+	wantReply(t, h, `{"queries":["SNAPSHOT"],"source":"`+b+`"}`, `No hits in scope "worktree" across 1 source(s).`, false)
+	c := h.indexOther("only-b", store.Chunk{Title: "c", Content: "SNAPSHOT elsewhere"})
+	out, _ := h.call("ctx_search", `{"queries":["SNAPSHOT"],"source":"`+c+`"}`)
+	if strings.Contains(out, "phase=") || strings.Contains(out, "elsewhere") || !strings.Contains(out, `is stored in scope "project"`) {
+		t.Errorf("handle %s:\n%s", c, out)
+	}
+}
+
+func TestSearchHandleTimeline(t *testing.T) {
+	h := searchHarness(t)
+	a, _ := snapPair(h)
+	out, _ := h.call("ctx_search", `{"queries":[],"source":"`+a+`","sort":"timeline","scope":"project"}`)
+	if !strings.Contains(out, "phase=OLD") || strings.Contains(out, "phase=NEW") {
+		t.Errorf("timeline:\n%s", out)
+	}
+}

@@ -218,3 +218,58 @@ func TestPurgeSource(t *testing.T) {
 		t.Fatalf("%d sources left", n)
 	}
 }
+
+// snapPair indexes label snap in worktrees /p (A, phase=OLD) and /p/wt2 (B,
+// phase=NEW) of project /p (spec 7a §2).
+func snapPair(t *testing.T, s *Store) (a, b int64) {
+	t.Helper()
+	a = put(t, s, tk("/p"), "snap", "SNAPSHOT phase=OLD")
+	b = put(t, s, Key{Project: "/p", Worktree: "/p/wt2"}, "snap", "SNAPSHOT phase=NEW")
+	return a, b
+}
+
+func TestSearchSourceID(t *testing.T) {
+	s := openTest(t)
+	a, b := snapPair(t, s)
+	o := SearchOpts{Project: "/p", Scope: "project", Source: "snap", SourceExact: true, SourceID: a}
+	res, err := s.SearchWithFallback("SNAPSHOT", o)
+	if err != nil || len(res) != 1 || res[0].SourceID != a {
+		t.Fatalf("by id A: %+v, %v", res, err)
+	}
+	o.SourceID = 0
+	res, err = s.SearchWithFallback("SNAPSHOT", o)
+	if err != nil || len(res) != 2 || res[0].SourceID+res[1].SourceID != a+b {
+		t.Fatalf("by label: %+v, %v", res, err)
+	}
+}
+
+func TestPurgeSourceHandle(t *testing.T) {
+	s := openTest(t)
+	a, b := snapPair(t, s)
+	if n, err := s.PurgeSource("/p", SourceHandle(a)); err != nil || n != 2 {
+		t.Fatalf("purge handle A: %d, %v", n, err)
+	}
+	if p, err := s.ResolveSource(Key{Project: "/p"}, "project", "snap", false); err != nil || p.ID != b {
+		t.Fatalf("B after purge: %+v, %v", p, err)
+	}
+
+	s = openTest(t)
+	snapPair(t, s)
+	if n, err := s.PurgeSource("/p", "snap"); err != nil || n != 4 {
+		t.Fatalf("purge label: %d, %v", n, err)
+	}
+}
+
+// Guard: a handle text that is also a stored label is that label (the
+// label wins), so A and B survive.
+func TestPurgeSourceHandleVsLabel(t *testing.T) {
+	s := openTest(t)
+	a, b := snapPair(t, s)
+	put(t, s, tk("/p"), SourceHandle(a), "x")
+	if n, err := s.PurgeSource("/p", SourceHandle(a)); err != nil || n != 2 {
+		t.Fatalf("purge label %s: %d, %v", SourceHandle(a), n, err)
+	}
+	if n, _ := s.CountSources(Key{Project: "/p"}, "project", "snap"); n != 2 {
+		t.Fatalf("snap sources left: %d, want 2 (ids %d, %d)", n, a, b)
+	}
+}
