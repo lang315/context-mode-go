@@ -10,6 +10,8 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-15-cmgo-upstream-v2220-ask-design.md` (read all of it). Facts: `docs/superpowers/research/2026-12-15-upstream-v2.2.20/facts-7b.md`.
 
+The owner approved this plan on 2026-12-15 (Q203).
+
 ## Global Constraints
 
 - Work in your own worktree on branch `upstream-v2220-ask` (base: `subagent-compact`, PR #31). Do not push.
