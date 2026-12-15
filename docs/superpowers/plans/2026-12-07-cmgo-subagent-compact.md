@@ -16,7 +16,7 @@ The owner approved this plan and Q165 on 2026-12-08.
 
 ## Global Constraints
 
-- Branch `subagent-compact` (stacked on `upstream-v2-ranking`). If 6b changed after `12e85b6`, rebase on its tip first. Do not push.
+- Branch `subagent-compact`, stacked on `upstream-v2220-surface` (PR 7a, #30, head `88807e1`). Do not push.
 - Migration 11, appended to `migrations` in `internal/store/store.go`, is exactly `ALTER TABLE sources ADD COLUMN agent_type TEXT NOT NULL DEFAULT ''`. Never edit an existing entry. `LatestSchema()` becomes 11.
 - Switch: `CMGO_SUBAGENT_COMPACT=0` turns compaction off in subagents only; unset or any other value = on. The main session ignores it.
 - A call is a subagent call when `agent_id` is a non-empty string (as `recordCallAgent`, `callagent.go:19`). Its agent type is the `agent_type` string when non-empty, else `subagent` (as `recordCallAgent`, `callagent.go:25`). `agent_type` alone (a `--agent` main session) is the main session: compacted, `agent_type` `''`, the switch does not apply.
