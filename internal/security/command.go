@@ -114,6 +114,8 @@ func splitChainedCommands(command string) []string {
 // backtick substitutions outside single quotes. Backtick bodies are expanded
 // recursively here; $(...) bodies are recursed by collectCommandElements.
 // Arithmetic $(( is not a substitution, but substitutions inside it are found.
+// A $(...) body nested in another $(...) is not returned: the caller recurses
+// into the outer body and finds it there.
 func extractSubshellCommands(command string) []string {
 	var subs []string
 	inSingle, inDouble := false, false
@@ -164,7 +166,11 @@ func extractSubshellCommands(command string) []string {
 				if n := len(depths); n > 0 && parenDepth == depths[n-1] {
 					start := starts[n-1]
 					depths, starts = depths[:n-1], starts[:n-1]
-					subs = append(subs, command[start:i])
+					// Only the outermost body: collectCommandElements recurses
+					// into it, so inner bodies are not listed twice (2^n work).
+					if len(depths) == 0 {
+						subs = append(subs, command[start:i])
+					}
 				}
 			}
 		}

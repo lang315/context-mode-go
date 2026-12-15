@@ -4,6 +4,7 @@ import (
 	"runtime"
 	"slices"
 	"testing"
+	"time"
 )
 
 func TestSplitChainedCommands(t *testing.T) {
@@ -43,7 +44,7 @@ func TestExtractSubshellCommands(t *testing.T) {
 		want []string
 	}{
 		{"echo $(sudo rm -rf /)", []string{"sudo rm -rf /"}},
-		{"git checkout $(echo $(uname))", []string{"uname", "echo $(uname)"}},
+		{"git checkout $(echo $(uname))", []string{"echo $(uname)"}},
 		{"echo `sudo rm -rf /`", []string{"sudo rm -rf /"}},
 		{"echo '$(sudo rm -rf /)'", nil},
 		{`echo "$(sudo rm -rf /)"`, []string{"sudo rm -rf /"}},
@@ -121,5 +122,45 @@ func TestBlockedMessage(t *testing.T) {
 	want := "Command blocked by security policy: matches deny pattern Bash(sudo *)"
 	if got := BlockedMessage("Bash(sudo *)"); got != want {
 		t.Errorf("got %q", got)
+	}
+}
+
+// The element set of nested substitutions is what it was when every depth was
+// returned by extractSubshellCommands (sets taken from the code before the change).
+func TestCollectCommandElementsNestedSet(t *testing.T) {
+	cases := []struct {
+		in   string
+		want []string
+	}{
+		{"echo $(a $(b $(c d) e) f) && g", []string{"a $(b $(c d) e) f", "b $(c d) e", "c d", "echo $(a $(b $(c d) e) f)", "g"}},
+		{"x $(a `b $(c)`) $(d $(e))", []string{"a `b $(c)`", "b $(c)", "c", "d $(e)", "e", "x $(a `b $(c)`) $(d $(e))"}},
+	}
+	for _, c := range cases {
+		set := map[string]bool{}
+		for _, e := range collectCommandElements(c.in) {
+			set[e] = true
+		}
+		got := make([]string, 0, len(set))
+		for e := range set {
+			got = append(got, e)
+		}
+		slices.Sort(got)
+		if !slices.Equal(got, c.want) {
+			t.Errorf("collectCommandElements(%q) set = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
+func TestNestedSubshellLinear(t *testing.T) {
+	cmd := "x"
+	for i := 0; i < 30; i++ {
+		cmd = "echo $(" + cmd + ")"
+	}
+	start := time.Now()
+	if n := len(collectCommandElements(cmd)); n < 30 {
+		t.Errorf("%d elements, want at least 30", n)
+	}
+	if d := time.Since(start); d > 100*time.Millisecond {
+		t.Errorf("depth 30 took %v, want linear work", d)
 	}
 }
