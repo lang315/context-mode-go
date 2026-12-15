@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -354,5 +356,52 @@ func TestFetchHeaders(t *testing.T) {
 		if !strings.HasPrefix(ua, "cmgo/") || strings.Contains(ua, "http") || h.Get("Accept") != "*/*" {
 			t.Errorf("hop %d: User-Agent %q, Accept %q", i, ua, h.Get("Accept"))
 		}
+	}
+}
+
+// redirectRT answers a 302 to loc for start and a 200 "page" for any other
+// URL, and records every URL asked.
+type redirectRT struct {
+	start, loc string
+	seen       []string
+}
+
+func (r *redirectRT) RoundTrip(req *http.Request) (*http.Response, error) {
+	u := req.URL.String()
+	r.seen = append(r.seen, u)
+	resp := &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("page")), Request: req}
+	if u == r.start {
+		resp.StatusCode = 302
+		resp.Header.Set("Location", r.loc)
+		resp.Body = io.NopCloser(strings.NewReader(""))
+	}
+	return resp, nil
+}
+
+// An https hop never redirects to http (U:src/core/sandbox/fetch.ts:318-319,
+// spec 7a §3); the scheme check still runs first.
+func TestFollowRedirectDowngrade(t *testing.T) {
+	for _, c := range []struct{ name, start, loc, err string }{
+		{"https to http", "https://a.test/x", "http://a.test/y", "redirect from https to http refused (downgrade)"},
+		{"https to https", "https://a.test/x", "https://a.test/y", ""},
+		{"http to https", "http://a.test/x", "https://a.test/y", ""},
+		{"relative on https", "https://a.test/x", "/y", ""},
+		{"https to file", "https://a.test/x", "file:///etc/passwd", "SSRF blocked: redirect to non-http(s) scheme file:"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			rt := &redirectRT{start: c.start, loc: c.loc}
+			u, _ := url.Parse(c.start)
+			resp, _, err := New(false).follow(context.Background(), rt, u)
+			if c.err != "" {
+				if err == nil || err.Error() != c.err || len(rt.seen) != 1 {
+					t.Fatalf("err %v, seen %q", err, rt.seen)
+				}
+				return
+			}
+			if err != nil || resp.StatusCode != 200 || len(rt.seen) != 2 {
+				t.Fatalf("resp %v, err %v, seen %q", resp, err, rt.seen)
+			}
+			resp.Body.Close()
+		})
 	}
 }
