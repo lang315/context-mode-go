@@ -34,7 +34,14 @@ func (p *Policy) AskCode(language, code string) string {
 }
 
 func askMatch(rules []*fileRules, cmd string) string {
-	for _, el := range collectCommandElements(cmd) {
+	if pat := askElements(rules, collectCommandElements(cmd)); pat != "" {
+		return pat
+	}
+	return askElements(rules, lineSegments(cmd)) // line fallback, see lineSegments
+}
+
+func askElements(rules []*fileRules, els []string) string {
+	for _, el := range els {
 		for _, r := range rules {
 			if pat := firstMatch(r.bashAsk, el); pat != "" {
 				return pat

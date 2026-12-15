@@ -12,12 +12,27 @@ func BlockedMessage(pattern string) string {
 // chained segment and every nested subshell is matched against the Bash deny
 // rules of each settings file in precedence order; the first match wins.
 func (p *Policy) CheckCommand(cmd string) (blocked bool, pattern string) {
-	return matchCommand(p.rules(), cmd)
+	return matchCommandLines(p.rules(), cmd)
 }
 
-// matchCommand is CheckCommand over already-loaded rules.
+// matchCommand matches the elements of cmd (security.ts) against the Bash
+// deny rules. The Bash route's EvaluateCommand uses it as is.
 func matchCommand(rules []*fileRules, cmd string) (blocked bool, pattern string) {
-	for _, el := range collectCommandElements(cmd) {
+	return matchDeny(rules, collectCommandElements(cmd))
+}
+
+// matchCommandLines is matchCommand plus the line fallback (lineSegments)
+// when no element matches: CheckCommand and the ctx_* checks use it, so a
+// stray apostrophe or an if/do/then body does not hide a command.
+func matchCommandLines(rules []*fileRules, cmd string) (blocked bool, pattern string) {
+	if blocked, pattern = matchCommand(rules, cmd); blocked {
+		return true, pattern
+	}
+	return matchDeny(rules, lineSegments(cmd))
+}
+
+func matchDeny(rules []*fileRules, els []string) (blocked bool, pattern string) {
+	for _, el := range els {
 		for _, r := range rules {
 			for _, d := range r.bashDeny {
 				if d.re.MatchString(el) {
