@@ -1,0 +1,95 @@
+package security
+
+import (
+	"reflect"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+func TestUnwrapForms(t *testing.T) {
+	gp := "git push x"
+	cases := []struct {
+		in   string
+		want []string
+	}{
+		{"sudo git push x", []string{gp}},
+		{"sudo -u bob -E git push x", []string{gp}},
+		{"sudo env FOO=1 git push x", []string{"env FOO=1 git push x", gp}},
+		{"env -i -u HOME A=1 B=2 git push x", []string{gp}},
+		{"FOO=1 git push x", []string{gp}},
+		{"FOO=1 BAR+=2 git push x", []string{gp}},
+		{"FOO=1", nil},
+		{"timeout -s KILL 2.5m git push x", []string{gp}},
+		{"timeout 5 git push x", []string{gp}},
+		{"timeout git push x", nil},
+		{"nice -n 10 git push x", []string{gp}},
+		{"nohup git push x", []string{gp}},
+		{"stdbuf -oL git push x", []string{gp}},
+		{"stdbuf -o L git push x", []string{gp}},
+		{"command git push x", []string{gp}},
+		{"builtin git push x", []string{gp}},
+		{"noglob git push x", []string{gp}},
+		{"time -p git push x", []string{gp}},
+		{"command -v git", nil},
+		{"command -V git", nil},
+		{"xargs -n 1 git push x", []string{gp}},
+		{"xargs --max-args 1 git push x", []string{gp}},
+		{"xargs --max-args=1 git push x", []string{gp}},
+		{"sudo -- git push x", []string{gp}},
+		{"bash -c 'git push x'", []string{gp}},
+		{`sh -c "git push x"`, []string{gp}},
+		{"zsh -lc 'git push x'", []string{gp}},
+		{`bash -o pipefail -c "a | git push x"`, []string{"a", gp}},
+		{"bash -c 'sudo env X=1 git push x'", []string{"sudo env X=1 git push x", "env X=1 git push x", gp}},
+		{"bash script.sh", nil},
+		{"bash -c 'git push x", []string{gp}},
+		{"SUDO git push x", []string{gp}},
+		{"/usr/bin/sudo git push x", nil},
+		{"sudo /usr/bin/git push x", []string{"/usr/bin/git push x"}},
+		{"sudo", nil},
+		{"env", nil},
+		{"env - git push x", []string{"- git push x"}},
+		{"env -S 'git push x'", nil},
+		{"ls -la", nil},
+		{"", nil},
+	}
+	for _, c := range cases {
+		if got := unwrapForms(c.in, 0); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("unwrapForms(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
+func TestUnwrapTerminates(t *testing.T) {
+	got := unwrapForms(strings.Repeat("sudo ", 200)+"git push x", 0)
+	if len(got) != 32 {
+		t.Errorf("200 sudo: %d forms, want 32", len(got))
+	}
+	for _, f := range got {
+		if f == "git push x" {
+			t.Error("peel cap not honoured: reached git push x")
+		}
+	}
+
+	cmd := "git push x"
+	for i := 0; i < 12; i++ {
+		cmd = "bash -c " + strconv.Quote(cmd)
+	}
+	unwrapForms(cmd, 0) // must return without panic
+
+	if got, want := unwrapForms("bash -c 'git push x'", 31), []string{"git push x"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("depth 31 = %q, want %q", got, want)
+	}
+	if got := unwrapForms("bash -c 'git push x'", 32); got != nil {
+		t.Errorf("depth 32 = %q, want nil", got)
+	}
+}
+
+func TestElementsFor(t *testing.T) {
+	got := elementsFor([]string{"sudo git push x", "ls"})
+	want := []string{"sudo git push x", "git push x", "ls"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("elementsFor = %q, want %q", got, want)
+	}
+}
