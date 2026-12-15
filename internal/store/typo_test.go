@@ -20,8 +20,8 @@ func TestMigration10(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if v, err := s.SchemaVersion(); err != nil || v != 10 || LatestSchema() != 10 {
-		t.Fatalf("user_version %d (LatestSchema %d), %v; want 10", v, LatestSchema(), err)
+	if v, err := s.SchemaVersion(); err != nil || v != 11 || LatestSchema() != 11 {
+		t.Fatalf("user_version %d (LatestSchema %d), %v; want 11", v, LatestSchema(), err)
 	}
 	rows, err := s.db.Query("SELECT rowid, source_id FROM chunks ORDER BY rowid")
 	if err != nil {

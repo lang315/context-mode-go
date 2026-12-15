@@ -448,7 +448,7 @@ func TestStatsRawIncludesBashCompact(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.IndexBashOutput(Key{Project: "/p", Worktree: "/p", Session: before.SessionID}, "bash:t1", "alpha\nomega\n", ChunkPlainText("alpha\nomega\n", 20), 2000, 15000); err != nil {
+	if _, err := s.IndexBashOutput(Key{Project: "/p", Worktree: "/p", Session: before.SessionID}, "bash:t1", "alpha\nomega\n", ChunkPlainText("alpha\nomega\n", 20), 2000, 15000, ""); err != nil {
 		t.Fatal(err)
 	}
 	got, err := s.Stats(q)

@@ -319,7 +319,7 @@ func compactBash(h *hookCtx, tool string, input *hookio.Object) error {
 		kept = 0 // the model would otherwise see only Claude Code's 2 KB preview (PR 4 plan decision 7)
 	}
 	k := store.Key{Project: h.cfg.ProjectKey, Worktree: h.cfg.Worktree, Session: h.sid}
-	sid, err := st.IndexBashOutput(k, compact.Label(intent, id), output, store.ChunkPlainText(output, 20), int64(len(worst)), kept)
+	sid, err := st.IndexBashOutput(k, compact.Label(intent, id), output, store.ChunkPlainText(output, 20), int64(len(worst)), kept, "")
 	if err != nil {
 		return err
 	}

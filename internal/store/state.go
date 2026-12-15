@@ -39,7 +39,7 @@ ORDER BY id`, project, session)
 		return in, err
 	}
 	src, err := s.db.Query(`SELECT id, label FROM (SELECT id, label FROM sources
-WHERE project = ? AND session_id = ? ORDER BY id DESC LIMIT ?) ORDER BY id`, project, session, stateSources)
+WHERE project = ? AND session_id = ? AND agent_type = '' ORDER BY id DESC LIMIT ?) ORDER BY id`, project, session, stateSources)
 	if err != nil {
 		return in, err
 	}

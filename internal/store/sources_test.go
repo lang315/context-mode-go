@@ -158,7 +158,7 @@ func TestSourceCardAndText(t *testing.T) {
 		t.Errorf("url kind %q", c.Kind)
 	}
 	raw := "line 1\n\n\nline 2   \n"
-	id, err := s.IndexBashOutput(k, "bash:t1", raw, ChunkPlainText(raw, 20), 1, 1)
+	id, err := s.IndexBashOutput(k, "bash:t1", raw, ChunkPlainText(raw, 20), 1, 1, "")
 	if err != nil {
 		t.Fatal(err)
 	}

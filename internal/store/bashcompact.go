@@ -15,7 +15,9 @@ const BashSourceRetention = 48 * time.Hour
 // source_text so an ordered read gives it back byte for byte (spec §3.5), and
 // one call of BashCompactTool for the session's window in tool_stats and in
 // stats_totals. It returns the source id. The caller caps kept (MaxKeptPerCall).
-func (s *Store) IndexBashOutput(k Key, label, raw string, chunks []Chunk, returned, kept int64) (int64, error) {
+// agentType is the subagent's type, "" in the main session (subagent-compact
+// spec §4).
+func (s *Store) IndexBashOutput(k Key, label, raw string, chunks []Chunk, returned, kept int64, agentType string) (int64, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return 0, err
@@ -30,6 +32,11 @@ func (s *Store) IndexBashOutput(k Key, label, raw string, chunks []Chunk, return
 	}
 	if _, err := tx.Exec("INSERT INTO source_text (source_id, body) VALUES (?, ?)", id, raw); err != nil {
 		return 0, err
+	}
+	if agentType != "" {
+		if _, err := tx.Exec("UPDATE sources SET agent_type = ? WHERE id = ?", agentType, id); err != nil {
+			return 0, err
+		}
 	}
 	if _, err := tx.Exec(`INSERT INTO tool_stats(server_id, cc_pid, project, tool, calls, bytes_returned, bytes_kept, started_at, window, updated_at)
 VALUES('hook', 0, ?1, ?2, 1, ?3, ?4, datetime('now'), ?5, datetime('now'))

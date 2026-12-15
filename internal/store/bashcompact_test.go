@@ -1,6 +1,7 @@
 package store
 
 import (
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -15,10 +16,10 @@ func TestIndexBashOutputSkipsVocabularyAndCountsTheCall(t *testing.T) {
 	}
 	before := vocab()
 	chunks := ChunkPlainText("alpha\nzebramarker 42\nomega\n", 20)
-	if _, err := s.IndexBashOutput(Key{Project: "/p", Worktree: "/p", Session: "s1"}, "bash:t1", "raw", chunks, 2000, 15000); err != nil {
+	if _, err := s.IndexBashOutput(Key{Project: "/p", Worktree: "/p", Session: "s1"}, "bash:t1", "raw", chunks, 2000, 15000, ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.IndexBashOutput(Key{Project: "/p", Worktree: "/p", Session: "s1"}, "bash:t2", "raw", chunks, 1000, 25000); err != nil {
+	if _, err := s.IndexBashOutput(Key{Project: "/p", Worktree: "/p", Session: "s1"}, "bash:t2", "raw", chunks, 1000, 25000, ""); err != nil {
 		t.Fatal(err)
 	}
 	if got := vocab(); got != before {
@@ -45,7 +46,7 @@ func TestCleanupDropsBashSourcesAfter48h(t *testing.T) {
 	now := time.Now()
 	chunks := ChunkPlainText("x\n", 20)
 	for _, l := range []string{"bash:old", "bash:new"} {
-		if _, err := s.IndexBashOutput(Key{Project: "/p", Worktree: "/p", Session: "s1"}, l, "raw", chunks, 1, 1); err != nil {
+		if _, err := s.IndexBashOutput(Key{Project: "/p", Worktree: "/p", Session: "s1"}, l, "raw", chunks, 1, 1, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -90,7 +91,7 @@ func TestBashRawText(t *testing.T) {
 		err := s.db.QueryRow("SELECT body FROM source_text WHERE source_id = ?", id).Scan(&b)
 		return b, err == nil
 	}
-	id, err := s.IndexBashOutput(k, "bash:t1", "a\nb\n", []Chunk{{Content: "a b"}}, 10, 20)
+	id, err := s.IndexBashOutput(k, "bash:t1", "a\nb\n", []Chunk{{Content: "a b"}}, 10, 20, "")
 	if err != nil || id <= 0 {
 		t.Fatalf("id %d, %v", id, err)
 	}
@@ -108,7 +109,7 @@ func TestBashRawText(t *testing.T) {
 		t.Fatal("source_text kept after cleanup")
 	}
 	// So does PurgeProject.
-	id, err = s.IndexBashOutput(k, "bash:t2", "c\n", []Chunk{{Content: "c"}}, 1, 1)
+	id, err = s.IndexBashOutput(k, "bash:t2", "c\n", []Chunk{{Content: "c"}}, 1, 1, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,5 +118,38 @@ func TestBashRawText(t *testing.T) {
 	}
 	if _, ok := body(id); ok {
 		t.Fatal("source_text kept after PurgeProject")
+	}
+}
+
+func TestMigration11(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cmgo.db")
+	openAtVersion(t, path, 10,
+		`INSERT INTO sources (id, project, worktree, label, chunk_count, code_chunk_count) VALUES (4, '/p', '/p', 'a', 0, 0)`)
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if v, err := s.SchemaVersion(); err != nil || v != 11 || LatestSchema() != 11 {
+		t.Fatalf("version %d, latest %d, %v", v, LatestSchema(), err)
+	}
+	var at string
+	if err := s.db.QueryRow("SELECT agent_type FROM sources WHERE id = 4").Scan(&at); err != nil || at != "" {
+		t.Fatalf("agent_type %q, %v", at, err)
+	}
+}
+
+func TestIndexBashOutputAgentType(t *testing.T) {
+	s := openTest(t)
+	k := Key{Project: "/p", Worktree: "/p", Session: "s1"}
+	for label, want := range map[string]string{"bash:a": "general-purpose", "bash:b": ""} {
+		id, err := s.IndexBashOutput(k, label, "raw", []Chunk{{Content: "raw"}}, 1, 1, want)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got string
+		if err := s.db.QueryRow("SELECT agent_type FROM sources WHERE id = ?", id).Scan(&got); err != nil || got != want {
+			t.Fatalf("%s: agent_type %q, want %q, %v", label, got, want, err)
+		}
 	}
 }
