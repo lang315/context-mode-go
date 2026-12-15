@@ -105,6 +105,79 @@ func TestScratchpadDir(t *testing.T) {
 	}
 }
 
+func TestShortScratchpadID(t *testing.T) {
+	for sid, want := range map[string]string{
+		"sess-1491-a":                          "682865243779",
+		"sess-1491-b":                          "818571057489",
+		"sess-1491-c":                          "008529332270",
+		"cff559b8-5989-4128-92c0-af594c0b533c": "612706831300",
+		"SESS-1491-A":                          "682865243779",
+	} {
+		if got := shortScratchpadID(sid); got != want {
+			t.Errorf("shortScratchpadID(%q) = %q, want %q", sid, got, want)
+		}
+	}
+}
+
+// Claude Code's short layout <base>/s/<id>/scratchpad (spec 7a §1).
+func TestScratchpadDirShort(t *testing.T) {
+	uid := os.Getuid()
+	const sid, id = "sess-1491-a", "682865243779"
+	newBase := func() string { return filepath.Join(t.TempDir(), "claude-"+strconv.Itoa(uid)) }
+	link := func(target, at string) {
+		t.Helper()
+		if err := os.Symlink(target, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	base := newBase()
+	want := mkdirs(t, base, "s/"+id+"/scratchpad")
+	if got := scratchpadDir(base, uid, sid); got != want {
+		t.Errorf("short: %q, want %q", got, want)
+	}
+	if got := scratchpadDir(base, uid+1, sid); got != "" {
+		t.Errorf("other owner: %q", got)
+	}
+
+	base = newBase()
+	want = mkdirs(t, base, "slug/"+sid+"/scratchpad", "s/"+id+"/scratchpad")
+	if got := scratchpadDir(base, uid, sid); got != want {
+		t.Errorf("both: %q, want long %q", got, want)
+	}
+
+	base = newBase()
+	mkdirs(t, base, "s/818571057489/scratchpad")
+	if got := scratchpadDir(base, uid, sid); got != "" {
+		t.Errorf("other session: %q", got)
+	}
+
+	base = newBase()
+	mkdirs(t, base, "s/"+id)
+	link(mkdirs(t, t.TempDir(), "real"), filepath.Join(base, "s", id, "scratchpad"))
+	if got := scratchpadDir(base, uid, sid); got != "" {
+		t.Errorf("link pad: %q", got)
+	}
+
+	base = newBase()
+	mkdirs(t, base, "s")
+	realID := t.TempDir()
+	mkdirs(t, realID, "scratchpad")
+	link(realID, filepath.Join(base, "s", id))
+	if got := scratchpadDir(base, uid, sid); got != "" {
+		t.Errorf("link id: %q", got)
+	}
+
+	base = newBase()
+	mkdirs(t, base, ".")
+	real := t.TempDir()
+	mkdirs(t, real, id+"/scratchpad")
+	link(real, filepath.Join(base, "s"))
+	if got := scratchpadDir(base, uid, sid); got != "" {
+		t.Errorf("link s: %q", got)
+	}
+}
+
 // countCalls counts the tools/call requests srv receives.
 func countCalls(srv *mcp.Server) *atomic.Int32 {
 	var n atomic.Int32
@@ -252,6 +325,28 @@ func TestScratchpadCacheRechecked(t *testing.T) {
 	}
 	if got := h.Deps.scratchpad(); got != "" {
 		t.Fatalf("scratchpad after swap: %q", got)
+	}
+}
+
+// The short-layout twin of TestScratchpadCacheRechecked: a kept short pad
+// swapped for a link drops out of localRoots.
+func TestScratchpadCacheRecheckedShort(t *testing.T) {
+	h := newHarness(t, nil)
+	tmp := realDir(t, t.TempDir())
+	h.Deps.Cfg.ClaudeTmpDir = tmp
+	h.Deps.Session = func() string { return "sess-1491-a" }
+	sp := mkdirs(t, filepath.Join(tmp, "claude-"+strconv.Itoa(os.Getuid())), "s/682865243779/scratchpad")
+	if !slices.Contains(h.Deps.localRoots(), sp) {
+		t.Fatalf("short pad not a root: %q", h.Deps.localRoots())
+	}
+	if err := os.RemoveAll(sp); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(realDir(t, t.TempDir()), sp); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.Deps.localRoots(); slices.Contains(got, sp) {
+		t.Fatalf("after swap: %q", got)
 	}
 }
 

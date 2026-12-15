@@ -1,7 +1,10 @@
 package mcpserver
 
 import (
+	"crypto/sha256"
+	"encoding/binary"
 	"errors"
+	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -24,7 +27,8 @@ func (d *Deps) rootDir() string {
 }
 
 // localRoots is allowed roots 1, 2 and 4 in that order (spec §4): the
-// worktree, the repo's other worktrees, and the session scratchpad when found.
+// worktree, the repo's other worktrees, and the session scratchpad when found
+// (long or short layout, spec 7a §1).
 func (d *Deps) localRoots() []string {
 	var out []string
 	first := d.rootDir()
@@ -74,10 +78,11 @@ func (d *Deps) scratchpad() string {
 	return dir
 }
 
-// scratchpadDir finds <base>/<slug>/<sessionID>/scratchpad (spec §4 root 4,
-// src/entries/server.ts:159-200). base is the claude-<uid> dir. Every step is
-// lstat'ed: a real dir, not a link, owned by uid. It returns "" when none is
-// found or the session id could name another dir.
+// scratchpadDir finds <base>/<slug>/<sessionID>/scratchpad (spec §4 root 4),
+// else Claude Code's short <base>/s/<shortScratchpadID>/scratchpad (spec 7a
+// §1, U:src/entries/server.ts:182-211). base is the claude-<uid> dir. Every
+// step is lstat'ed: a real dir, not a link, owned by uid. It returns "" when
+// none is found or the session id could name another dir.
 func scratchpadDir(base string, uid int, sessionID string) string {
 	if sessionID == "" || sessionID == "." || sessionID == ".." || strings.Contains(sessionID, "/") {
 		return ""
@@ -94,7 +99,21 @@ func scratchpadDir(base string, uid int, sessionID string) string {
 			return sp
 		}
 	}
+	short := filepath.Join(base, "s")
+	id := filepath.Join(short, shortScratchpadID(sessionID))
+	sp := filepath.Join(id, "scratchpad")
+	if ownedDir(short, uid) && ownedDir(id, uid) && ownedDir(sp, uid) {
+		return sp
+	}
 	return ""
+}
+
+// shortScratchpadID is the 12-digit dir name Claude Code gives a session in
+// the short layout: the first 8 bytes of SHA-256 of the lowercased id, big
+// endian, mod 10^12 (U:src/entries/server.ts:209-211).
+func shortScratchpadID(sessionID string) string {
+	sum := sha256.Sum256([]byte(strings.ToLower(sessionID)))
+	return fmt.Sprintf("%012d", binary.BigEndian.Uint64(sum[:8])%1_000_000_000_000)
 }
 
 // ownedDir reports whether p, lstat'ed, is a real dir (not a link) owned by uid.
