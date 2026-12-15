@@ -14,7 +14,7 @@ About 15 s with a warm cache, a few minutes the first time. Output goes to `~/.c
 
 `subagent_probe.py` is the per-subagent part (also runnable alone, it writes `subagent_probe.json`).
 
-`python3 -I tools/audit/compact_audit.py [--since YYYY-MM-DD]`: Bash compaction M1-M3 and the keep/raise/remove verdict (bash-compact spec §5).
+`python3 -I tools/audit/compact_audit.py [--since YYYY-MM-DD]`: Bash compaction M1-M3 and the keep/raise/remove verdict (bash-compact spec §5), in two blocks, main session and subagents (`subagents/agent-*.jsonl`), with the subagent keep/roll-back verdict (subagent-compact spec §6).
 
 ## Sample-size gate
 
