@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -121,7 +122,7 @@ var hitLine = regexp.MustCompile(`^docs #\d: alpha`)
 
 func TestSearchHits(t *testing.T) {
 	h := searchHarness(t)
-	h.index("docs", chunks(7, "alpha")...)
+	h.index("docs", padded(chunks(7, "alpha")...)...)
 	out, isErr := h.call("ctx_search", `{"queries":["alpha"]}`)
 	lines := strings.Split(out, "\n")
 	if isErr || len(lines) != 7 || lines[0] != `Query "alpha":` || lines[6] != `More: ctx_search({queries:["alpha"], scope:"worktree", offset:5})` {
@@ -140,7 +141,7 @@ func TestSearchHits(t *testing.T) {
 
 func TestSearchMoreGrouped(t *testing.T) {
 	h := searchHarness(t)
-	h.index("docs", chunks(7, "alpha beta")...)
+	h.index("docs", padded(chunks(7, "alpha beta")...)...)
 	out, _ := h.call("ctx_search", `{"queries":["alpha","beta"]}`)
 	if !strings.HasSuffix(out, "\nMore: ctx_search({queries:[\"alpha\",\"beta\"], scope:\"worktree\", offset:5})") || strings.Count(out, "More:") != 1 {
 		t.Fatalf("%s", out)
@@ -152,8 +153,9 @@ var searchMoreLine = regexp.MustCompile(`^More: ctx_search\(\{queries:(\[.*\]), 
 func TestSearchCapCut(t *testing.T) {
 	h := searchHarness(t)
 	words := []string{"alpha", "bravo", "charlie", "delta", "echo", "foxtrot"}
-	body := strings.Join(words, " ") + " " + strings.Repeat("x", 750)
-	h.index("docs", chunks(7, body)...)
+	for _, w := range words { // one source per word, so no hit is "Same as above"
+		h.index("docs-"+w, padded(chunks(7, w+" "+strings.Repeat("x", 750))...)...)
+	}
 	out, _ := h.call("ctx_search", `{"queries":["alpha","bravo","charlie","delta","echo","foxtrot"]}`)
 	if len(out) > outputCap {
 		t.Fatalf("reply %d B", len(out))
@@ -165,7 +167,7 @@ func TestSearchCapCut(t *testing.T) {
 		switch {
 		case strings.HasPrefix(l, "Query "):
 			q, _ = strconv.Unquote(strings.TrimSuffix(strings.TrimPrefix(l, "Query "), ":"))
-		case strings.HasPrefix(l, "docs #"):
+		case strings.HasPrefix(l, "docs-"):
 			shown[q]++
 		case strings.HasPrefix(l, "More: "):
 			m := searchMoreLine.FindStringSubmatch(l)
@@ -283,7 +285,7 @@ func TestSearchCollisionNote(t *testing.T) {
 func TestSearchLongLabel(t *testing.T) {
 	h := searchHarness(t)
 	long := "label-" + strings.Repeat("x", 294)
-	h.index(long, chunks(7, "alpha")...)
+	h.index(long, padded(chunks(7, "alpha")...)...)
 	out, _ := h.call("ctx_search", fmt.Sprintf(`{"queries":["alpha"],"source":%q}`, long))
 	lines := strings.Split(out, "\n")
 	prefix := "s1 [label (300 B): " + long[:32] + "…] #"
@@ -365,9 +367,167 @@ func TestSearchStrict2b(t *testing.T) {
 // v2 names a hit by source and ord, so two chunks with one title never fold.
 func TestSearchSameTitleChunks(t *testing.T) {
 	h := searchHarness(t)
-	h.index("docs", store.Chunk{Title: "Output", Content: "alpha one"}, store.Chunk{Title: "Output", Content: "alpha two"})
+	h.index("docs", padded(store.Chunk{Title: "Output", Content: "alpha one"}, store.Chunk{Title: "Output", Content: "alpha two"})...)
 	out, _ := h.call("ctx_search", `{"queries":["alpha"]}`)
 	if !strings.Contains(out, "\ndocs #0: alpha one") || !strings.Contains(out, "\ndocs #1: alpha two") {
 		t.Fatalf("%s", out)
 	}
+}
+
+// hitLines groups the hit lines of label by the query block they are in.
+func hitLines(out, label string) map[string][]string {
+	res := map[string][]string{}
+	q := ""
+	for _, l := range strings.Split(out, "\n") {
+		switch {
+		case strings.HasPrefix(l, "Query "):
+			q, _ = strconv.Unquote(strings.TrimSuffix(strings.TrimPrefix(l, "Query "), ":"))
+		case strings.HasPrefix(l, label+" #"):
+			res[q] = append(res[q], l)
+		}
+	}
+	return res
+}
+
+// padded returns cs plus one chunk of filler that matches no query word, so the
+// source is big enough for the small-source cap not to bite.
+func padded(cs ...store.Chunk) []store.Chunk {
+	return append(cs, store.Chunk{Title: "pad", Content: strings.Repeat("filler ", 3000)})
+}
+
+func TestLeanHits(t *testing.T) {
+	both := func(n int) []store.Chunk {
+		var cs []store.Chunk
+		for i := range n {
+			cs = append(cs, store.Chunk{Title: fmt.Sprintf("b%d", i), Content: fmt.Sprintf("alpha beta both %d", i)})
+		}
+		return cs
+	}
+	only := func(n int) []store.Chunk {
+		var cs []store.Chunk
+		for i := range n {
+			cs = append(cs, store.Chunk{Title: fmt.Sprintf("o%d", i), Content: fmt.Sprintf("alpha only %d", i)})
+		}
+		return cs
+	}
+	for _, c := range []struct {
+		name  string
+		cs    []store.Chunk
+		query string
+		want  int
+	}{
+		{"top full, 4th not", append(both(3), only(3)...), "alpha beta", 3},
+		{"five full", both(6), "alpha beta", 5},
+		{"top not full", only(6), "alpha gamma", 5},
+	} {
+		h := searchHarness(t)
+		h.index("docs", padded(c.cs...)...)
+		out, _ := h.call("ctx_search", `{"queries":["`+c.query+`"]}`)
+		if got := len(hitLines(out, "docs")[c.query]); got != c.want {
+			t.Errorf("%s: %d hit lines, want %d\n%s", c.name, got, c.want, out)
+		}
+		if c.want < 5 && !strings.Contains(out, "offset:"+strconv.Itoa(c.want)+"}") {
+			t.Errorf("%s: no More: from %d\n%s", c.name, c.want, out)
+		}
+	}
+}
+
+func TestSameAsAbove(t *testing.T) {
+	h := searchHarness(t)
+	h.index("docs", padded(store.Chunk{Title: "a", Content: "alpha beta one"}, store.Chunk{Title: "b", Content: "alpha beta two"})...)
+	h.index("other", padded(store.Chunk{Title: "c", Content: "alpha beta three"})...)
+	out, _ := h.call("ctx_search", `{"queries":["alpha beta","beta alpha"]}`)
+	i := strings.Index(out, `Query "beta alpha":`)
+	if i < 0 {
+		t.Fatal(out)
+	}
+	second := out[i:]
+	if strings.Contains(second, "docs #") || strings.Contains(second, "other #") {
+		t.Errorf("second block repeats a hit:\n%s", second)
+	}
+	same := regexp.MustCompile(`(?m)^Same as above: (.*)$`).FindStringSubmatch(second)
+	if same == nil || strings.Count(second, "Same as above:") != 1 {
+		t.Fatalf("no single Same as above line:\n%s", second)
+	}
+	parts := strings.Split(same[1], "; ")
+	sort.Strings(parts)
+	if strings.Join(parts, "; ") != "docs (chunk 0,1); other (chunk 0)" && strings.Join(parts, "; ") != "docs (chunk 1,0); other (chunk 0)" {
+		t.Errorf("Same as above groups: %q", same[1])
+	}
+}
+
+// A hit that the small-source cap left out of query 1 still shows in query 2.
+func TestSameAsAboveSkippedEarlier(t *testing.T) {
+	h := searchHarness(t)
+	x := strings.Repeat("x", 280)
+	h.index("docs",
+		store.Chunk{Title: "a", Content: "alpha beta " + x},
+		store.Chunk{Title: "b", Content: "alpha gamma " + x},
+		store.Chunk{Title: "pad", Content: strings.Repeat("pad ", 100)})
+	out, _ := h.call("ctx_search", `{"queries":["alpha","gamma"]}`)
+	got := hitLines(out, "docs")
+	if len(got["alpha"]) != 1 || !strings.HasPrefix(got["alpha"][0], "docs #0:") {
+		t.Fatalf("alpha block:\n%s", out)
+	}
+	if len(got["gamma"]) != 1 || !strings.HasPrefix(got["gamma"][0], "docs #1:") || strings.Contains(out, "Same as above") {
+		t.Fatalf("gamma block must show chunk 1 in full:\n%s", out)
+	}
+}
+
+func TestSmallSourceCap(t *testing.T) {
+	h := searchHarness(t)
+	pad := func(w string, i int) string { return fmt.Sprintf("%s %d %s", w, i, strings.Repeat("y", 80)) }
+	h.index("docs",
+		store.Chunk{Title: "c0", Content: pad("alpha", 0)}, store.Chunk{Title: "c1", Content: pad("alpha", 1)},
+		store.Chunk{Title: "c2", Content: pad("beta", 2)}, store.Chunk{Title: "c3", Content: pad("beta", 3)})
+	out, _ := h.call("ctx_search", `{"queries":["alpha","beta"]}`)
+	got := hitLines(out, "docs")
+	if len(got["alpha"]) != 1 || len(got["beta"]) != 1 || !strings.HasPrefix(got["alpha"][0], "docs #0:") || !strings.HasPrefix(got["beta"][0], "docs #2:") {
+		t.Fatalf("one hit per query:\n%s", out)
+	}
+	if !strings.HasSuffix(out, `More: ctx_search({queries:["alpha","beta"], scope:"worktree", offset:1})`) {
+		t.Fatalf("hits left out stay behind one More: line:\n%s", out)
+	}
+}
+
+// A source smaller than one hit line still shows its first hit in each query.
+func TestSmallSourceCapEdges(t *testing.T) {
+	h := searchHarness(t)
+	h.index("documentation-source", store.Chunk{Title: "a", Content: "alpha 0"}, store.Chunk{Title: "b", Content: "alpha 1 beta"}, store.Chunk{Title: "c", Content: "beta 2"})
+	out, _ := h.call("ctx_search", `{"queries":["alpha","beta"]}`)
+	got := hitLines(out, "documentation-source")
+	if len(got["alpha"]) != 1 || len(got["beta"]) != 1 {
+		t.Fatalf("first hit of each query:\n%s", out)
+	}
+}
+
+// The Same as above: line counts against outputCap like a hit line, and the
+// More: reserve holds (known diff ranking:same-above-budget).
+func TestSameAboveBudget(t *testing.T) {
+	h := searchHarness(t)
+	fence := func(word string, n int) string {
+		return "```\n" + word + " " + strings.Repeat("x", n-len(word)-12) + "\n```"
+	}
+	label := func(w string, i int) string { return fmt.Sprintf("%s-%d-%s", w, i, strings.Repeat("l", 240)) }
+	for i := range 5 {
+		h.index(label("alpha", i), store.Chunk{Title: "a", Content: fence("alpha", 2040)})
+	}
+	for i := range 2 {
+		h.index(label("gamma", i), store.Chunk{Title: "g", Content: fence("gamma", 1600+i*400)})
+	}
+	out, isErr := h.call("ctx_search", `{"queries":["alpha","gamma","alpha"]}`)
+	if isErr || len(out) > outputCap {
+		t.Fatalf("isError=%v, %d B > %d", isErr, len(out), outputCap)
+	}
+	lines := strings.Split(out, "\n")
+	for _, l := range lines {
+		if strings.HasPrefix(l, "Same as above: ") && (strings.Count(l, "(chunk") != 5 || !strings.HasSuffix(l, ")")) {
+			t.Errorf("Same as above line cut: %q", l)
+		}
+	}
+	last := lines[len(lines)-1]
+	if strings.HasPrefix(last, "More: ") && !searchMoreLine.MatchString(last) {
+		t.Errorf("More: line not intact: %q", last)
+	}
+	t.Logf("%d B, %d lines", len(out), len(lines))
 }

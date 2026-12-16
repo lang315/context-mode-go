@@ -6,12 +6,10 @@ listed here. Each one has an ID and the golden case IDs it touches. The Go
 tests skip or normalize exactly these cases and fail if a listed difference
 goes away (so this list cannot go stale silently).
 
-Case ID forms: `chunks:<path>`, `terms:<path>`, `sanitize:<query>`,
-`search:qNN`, `snippet:qNN#i@max` (store); `html:<path>` (fetch).
-`tools.json` (TS `ctx_search` at the MCP level) is deleted, with the
-`gen.mjs` phase that wrote it, and store case `search:q30` (`contentType`) is
-no longer compared: upstream surface spec §4 replaced that tool's surface, and
-`v2-search.json` (v2.2.7) covers it.
+Case ID forms: `chunks:<path>`, `terms:<path>` (store); `html:<path>` (fetch).
+The TS search, snippet and sanitize goldens and `tools.json` are deleted, with
+the `gen.mjs` phases that wrote them: v2.2.7 ranking, snippets and replies are
+covered by `v2-search.json` and `v2-ranking.json`.
 
 ## Bugs (parity bugs, not by design)
 
@@ -21,6 +19,17 @@ and this list together.
 
 | ID | Cases | Test | Description |
 |---|---|---|---|
+
+## By design: PR 6b (ranking spec §6)
+
+`TestGoldenChunks` compares these cases with every expected title set to `""`
+(`titleEmpty` in `golden_test.go`) and fails if the TS golden already has empty
+titles. The inline TS pins in `chunk_text_test.go` and `chunk_json_test.go` use
+`checkPlain` the same way.
+
+| ID | Cases | TS | cmgo |
+|---|---|---|---|
+| `chunks:title-empty` | `chunks:logs/long.log`, `chunks:logs/sections.log`, `chunks:logs/short.log` (plain text), and the plain-text fallback of invalid JSON | A text chunk is titled by its first line, `Output`, `Section N` or `Lines a-b` | `ChunkPlainText` and `ChunkSpans` give every chunk the title `""`, as v2's text chunks have. Titles are never shown; this changes ranking only. |
 
 ## By design: Turndown vs html-to-markdown v2 (spec §5.2)
 

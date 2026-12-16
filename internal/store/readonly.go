@@ -35,7 +35,7 @@ func OpenReadOnly(path string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	return &Store{db: db, fuzzyVals: map[string]string{}}, nil
+	return &Store{db: db}, nil
 }
 
 // UserVersion is the schema version: the number of migrations applied.

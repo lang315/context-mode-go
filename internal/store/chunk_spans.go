@@ -3,8 +3,6 @@ package store
 import (
 	"strings"
 	"unicode/utf8"
-
-	"github.com/lang315/context-mode-go/internal/hookio"
 )
 
 // OutputChunkBytes is the chunk size of ctx_execute and ctx_batch output. A
@@ -15,20 +13,10 @@ const OutputChunkBytes = 1024
 // ChunkSpans splits text at line ends into pieces of at most maxBytes whose
 // concatenation is text, so a preview built from them never repeats lines
 // (upstream surface spec §2.2). A longer line is cut at UTF-8 boundaries. The
-// title is the piece's first non-blank line, trimmed and cut to
-// chunkTitleMaxChars, else "Output". An empty text gives nil.
+// title is empty, as v2's text chunks are (PR 6b spec §6). An empty text gives nil.
 func ChunkSpans(text string, maxBytes int) []Chunk {
 	var out []Chunk
-	add := func(piece string) {
-		title := "Output"
-		for line := range strings.Lines(piece) {
-			if t := hookio.JSTrim(line); t != "" {
-				title = u16prefix(t, chunkTitleMaxChars)
-				break
-			}
-		}
-		out = append(out, Chunk{Title: title, Content: piece})
-	}
+	add := func(piece string) { out = append(out, Chunk{Content: piece}) }
 	start, end := 0, 0 // the current piece is text[start:end]
 	for line := range strings.Lines(text) {
 		if end-start+len(line) <= maxBytes {

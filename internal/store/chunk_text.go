@@ -28,6 +28,14 @@ var blankLineSplit = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCo
 // linesPerChunk lines with a 2-line overlap. Chunks are always prose.
 // Port of indexPlainText + #chunkPlainText (ST:1019-1040, ST:1911-1976).
 func ChunkPlainText(text string, linesPerChunk int) []Chunk {
+	out := chunkPlainText(text, linesPerChunk)
+	for i := range out { // v2's text chunks have no title (PR 6b spec §6)
+		out[i].Title = ""
+	}
+	return out
+}
+
+func chunkPlainText(text string, linesPerChunk int) []Chunk {
 	if hookio.JSTrim(text) == "" {
 		return nil
 	}
