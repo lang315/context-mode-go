@@ -505,7 +505,7 @@ def main():
     sess_by_id = {t["session"]: t for t in main_s + sub_s}
     J["q2_read_events"] = {}
     P("| events | n | bytes_avoided claimed | matched to transcript | Read executed at/after event time | Read of that path at any time | bytes of the at/after group |\n|---|---:|---:|---:|---:|---:|---:|")
-    for nm, pick in (("before %s (TS-era, imported)" % ERA_CMGO[:10], lambda c_: c_ < ERA_CMGO.replace("T", " ")), ("cmgo era (cmgo-hook wrote them)", lambda c_: c_ >= ERA_CMGO.replace("T", " "))):
+    for nm, pick in (("before %s (TS-era, imported)" % ERA_CMGO[:10], lambda c_: c_ < ERA_CMGO.replace("T", " ")), ("cmgo era (cmgo-hook wrote them)", lambda c_: c_ >= ERA_CMGO.replace("T", " ")))[0 if PRE else 1:]:
         ev = [e for e in db["read_events"] if pick(e[1])]
         n_found = n_exec = by_exec = n_any = 0
         for sid, created, path, avoided in ev:
@@ -585,7 +585,7 @@ def main():
             P("| (none) | | |")
         if lo == ERA_CMGO:
             cmgo_grp = grp
-    P("\nConfounds: ctx_* use correlates with long, research-heavy sessions; project, task type and session length are not controlled; in the first period only the TS plugin's ctx_* tools and hooks existed, in the second only cmgo's (the TS plugin's hooks stopped after the install); sessions are not randomised. A difference here is at most \"consistent with\", never evidence of cause.\n")
+    P("\nConfounds: ctx_* use correlates with long, research-heavy sessions; project, task type and session length are not controlled; " + ("in the first period only the TS plugin's ctx_* tools and hooks existed, in the second only cmgo's (the TS plugin's hooks stopped after the install); " if PRE else "") + "sessions are not randomised. A difference here is at most \"consistent with\", never evidence of cause.\n")
 
     # ---------------- Q4
     P("## Q4. Cost side\n")
