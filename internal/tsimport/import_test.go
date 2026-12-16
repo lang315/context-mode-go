@@ -250,7 +250,7 @@ func TestRunDryRunWritesNothing(t *testing.T) {
 
 	// With an existing cmgo.db, the counts see its rows and the file is untouched.
 	st := openStore(t, o.DBPath)
-	if _, err := st.Index(config.NormalizeProject("/Proj/A"), "fresh", []store.Chunk{{Title: "Mine", Content: "cmgo text"}}); err != nil {
+	if _, err := st.Index(store.Key{Project: config.NormalizeProject("/Proj/A"), Worktree: config.NormalizeProject("/Proj/A")}, "fresh", []store.Chunk{{Title: "Mine", Content: "cmgo text"}}); err != nil {
 		t.Fatal(err)
 	}
 	st.Close()

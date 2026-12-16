@@ -7,15 +7,16 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// purgeSpec is ctx_purge in 2a: session or project; source arrives in 2b
-// (upstream surface spec §2.5).
+// purgeSpec is ctx_purge: one session, one source or the project
+// (upstream surface spec §2.5, §3.2).
 var purgeSpec = toolSpec{
 	Name: "ctx_purge",
-	Desc: "Example: `ctx_purge({project:true,confirm:true})`. Required: confirm, and one of session or project.\n" +
-		"Deletes stored data: one session, or everything stored for this project. This cannot be undone. Use it only when the user asks to forget or reset data. Requires confirm: true.",
+	Desc: "Example: `ctx_purge({project:true,confirm:true})`. Required: confirm, and one of session, source or project.\n" +
+		"Deletes stored data: one session, one indexed source, or everything stored for this project. This cannot be undone. Use it only when the user asks to forget or reset data. Requires confirm: true.",
 	Fields: []field{
 		{Name: "confirm", Kind: kindBool},
 		{Name: "session", Kind: kindString},
+		{Name: "source", Kind: kindString},
 		{Name: "project", Kind: kindBool},
 	},
 }
@@ -45,26 +46,42 @@ func purgeTool(d *Deps, raw []byte) *mcp.CallToolResult {
 		return reply(line, true)
 	}
 	session, hasSession := a["session"].(string)
+	source, hasSource := a["source"].(string)
 	project, _ := a["project"].(bool)
+	scopes := 0
+	for _, on := range []bool{hasSession, hasSource, project} {
+		if on {
+			scopes++
+		}
+	}
 	switch {
-	case !hasSession && !project:
-		return reply("ctx_purge: pick one scope — session or project.", true)
-	case hasSession && project:
-		return reply("ctx_purge: pick only one scope — session or project.", true)
+	case scopes == 0:
+		return reply("ctx_purge: pick one scope — session, source, or project.", true)
+	case scopes > 1:
+		return reply("ctx_purge: pick only one scope — session, source, or project.", true)
 	}
 	if confirm, _ := a["confirm"].(bool); !confirm {
 		return reply("Purge cancelled. Pass confirm: true to proceed.", false)
 	}
 	scope := "project"
 	var rows int64
-	if hasSession {
+	switch {
+	case hasSession:
 		scope = "session"
 		n, err := d.Store.PurgeSession(session, d.Cfg.ProjectKey)
 		if err != nil {
 			return reply("Purge error: "+err.Error(), true)
 		}
 		rows = n
-	} else {
+	case hasSource:
+		// The label the source names, exactly or by handle, in every worktree (U:tools/purge.ts:52-57).
+		scope = "source"
+		n, err := d.Store.PurgeSource(d.Cfg.ProjectKey, source)
+		if err != nil {
+			return reply("Purge error: "+err.Error(), true)
+		}
+		rows = n
+	default:
 		sources, sessions, stats, err := d.Store.PurgeProject(d.Cfg.ProjectKey)
 		if err != nil {
 			return reply("Purge error: "+err.Error(), true)

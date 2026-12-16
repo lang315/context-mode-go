@@ -8,9 +8,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/lang315/context-mode-go/internal/config"
+	"github.com/lang315/context-mode-go/internal/doctor"
 	"github.com/lang315/context-mode-go/internal/install"
+	"github.com/lang315/context-mode-go/internal/store"
 )
 
 // installCmd runs `cmgo install` or `cmgo uninstall` (spec §5). A usage
@@ -89,7 +92,55 @@ func runInstall(name, binary, hookBinary string, disableTS, dryRun bool, stdout,
 	if _, err := os.Stat(o.HookBinary); err != nil && !dryRun {
 		return fmt.Errorf("hook binary missing: %w (build cmd/cmgo-hook next to cmgo)", err)
 	}
-	return install.Install(o)
+	if err := install.Install(o); err != nil || dryRun {
+		return err
+	}
+	return remapKeys(stdout)
+}
+
+// remapKeys moves rows keyed by an older version's project key to the key
+// config.Resolve now gives (upstream surface spec §3.4), after a backup taken
+// only when there is something to move. Rows an old serve writes later are
+// remapped by the next install. With no DB yet there is nothing to move.
+func remapKeys(stdout io.Writer) error {
+	cfg, err := config.Load(os.Getenv, os.Getwd)
+	if err != nil {
+		return err
+	}
+	if _, err := os.Stat(cfg.DBPath); err != nil {
+		return nil
+	}
+	st, err := store.Open(cfg.DBPath)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	keys, err := st.ProjectKeys()
+	if err != nil {
+		return err
+	}
+	m, missing := doctor.PlanRemap(keys)
+	if len(m) == 0 {
+		return nil
+	}
+	bak := cfg.DBPath + ".bak-c13-" + time.Now().UTC().Format("20060102T150405Z")
+	if err := st.Backup(bak); err != nil {
+		return fmt.Errorf("back up %s before the key remap: %w", cfg.DBPath, err)
+	}
+	fmt.Fprintf(stdout, "cmgo: backed up %s to %s\n", cfg.DBPath, bak)
+	rep, err := st.RemapProjects(m)
+	if err != nil {
+		return fmt.Errorf("remap project keys (backup kept at %s): %w", bak, err)
+	}
+	line := fmt.Sprintf("cmgo: remapped %d project key(s)", rep.Keys)
+	if rep.Dropped > 0 {
+		line += fmt.Sprintf("; %d older duplicate source(s) deleted", rep.Dropped)
+	}
+	if missing > 0 {
+		line += fmt.Sprintf("; %d key(s) left as they are (path gone)", missing)
+	}
+	_, err = fmt.Fprintln(stdout, line)
+	return err
 }
 
 // claudeConfigDir is $CLAUDE_CONFIG_DIR ("~" expanded), else ~/.claude.

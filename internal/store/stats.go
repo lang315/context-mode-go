@@ -60,6 +60,20 @@ ON CONFLICT(project) DO UPDATE SET calls = calls + 1, bytes_returned = bytes_ret
 const newestSession = `SELECT session_id FROM session_meta WHERE cc_pid = ?2 AND project = ?3
 ORDER BY linked_at DESC, rowid DESC LIMIT 1`
 
+// CurrentSession is the session most recently linked to ccPID in project
+// (newestSession), or "" when ccPID is 0 or there is none.
+func (s *Store) CurrentSession(ccPID int, project string) (string, error) {
+	if ccPID == 0 {
+		return "", nil
+	}
+	var sid string
+	err := s.db.QueryRow(newestSession, nil, ccPID, project).Scan(&sid)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return sid, err
+}
+
 // linkedNow is the linked_at value of a link made now. Both link paths use it:
 // newestSession orders sessions by it, so they must write the same format.
 const linkedNow = `strftime('%Y-%m-%d %H:%M:%f', 'now')`

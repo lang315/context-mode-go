@@ -134,7 +134,7 @@ func statsFixture(t *testing.T) *Store {
 	for _, src := range []struct{ project, label, content string }{
 		{"/p", "one", "héllo"}, {"/p", "two", "abc"}, {"/q", "three", "zzzzzzzzzz"},
 	} {
-		if _, err := s.Index(src.project, src.label, []Chunk{{Title: "T", Content: src.content}}); err != nil {
+		if _, err := s.Index(tk(src.project), src.label, []Chunk{{Title: "T", Content: src.content}}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -448,7 +448,7 @@ func TestStatsRawIncludesBashCompact(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.IndexBashOutput("/p", "bash:t1", before.SessionID, ChunkPlainText("alpha\nomega\n", 20), 2000, 15000); err != nil {
+	if _, err := s.IndexBashOutput(Key{Project: "/p", Worktree: "/p", Session: before.SessionID}, "bash:t1", "alpha\nomega\n", ChunkPlainText("alpha\nomega\n", 20), 2000, 15000); err != nil {
 		t.Fatal(err)
 	}
 	got, err := s.Stats(q)
@@ -464,29 +464,19 @@ func TestStatsRawIncludesBashCompact(t *testing.T) {
 // collides (upstream surface spec §2.7, Q35).
 func TestMigrationRenamesToolStats(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "cmgo.db")
-	s, err := Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, q := range []string{
+	openAtVersion(t, path, 5,
 		`INSERT INTO tool_stats(server_id, cc_pid, project, tool, calls, bytes_returned, bytes_kept, started_at, window, updated_at, unmeasured_calls) VALUES
 		 ('s1', 1, '/p', 'ctx_execute', 2, 20, 200, '2026-10-22 05:39:40', 'w', '2026-10-22 06:00:00', 1),
 		 ('s1', 1, '/p', 'ctx_execute_file', 3, 30, 300, '2026-10-22 05:39:40', 'w', '2026-10-22 07:00:00', 2),
 		 ('s1', 1, '/p', 'ctx_batch_execute', 4, 40, 400, '2026-10-22 05:39:40', 'w', '2026-10-22 06:00:00', 0),
-		 ('s2', 1, '/p', 'ctx_fetch_and_index', 1, 10, 100, '2026-10-22 05:39:40', '', '2026-10-22 06:00:00', 0)`,
-		"PRAGMA user_version = 5",
-	} {
-		if _, err := s.db.Exec(q); err != nil {
-			t.Fatal(err)
-		}
-	}
-	s.Close()
-	if s, err = Open(path); err != nil {
+		 ('s2', 1, '/p', 'ctx_fetch_and_index', 1, 10, 100, '2026-10-22 05:39:40', '', '2026-10-22 06:00:00', 0)`)
+	s, err := Open(path)
+	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if v, _ := s.SchemaVersion(); v != 6 {
-		t.Fatalf("SchemaVersion = %d, want 6", v)
+	if v, _ := s.SchemaVersion(); v != len(migrations) {
+		t.Fatalf("SchemaVersion = %d, want %d", v, len(migrations))
 	}
 	rows, err := s.db.Query("SELECT server_id, tool, window, calls, bytes_returned, bytes_kept, unmeasured_calls, updated_at FROM tool_stats ORDER BY server_id, tool")
 	if err != nil {
@@ -538,5 +528,23 @@ func TestToolStatsAliasOnRead(t *testing.T) {
 	}
 	if snap.Raw != 15+150+1+2+3+4 {
 		t.Errorf("Raw = %d", snap.Raw)
+	}
+}
+
+func TestCurrentSession(t *testing.T) {
+	s := openTest(t)
+	for _, sid := range []string{"s1", "s2"} {
+		if err := s.SetSessionCC(sid, "/p", 42); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		pid     int
+		project string
+		want    string
+	}{{42, "/p", "s2"}, {0, "/p", ""}, {42, "/q", ""}, {7, "/p", ""}} {
+		if got, err := s.CurrentSession(c.pid, c.project); err != nil || got != c.want {
+			t.Errorf("CurrentSession(%d, %q) = %q, %v; want %q", c.pid, c.project, got, err, c.want)
+		}
 	}
 }

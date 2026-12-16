@@ -64,6 +64,35 @@ func (s *Store) PurgeProject(project string) (sources, sessions, stats int64, er
 	return sources, sessions, stats, tx.Commit()
 }
 
+// PurgeSource deletes the sources of project with the label given resolves
+// to (exact label, then handle; no suffix: a delete names one label), in
+// every worktree, with their chunks, in one transaction. The count is chunks
+// rows plus sources rows (upstream surface plan decision 8); no match is 0.
+func (s *Store) PurgeSource(project, given string) (int64, error) {
+	p, err := s.ResolveSource(Key{Project: project}, "project", given, false)
+	if err != nil || p.ID == 0 {
+		return 0, err
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	ids := "SELECT id FROM sources WHERE project = ? AND label = ?"
+	chunks, err := execCount(tx, "DELETE FROM chunks WHERE source_id IN ("+ids+")", project, p.Label)
+	if err != nil {
+		return 0, err
+	}
+	if _, err := tx.Exec("DELETE FROM chunks_trigram WHERE source_id IN ("+ids+")", project, p.Label); err != nil {
+		return 0, err
+	}
+	sources, err := execCount(tx, "DELETE FROM sources WHERE project = ? AND label = ?", project, p.Label)
+	if err != nil {
+		return 0, err
+	}
+	return chunks + sources, tx.Commit()
+}
+
 // execCount runs a statement and returns its RowsAffected.
 func execCount(tx *sql.Tx, query string, args ...any) (int64, error) {
 	res, err := tx.Exec(query, args...)

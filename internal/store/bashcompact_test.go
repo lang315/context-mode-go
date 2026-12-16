@@ -15,10 +15,10 @@ func TestIndexBashOutputSkipsVocabularyAndCountsTheCall(t *testing.T) {
 	}
 	before := vocab()
 	chunks := ChunkPlainText("alpha\nzebramarker 42\nomega\n", 20)
-	if err := s.IndexBashOutput("/p", "bash:t1", "s1", chunks, 2000, 15000); err != nil {
+	if _, err := s.IndexBashOutput(Key{Project: "/p", Worktree: "/p", Session: "s1"}, "bash:t1", "raw", chunks, 2000, 15000); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.IndexBashOutput("/p", "bash:t2", "s1", chunks, 1000, 25000); err != nil {
+	if _, err := s.IndexBashOutput(Key{Project: "/p", Worktree: "/p", Session: "s1"}, "bash:t2", "raw", chunks, 1000, 25000); err != nil {
 		t.Fatal(err)
 	}
 	if got := vocab(); got != before {
@@ -45,11 +45,11 @@ func TestCleanupDropsBashSourcesAfter48h(t *testing.T) {
 	now := time.Now()
 	chunks := ChunkPlainText("x\n", 20)
 	for _, l := range []string{"bash:old", "bash:new"} {
-		if err := s.IndexBashOutput("/p", l, "s1", chunks, 1, 1); err != nil {
+		if _, err := s.IndexBashOutput(Key{Project: "/p", Worktree: "/p", Session: "s1"}, l, "raw", chunks, 1, 1); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := s.Index("/p", "doc:x", chunks); err != nil {
+	if _, err := s.Index(tk("/p"), "doc:x", chunks); err != nil {
 		t.Fatal(err)
 	}
 	for label, age := range map[string]time.Duration{"bash:old": 49 * time.Hour, "bash:new": 47 * time.Hour, "doc:x": 72 * time.Hour} {
@@ -79,5 +79,43 @@ func TestCleanupDropsBashSourcesAfter48h(t *testing.T) {
 	s.db.QueryRow("SELECT count(*) FROM chunks WHERE source_id NOT IN (SELECT id FROM sources)").Scan(&orphans)
 	if orphans != 0 {
 		t.Errorf("%d chunks left without a source", orphans)
+	}
+}
+
+func TestBashRawText(t *testing.T) {
+	s := openTest(t)
+	k := Key{Project: "/p", Worktree: "/p", Session: "s1"}
+	body := func(id int64) (string, bool) {
+		var b string
+		err := s.db.QueryRow("SELECT body FROM source_text WHERE source_id = ?", id).Scan(&b)
+		return b, err == nil
+	}
+	id, err := s.IndexBashOutput(k, "bash:t1", "a\nb\n", []Chunk{{Content: "a b"}}, 10, 20)
+	if err != nil || id <= 0 {
+		t.Fatalf("id %d, %v", id, err)
+	}
+	if b, ok := body(id); !ok || b != "a\nb\n" {
+		t.Fatalf("source_text %q %v", b, ok)
+	}
+	// Retention cleanup drops the raw text with its source.
+	if _, err := s.db.Exec("UPDATE sources SET indexed_at = datetime('now', '-49 hours') WHERE id = ?", id); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.CleanupIfDue(time.Now(), 30*24*time.Hour, 0); err != nil || n != 1 {
+		t.Fatalf("cleanup %d, %v", n, err)
+	}
+	if _, ok := body(id); ok {
+		t.Fatal("source_text kept after cleanup")
+	}
+	// So does PurgeProject.
+	id, err = s.IndexBashOutput(k, "bash:t2", "c\n", []Chunk{{Content: "c"}}, 1, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := s.PurgeProject("/p"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := body(id); ok {
+		t.Fatal("source_text kept after PurgeProject")
 	}
 }

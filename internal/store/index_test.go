@@ -23,7 +23,7 @@ func TestIndexReplaceAndScope(t *testing.T) {
 		{Title: "Intro", Content: "connection pooling basics"},
 		{Title: "Code", Content: "```go\nfunc Dial() {}\n```", HasCode: true},
 	}
-	res, err := s.Index("p1", "docs", chunks)
+	res, err := s.Index(tk("p1"), "docs", chunks)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,12 +32,12 @@ func TestIndexReplaceAndScope(t *testing.T) {
 	if !reflect.DeepEqual(res, want) {
 		t.Fatalf("Index = %+v, want %+v", res, want)
 	}
-	if _, err := s.Index("p2", "docs", chunks[:1]); err != nil {
+	if _, err := s.Index(tk("p2"), "docs", chunks[:1]); err != nil {
 		t.Fatal(err)
 	}
 
 	// Re-index same (project, label): old chunks are gone, new id.
-	res2, err := s.Index("p1", "docs", []Chunk{{Title: "New", Content: "replacement text"}})
+	res2, err := s.Index(tk("p1"), "docs", []Chunk{{Title: "New", Content: "replacement text"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func TestIndexReplaceAndScope(t *testing.T) {
 	}
 
 	// Empty chunk list still records the source (0/0).
-	if r, err := s.Index("p1", "empty", nil); err != nil || r.TotalChunks != 0 {
+	if r, err := s.Index(tk("p1"), "empty", nil); err != nil || r.TotalChunks != 0 {
 		t.Fatalf("empty index: %+v %v", r, err)
 	}
 	if src, _ := s.SourceByLabel("p1", "empty"); src == nil || src.ChunkCount != 0 {
@@ -80,7 +80,7 @@ func TestIndexReplaceAndScope(t *testing.T) {
 func TestIndexVocabularyAndFuzzyCacheReset(t *testing.T) {
 	s := openTest(t)
 	s.fuzzyKeys, s.fuzzyVals = []string{"x"}, map[string]string{"x": ""}
-	if _, err := s.Index("p", "a", []Chunk{{Title: "t", Content: "Kubernetes the deployment"}}); err != nil {
+	if _, err := s.Index(tk("p"), "a", []Chunk{{Title: "t", Content: "Kubernetes the deployment"}}); err != nil {
 		t.Fatal(err)
 	}
 	var words []string
@@ -99,7 +99,7 @@ func TestIndexVocabularyAndFuzzyCacheReset(t *testing.T) {
 	}
 	// No new words: cache kept.
 	s.fuzzyKeys, s.fuzzyVals = []string{"x"}, map[string]string{"x": ""}
-	s.Index("p", "b", []Chunk{{Title: "t", Content: "deployment"}})
+	s.Index(tk("p"), "b", []Chunk{{Title: "t", Content: "deployment"}})
 	if len(s.fuzzyVals) != 1 {
 		t.Fatal("fuzzy cache cleared without new words")
 	}
@@ -127,10 +127,10 @@ func TestConcurrentStoresSameFile(t *testing.T) {
 			defer wg.Done()
 			for i := range 50 {
 				label := fmt.Sprintf("w%d-%d", w, i)
-				if _, err := st.Index("p", label, ChunkMarkdown("# "+label+"\nbody text "+label, ChunkMaxBytes)); err != nil {
+				if _, err := st.Index(tk("p"), label, ChunkMarkdown("# "+label+"\nbody text "+label, ChunkMaxBytes)); err != nil {
 					errs <- err
 				}
-				if _, err := st.Index("p", "shared", []Chunk{{Title: "s", Content: fmt.Sprintf("shared %d %d", w, i)}}); err != nil {
+				if _, err := st.Index(tk("p"), "shared", []Chunk{{Title: "s", Content: fmt.Sprintf("shared %d %d", w, i)}}); err != nil {
 					errs <- err
 				}
 			}
@@ -157,7 +157,7 @@ func TestConcurrentStoresSameFile(t *testing.T) {
 
 func TestSourceChunks(t *testing.T) {
 	s := openTest(t)
-	res, err := s.Index("p", "src", []Chunk{{Title: "a", Content: "one"}, {Title: "b", Content: "two"}, {Title: "c", Content: "three"}})
+	res, err := s.Index(tk("p"), "src", []Chunk{{Title: "a", Content: "one"}, {Title: "b", Content: "two"}, {Title: "c", Content: "three"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,7 +175,7 @@ func TestSourceChunks(t *testing.T) {
 
 func TestRankChunks(t *testing.T) {
 	s := openTest(t)
-	res, err := s.Index("p", "src", []Chunk{{Content: "alpha beta"}, {Content: "gamma"}, {Content: "alpha alpha alpha"}})
+	res, err := s.Index(tk("p"), "src", []Chunk{{Content: "alpha beta"}, {Content: "gamma"}, {Content: "alpha alpha alpha"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -197,7 +197,7 @@ func TestRankChunks(t *testing.T) {
 
 func TestRankChunksAnyWord(t *testing.T) {
 	s := openTest(t)
-	res, _ := s.Index("p", "src", []Chunk{{Content: "needle here"}, {Content: "other text"}})
+	res, _ := s.Index(tk("p"), "src", []Chunk{{Content: "needle here"}, {Content: "other text"}})
 	cs, _ := s.SourceChunks(res.SourceID)
 	scores, err := s.RankChunks(res.SourceID, "needle missingword")
 	if err != nil || scores[cs[0].ID] <= 0 {
@@ -207,15 +207,15 @@ func TestRankChunksAnyWord(t *testing.T) {
 
 func TestIndexSerial(t *testing.T) {
 	s := openTest(t)
-	if r, err := s.IndexSerial("p", "ctx_batch:", []Chunk{{Content: "x"}}); err != nil || r.Label != "ctx_batch:1" {
+	if r, err := s.IndexSerial(tk("p"), "ctx_batch:", []Chunk{{Content: "x"}}); err != nil || r.Label != "ctx_batch:1" {
 		t.Fatalf("empty: %+v, %v", r, err)
 	}
 	for _, l := range []struct{ p, label string }{{"p", "ctx_batch:7"}, {"q", "ctx_batch:9"}, {"p", "ctx_batch:x"}} {
-		if _, err := s.Index(l.p, l.label, []Chunk{{Content: "x"}}); err != nil {
+		if _, err := s.Index(tk(l.p), l.label, []Chunk{{Content: "x"}}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if r, err := s.IndexSerial("p", "ctx_batch:", []Chunk{{Content: "x"}}); err != nil || r.Label != "ctx_batch:8" {
+	if r, err := s.IndexSerial(tk("p"), "ctx_batch:", []Chunk{{Content: "x"}}); err != nil || r.Label != "ctx_batch:8" {
 		t.Fatalf("got %+v, %v", r, err)
 	}
 }
@@ -240,7 +240,7 @@ func TestIndexSerialConcurrent(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			results[g], errs[g] = stores[g%2].IndexSerial("p", "ctx_batch:", []Chunk{{Content: fmt.Sprintf("goroutine %d", g)}})
+			results[g], errs[g] = stores[g%2].IndexSerial(tk("p"), "ctx_batch:", []Chunk{{Content: fmt.Sprintf("goroutine %d", g)}})
 		}()
 	}
 	wg.Wait()
@@ -257,5 +257,44 @@ func TestIndexSerialConcurrent(t *testing.T) {
 		if err != nil || len(cs) != 1 || cs[0].Content != fmt.Sprintf("goroutine %d", g) {
 			t.Errorf("goroutine %d (%s): chunks %+v, %v", g, r.Label, cs, err)
 		}
+	}
+}
+
+func TestIndexPerWorktree(t *testing.T) {
+	s := openTest(t)
+	a, b := Key{Project: "/p", Worktree: "/p/a"}, Key{Project: "/p", Worktree: "/p/b"}
+	ra, err := s.Index(a, "ctx_execute:ls", []Chunk{{Content: "one"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rb, err := s.Index(b, "ctx_execute:ls", []Chunk{{Content: "two"}})
+	if err != nil || rb.SourceID == ra.SourceID {
+		t.Fatalf("second worktree: %+v, %v", rb, err)
+	}
+	if _, err := s.Index(a, "ctx_execute:ls", []Chunk{{Content: "three"}}); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := s.db.QueryRow("SELECT count(*) FROM sources WHERE label = 'ctx_execute:ls'").Scan(&n); err != nil || n != 2 {
+		t.Fatalf("rows %d, %v", n, err)
+	}
+	var wt string
+	if err := s.db.QueryRow("SELECT worktree FROM sources WHERE id = ?", rb.SourceID).Scan(&wt); err != nil || wt != "/p/b" {
+		t.Fatalf("/p/b row: %q, %v", wt, err)
+	}
+	if cs, _ := s.SourceChunks(rb.SourceID); len(cs) != 1 || cs[0].Content != "two" {
+		t.Fatalf("/p/b chunks %+v", cs)
+	}
+}
+
+func TestIndexWritesKey(t *testing.T) {
+	s := openTest(t)
+	r, err := s.Index(Key{Project: "/p", Worktree: "/p/w", Session: "s1"}, "x", []Chunk{{Content: "x"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wt, sid string
+	if err := s.db.QueryRow("SELECT worktree, session_id FROM sources WHERE id = ?", r.SourceID).Scan(&wt, &sid); err != nil || wt != "/p/w" || sid != "s1" {
+		t.Fatalf("%q %q %v", wt, sid, err)
 	}
 }

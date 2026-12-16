@@ -135,6 +135,30 @@ ON CONFLICT (server_id, tool, window) DO UPDATE SET
   bytes_kept = bytes_kept + excluded.bytes_kept, unmeasured_calls = unmeasured_calls + excluded.unmeasured_calls,
   updated_at = max(updated_at, excluded.updated_at);
 DELETE FROM tool_stats WHERE tool IN ('ctx_batch_execute', 'ctx_fetch_and_index', 'ctx_execute_file');`,
+	// Sources get AUTOINCREMENT ids (a handle never names a later source),
+	// worktree and session columns, and a raw text table for Bash output
+	// (upstream surface spec §3.3, §3.5).
+	`CREATE TABLE sources_new (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project TEXT NOT NULL,
+  worktree TEXT NOT NULL DEFAULT '',
+  session_id TEXT NOT NULL DEFAULT '',
+  label TEXT NOT NULL,
+  chunk_count INTEGER NOT NULL,
+  code_chunk_count INTEGER NOT NULL,
+  indexed_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE (project, worktree, label)
+);
+INSERT INTO sources_new (id, project, worktree, session_id, label, chunk_count, code_chunk_count, indexed_at)
+  SELECT id, project, project, '', label, chunk_count, code_chunk_count, indexed_at FROM sources;
+DROP TABLE sources;
+ALTER TABLE sources_new RENAME TO sources;
+CREATE INDEX sources_label ON sources(project, label, id);
+CREATE TABLE source_text (source_id INTEGER PRIMARY KEY, body TEXT NOT NULL);
+-- Any delete path, old binaries included, drops the raw text with its source.
+CREATE TRIGGER sources_text_ad AFTER DELETE ON sources BEGIN
+  DELETE FROM source_text WHERE source_id = old.id;
+END;`,
 }
 
 // defaultBusyTimeout is how long a statement or the WAL switch waits for

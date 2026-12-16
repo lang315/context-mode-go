@@ -43,6 +43,7 @@ func newHarness(t *testing.T, now func() time.Time) *harness {
 		DBPath:     filepath.Join(root, "data", "cmgo.db"),
 		ProjectDir: project,
 		ProjectKey: config.NormalizeProject(project),
+		Worktree:   config.NormalizeProject(project),
 		Home:       home,
 		ClaudeDir:  filepath.Join(home, ".claude"),
 	}

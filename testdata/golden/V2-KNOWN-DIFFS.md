@@ -8,6 +8,12 @@ only the differences listed here. `TestGoldenV2` in
 applies each rewrite to v2's text before comparing, fails if a row no longer
 applies, and fails if any unlisted case differs.
 
+`v2-search.json` is the same generator's search set (`ctx_search`,
+`ctx_purge` and the Bash handle line). `TestGoldenV2Search` in
+`internal/mcpserver/golden_v2_search_test.go` replays it the same way and holds
+its rows in `v2SearchKnown`. It seeds each setup source as v2 stores it: the
+text without its final newline, in session `gen`, chunked by `ChunkSpans`.
+
 The goldens cover only replies that depend on neither ranking nor chunking.
 Ranking-dependent bodies (the execute preview, batch sections, search hits)
 are unit-tested against cmgo's engine until PR 6.
@@ -16,3 +22,5 @@ are unit-tested against cmgo's engine until PR 6.
 |---|---|---|---|
 | batch-label | `b-footer` | `source:"ctx_batch:1:1"` becomes `source:"ctx_batch:1"` | Spec §7: a batch source is labelled `ctx_batch:<serial>`. cmgo has no turn counter, so it drops v2's `<turn>:` part. |
 | batch-exit-chunks | `b-exit` | Not compared; `TestBatchReplies` ("exit line") pins `exit 4\n## a\na` | v2 indexes both command outputs as one chunk, so its section also shows the second block's `$ exit 4` marker. cmgo chunks each block on its own (`ChunkSpans`), so the hit is the first block only. A chunking difference (spec §4), compared again when PR 6 ports v2's chunker. |
+| unknown-no-sources | `q-unknown-empty` | v2's third line `ctx_index stores one: ctx_index({content:"...", source:"nope"}).` is cut before comparing | Spec §3.1: with no stored source, cmgo's reply ends at `Source "nope" is not a stored source in scope "worktree".` until PR 3 ports the `ctx_index` hint. |
+| handle-escape | none (hook output) | Note only: `h-line` compares `compact.HandleLine` and matches | cmgo's posttooluse Bash compaction prints the handle line and then ` Verbatim: re-run the command with "# cmgo:full" at the end.` v2 has no verbatim re-run marker. |

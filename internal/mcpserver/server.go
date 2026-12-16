@@ -22,6 +22,30 @@ type Deps struct {
 	Now    func() time.Time // injectable clock; defaults to time.Now
 	Stats  *StatsRecorder   // nil records no tool_stats
 	Binary string           // cmgo's path for ctx_doctor and ctx_upgrade; "" = this executable
+	// Session is the current Claude session id; nil asks the store for the
+	// session linked to Stats.CCPID (upstream surface plan decision 4).
+	Session func() string
+}
+
+// session is the current session id, "" when unknown.
+func (d *Deps) session() string {
+	if d.Session != nil {
+		return d.Session()
+	}
+	ccPID := 0
+	if d.Stats != nil {
+		ccPID = d.Stats.CCPID
+	}
+	sid, err := d.Store.CurrentSession(ccPID, d.Cfg.ProjectKey)
+	if err != nil {
+		return ""
+	}
+	return sid
+}
+
+// key is where this server's new sources belong.
+func (d *Deps) key() store.Key {
+	return store.Key{Project: d.Cfg.ProjectKey, Worktree: d.Cfg.Worktree, Session: d.session()}
 }
 
 // New builds the MCP server with all nine tools registered.

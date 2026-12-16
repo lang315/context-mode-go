@@ -47,7 +47,7 @@ func newFetchSite(t *testing.T) *fetchSite {
 
 func searchSource(t *testing.T, h *harness, q, label string) []store.SearchResult {
 	t.Helper()
-	res, err := h.Deps.Store.SearchWithFallback(q, store.SearchOpts{Project: h.Deps.Cfg.ProjectKey, Source: label, SourceExact: true, Limit: 3, Mode: "relevance"})
+	res, err := h.Deps.Store.SearchWithFallback(q, store.SearchOpts{Project: h.Deps.Cfg.ProjectKey, Source: label, SourceExact: true, Limit: 3})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +63,7 @@ func TestIndexURL(t *testing.T) {
 	h := newHarness(t, nil)
 	u := site.URL + "/page"
 	text, isErr := h.call("ctx_index", indexCall(u))
-	if isErr || text != "Indexed 1 source(s), 1 chunk(s) from "+u+"." {
+	if isErr || text != "Indexed 1 source(s), 1 chunk(s) from s1. Label: "+u {
 		t.Fatalf("isError=%v text %q", isErr, text)
 	}
 	res := searchSource(t, h, "zebrafish", u)
@@ -81,11 +81,30 @@ func TestIndexURLSource(t *testing.T) {
 	site := newFetchSite(t)
 	h := newHarness(t, nil)
 	u := site.URL + "/page"
-	if text, _ := h.call("ctx_index", indexCall(u, "source", "docs")); text != "Indexed 1 source(s), 1 chunk(s) from docs." {
+	if text, _ := h.call("ctx_index", indexCall(u, "source", "docs")); text != "Indexed 1 source(s), 1 chunk(s) from s1. Label: docs" {
 		t.Fatalf("text %q", text)
 	}
-	if text, _ := h.call("ctx_index", indexCall(u, "source", "")); text != "Indexed 1 source(s), 1 chunk(s) from "+u+"." {
+	if text, _ := h.call("ctx_index", indexCall(u, "source", "")); text != "Indexed 1 source(s), 1 chunk(s) from s2. Label: "+u {
 		t.Fatalf("empty source: %q", text)
+	}
+}
+
+func TestIndexReplyHandle(t *testing.T) {
+	site := newFetchSite(t)
+	h := newHarness(t, nil)
+	u := site.URL + "/page"
+	if text, isErr := h.call("ctx_index", indexCall(u)); isErr || text != "Indexed 1 source(s), 1 chunk(s) from s1. Label: "+u {
+		t.Fatalf("isError=%v text %q", isErr, text)
+	}
+}
+
+func TestIndexReplyLongLabel(t *testing.T) {
+	site := newFetchSite(t)
+	h := newHarness(t, nil)
+	long := "label-" + strings.Repeat("x", 294)
+	want := "Indexed 1 source(s), 1 chunk(s) from s1. Its label (300 B): " + long[:32] + "…; ctx_search({queries:[], source:\"s1\"}) reads it whole."
+	if text, isErr := h.call("ctx_index", indexCall(site.URL+"/page", "source", long)); isErr || text != want {
+		t.Fatalf("isError=%v text %q", isErr, text)
 	}
 }
 

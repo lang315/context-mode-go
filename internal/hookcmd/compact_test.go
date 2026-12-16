@@ -73,7 +73,7 @@ func TestHookPostToolUseBashCompact(t *testing.T) {
 	if got.HookSpecificOutput.HookEventName != "PostToolUse" || u.Stderr != "" || !u.Interrupted || u.IsImage {
 		t.Fatalf("shape: %+v", got)
 	}
-	for _, want := range []string{"line 0000 ", "line 0499 ", "error: boom", `indexed as "bash:tu1"`} {
+	for _, want := range []string{"line 0000 ", "line 0499 ", "error: boom", `source:"s1"`} {
 		if !strings.Contains(u.Stdout, want) {
 			t.Errorf("stdout lacks %q:\n%s", want, u.Stdout)
 		}
@@ -87,7 +87,7 @@ func TestHookPostToolUseBashCompact(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	hits, err := st.SearchWithFallback("zebra", store.SearchOpts{Project: config.NormalizeProject(env["CLAUDE_PROJECT_DIR"]), Source: "bash:tu1", SourceExact: true})
+	hits, err := st.SearchWithFallback("zebra", store.SearchOpts{Project: config.Resolve(env["CLAUDE_PROJECT_DIR"]).Key, Source: "bash:tu1", SourceExact: true})
 	if err != nil || len(hits) == 0 || !strings.Contains(hits[0].Content, "zebra-marker-77") {
 		t.Fatalf("search = %+v, %v", hits, err)
 	}
@@ -96,7 +96,9 @@ func TestHookPostToolUseBashCompact(t *testing.T) {
 		Scan(&calls, &ret, &kept); err != nil {
 		t.Fatal(err)
 	}
-	if calls != 1 || ret != int64(len(u.Stdout)) || kept != min(int64(len(stdout)-len(u.Stdout)), 30000) {
+	// The stats count the text with the longest handle (s + 10 digits), not "s1".
+	worst := int64(len(u.Stdout) - len("s1") + len("szzzzzzzzzz"))
+	if calls != 1 || ret != worst || kept != min(int64(len(stdout))-worst, 30000) {
 		t.Errorf("tool_stats = %d %d %d", calls, ret, kept)
 	}
 	if s := hookErrors(env); s != "" {
@@ -142,6 +144,60 @@ func TestHookPostToolUseBashCompactSkips(t *testing.T) {
 				t.Errorf("errors logged: %s", s)
 			}
 		})
+	}
+}
+
+// bashInput is a posttooluse Bash payload whose tool_input also carries a description.
+func bashInput(cmd, description, stdout string) string {
+	desc := ""
+	if description != "" {
+		desc = `,"description":` + string(hookio.QuoteString(description))
+	}
+	return `{"session_id":"s1","tool_use_id":"tu1","tool_name":"Bash","tool_input":{"command":` + string(hookio.QuoteString(cmd)) + desc +
+		`},"tool_response":{"stdout":` + string(hookio.QuoteString(stdout)) + `,"stderr":"","interrupted":false,"isImage":false}}`
+}
+
+func TestCompactBashHandle(t *testing.T) {
+	var b strings.Builder
+	for i := 0; b.Len() < 20480; i++ {
+		fmt.Fprintf(&b, "file-%05d.txt\n", i)
+	}
+	stdout := b.String()[:20480]
+	for _, c := range []struct{ cmd, desc, intent string }{
+		{"ls -la /tmp", "list files", "list files"},
+		{"ls -la /tmp\necho done", "  ", "ls -la /tmp"},
+	} {
+		env := compactEnv(t)
+		var got compactOut
+		if out := callHook(t, env, "posttooluse", bashInput(c.cmd, c.desc, stdout)); json.Unmarshal([]byte(out), &got) != nil {
+			t.Fatalf("%q", out)
+		}
+		want := `ctx_search({queries:["` + c.intent + `"], source:"s1"}) (20480 B); queries:[""] is in order. Verbatim: re-run the command with "# cmgo:full" at the end.`
+		if u := got.HookSpecificOutput.UpdatedToolOutput.Stdout; !strings.HasSuffix(u, "\n\n"+want) {
+			t.Errorf("%q: stdout ends %q", c.desc, u[max(0, len(u)-300):])
+		}
+		var body string
+		if err := metaDB(t, env).QueryRow("SELECT body FROM source_text WHERE source_id = 1").Scan(&body); err != nil || body != stdout {
+			t.Errorf("source_text: %d B, %v", len(body), err)
+		}
+	}
+}
+
+// A store that cannot be written: the hook prints nothing, so the model keeps
+// the original output, and logs the error.
+func TestCompactBashIndexFails(t *testing.T) {
+	env := compactEnv(t)
+	callHook(t, env, "posttooluse", `{"session_id":"s1","tool_name":"Read","tool_input":{"file_path":"/p/a.go"}}`) // creates the DB
+	db := filepath.Join(env["CMGO_DIR"], "cmgo.db")
+	if err := os.Chmod(db, 0o444); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(db, 0o644) })
+	if out := callHook(t, env, "posttooluse", bashInput("ls -la", "list files", bigStdout())); out != "" {
+		t.Errorf("printed %q with a read-only DB", out)
+	}
+	if hookErrors(env) == "" {
+		t.Error("no error logged")
 	}
 }
 

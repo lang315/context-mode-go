@@ -1,237 +1,353 @@
 package mcpserver
 
 import (
+	"context"
+	"database/sql"
 	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
-	"unicode/utf8"
 
 	"github.com/lang315/context-mode-go/internal/store"
 )
 
-const throttle1 = "\n\n> Throttle: call #1/8 in this window. 2 call(s) before soft cap. Prefer ctx_search(queries: [...]) array form for multi-query workloads — it counts as a single call."
-
 // index stores chunks under label in the harness project.
-func (h *harness) index(label string, chunks ...store.Chunk) {
+func (h *harness) index(label string, chunks ...store.Chunk) int64 {
 	h.t.Helper()
-	if _, err := h.Deps.Store.Index(h.Deps.Cfg.ProjectKey, label, chunks); err != nil {
+	r, err := h.Deps.Store.Index(h.Deps.key(), label, chunks)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return r.SourceID
+}
+
+// events inserts session events for project (the harness project when "").
+func (h *harness) events(sessionID, project string, evs ...store.Event) {
+	h.t.Helper()
+	if project == "" {
+		project = h.Deps.Cfg.ProjectKey
+	}
+	if _, err := h.Deps.Store.InsertEvents(sessionID, project, "PostToolUse", evs); err != nil {
 		h.t.Fatal(err)
 	}
 }
 
-// fakeClock returns a clock func and a setter for flood-guard tests.
-func fakeClock() (func() time.Time, func(time.Duration)) {
-	now := time.Date(2026, 10, 20, 12, 0, 0, 0, time.UTC)
-	return func() time.Time { return now }, func(d time.Duration) { now = now.Add(d) }
+// exec runs one statement on the harness DB from a second connection.
+func (h *harness) exec(query string, args ...any) {
+	h.t.Helper()
+	db, err := sql.Open("sqlite3", (&url.URL{Scheme: "file", Path: h.Deps.Cfg.DBPath}).String()+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.ExecContext(context.Background(), query, args...); err != nil {
+		h.t.Fatal(err)
+	}
 }
 
-func TestSearchEmptyKnowledgeBase(t *testing.T) {
+// searchHarness is a harness whose current session is s1.
+func searchHarness(t *testing.T) *harness {
 	h := newHarness(t, nil)
-	out, isErr := h.call("ctx_search", `{"queries": ["anything"]}`)
-	if !isErr || out != emptyKBMessage || !strings.HasPrefix(out, "Knowledge base is empty — no content has been indexed yet.\n\n") {
-		t.Fatalf("got isErr=%v %q", isErr, out)
-	}
-	// Timeline mode skips the guard (S:2599).
-	out, isErr = h.call("ctx_search", `{"queries": ["anything"], "sort": "timeline"}`)
-	if isErr || out != "## anything\nNo results found."+throttle1 {
-		t.Fatalf("timeline on empty KB: isErr=%v %q", isErr, out)
-	}
+	h.Deps.Session = func() string { return "s1" }
+	return h
 }
 
-func TestSearchMissingQuery(t *testing.T) {
-	h := newHarness(t, nil)
-	h.index("notes", store.Chunk{Title: "Alpha", Content: "gizmo text"})
-	for args, want := range map[string]string{
-		`{}`:              searchMissing,
-		`{"queries": []}`: "Error: provide query or queries.",
-		`{"query": ""}`:   searchLegacy,
-	} {
-		if out, isErr := h.call("ctx_search", args); !isErr || out != want {
-			t.Fatalf("%s: got isErr=%v %q", args, isErr, out)
-		}
+// chunks returns n chunks with distinct titles whose content is body + " <i>".
+func chunks(n int, body string) []store.Chunk {
+	out := make([]store.Chunk, n)
+	for i := range out {
+		out[i] = store.Chunk{Title: fmt.Sprintf("c%d", i), Content: fmt.Sprintf("%s %d", body, i)}
 	}
-	// Error calls do not consume the flood budget: the next search is call #1.
-	if out, _ := h.call("ctx_search", `{"queries": ["gizmo"]}`); !strings.HasSuffix(out, throttle1) {
-		t.Fatalf("budget consumed by error calls:\n%s", out)
-	}
-}
-
-func TestSearchOutputFormat(t *testing.T) {
-	h := newHarness(t, nil)
-	h.index("notes", store.Chunk{Title: "Alpha", Content: "gizmo text"})
-	out, isErr := h.call("ctx_search", `{"queries": ["gizmo", "qqqqqqqq"]}`)
-	if isErr {
-		t.Fatalf("unexpected error: %s", out)
-	}
-	re := regexp.MustCompile(`\A## gizmo\n\n--- \[current-session \| \d{4}-\d\d-\d\d \d\d:\d\d \| notes\] ---\n### Alpha\n\ngizmo text` +
-		`\n\n---\n\n## qqqqqqqq\nNo results found.` + regexp.QuoteMeta(throttle1) + `\z`)
-	if !re.MatchString(out) {
-		t.Fatalf("output:\n%s", out)
-	}
-	stamp := regexp.MustCompile(`\d{4}-\d\d-\d\d \d\d:\d\d`).FindString(out)
-	if at, err := time.Parse("2006-01-02 15:04", stamp); err != nil || time.Since(at) > 5*time.Minute || time.Since(at) < -time.Minute {
-		t.Fatalf("timestamp %q is not the UTC index time", stamp)
-	}
-}
-
-const (
-	searchMissing = `ctx_search: queries: missing. Correct call: ctx_search({queries:["auth middleware"]})`
-	searchLegacy  = `ctx_search: queries: Invalid input: expected array, received undefined; Unknown field "query". Fix: use "queries". Correct call: ctx_search({queries:["auth middleware"]})`
-)
-
-// The legacy `query` field is refused by the strict schema (golden t18, KNOWN-DIFFS
-// search:strict-schema) and does not count against the flood guard.
-func TestSearchIgnoresLegacyQueryParam(t *testing.T) {
-	h := newHarness(t, nil)
-	h.index("notes", store.Chunk{Title: "Alpha", Content: "gizmo text"})
-	out, isErr := h.call("ctx_search", `{"query": "gizmo"}`)
-	if !isErr || out != searchLegacy {
-		t.Fatalf("legacy query should be rejected, got isError=%v:\n%s", isErr, out)
-	}
-	if out, _ := h.call("ctx_search", `{"queries": ["gizmo"]}`); !strings.Contains(out, "call #1/8") {
-		t.Fatalf("rejected legacy call must not be counted:\n%s", out)
-	}
-}
-
-func TestSearchLimitCapping(t *testing.T) {
-	h := newHarness(t, nil)
-	for i := range 5 {
-		h.index(fmt.Sprintf("doc-%d", i), store.Chunk{Title: fmt.Sprintf("Doc %d", i), Content: fmt.Sprintf("widget number %d", i)})
-	}
-	out, _ := h.call("ctx_search", `{"queries": ["widget"], "limit": 5}`)
-	if n := strings.Count(out, "--- [current-session"); n != 2 {
-		t.Fatalf("limit 5 should be capped to 2 results, got %d:\n%s", n, out)
-	}
-	out, _ = h.call("ctx_search", `{"queries": ["widget"], "limit": 1}`)
-	if n := strings.Count(out, "--- [current-session"); n != 1 {
-		t.Fatalf("limit 1: got %d results", n)
-	}
-	if out, isErr := h.call("ctx_search", `{"queries": ["widget"], "limit": "lots"}`); !isErr || !strings.HasPrefix(out, "ctx_search: limit: Invalid input: expected number, received string.") {
-		t.Fatalf("bad limit: isErr=%v %q", isErr, out)
-	}
-}
-
-func TestSearchFloodGuard(t *testing.T) {
-	now, advance := fakeClock()
-	h := newHarness(t, now)
-	for i := range 3 {
-		h.index(fmt.Sprintf("doc-%d", i), store.Chunk{Title: fmt.Sprintf("Doc %d", i), Content: fmt.Sprintf("widget number %d", i)})
-	}
-	results := func(out string) int { return strings.Count(out, "--- [current-session") }
-
-	for call := 1; call <= 2; call++ {
-		out, _ := h.call("ctx_search", `{"queries": ["widget"]}`)
-		want := fmt.Sprintf("\n\n> Throttle: call #%d/8 in this window. %d call(s) before soft cap.", call, 3-call)
-		if results(out) != 2 || !strings.Contains(out, want) {
-			t.Fatalf("call %d:\n%s", call, out)
-		}
-	}
-	// Call 3 warns but still returns 2 per query; call 4 is soft-capped to 1.
-	out, _ := h.call("ctx_search", `{"queries": ["widget"]}`)
-	if results(out) != 2 || !strings.HasSuffix(out, "\n\n⚠ search call #3/8 in this window. Results limited to 2/query. 5 call(s) remaining before block. "+
-		`Batch queries: ctx_search(queries: ["q1","q2","q3"]) or use ctx_batch_execute.`) {
-		t.Fatalf("call 3:\n%s", out)
-	}
-	for call := 4; call <= 8; call++ {
-		out, isErr := h.call("ctx_search", `{"queries": ["widget"]}`)
-		want := fmt.Sprintf("⚠ search call #%d/8 in this window. Results limited to 1/query. %d call(s) remaining before block.", call, 8-call)
-		if isErr || results(out) != 1 || !strings.Contains(out, want) {
-			t.Fatalf("call %d (isErr=%v):\n%s", call, isErr, out)
-		}
-	}
-	advance(12400 * time.Millisecond)
-	out, isErr := h.call("ctx_search", `{"queries": ["widget"]}`)
-	if !isErr || out != "BLOCKED: 9 search calls in 12s. You're flooding context. STOP making individual search calls. Use ctx_batch_execute(commands, queries) for your next research step." {
-		t.Fatalf("call 9: isErr=%v %q", isErr, out)
-	}
-	// Still inside the window at exactly +60s from its start.
-	advance(60*time.Second - 12400*time.Millisecond)
-	if out, isErr := h.call("ctx_search", `{"queries": ["widget"]}`); !isErr || !strings.HasPrefix(out, "BLOCKED: 10 search calls in 60s.") {
-		t.Fatalf("at +60s: %q", out)
-	}
-	advance(time.Second)
-	out, isErr = h.call("ctx_search", `{"queries": ["widget"]}`)
-	if isErr || results(out) != 2 || !strings.HasSuffix(out, throttle1) {
-		t.Fatalf("after window reset (isErr=%v):\n%s", isErr, out)
-	}
-}
-
-func TestSearchSourceAndContentTypeFilters(t *testing.T) {
-	h := newHarness(t, nil)
-	h.index("alpha-docs", store.Chunk{Title: "A prose", Content: "shared alpha words"}, store.Chunk{Title: "A code", Content: "```go\nshared()\n```", HasCode: true})
-	h.index("beta-docs", store.Chunk{Title: "B prose", Content: "shared beta words"})
-
-	out, _ := h.call("ctx_search", `{"queries": ["shared"], "source": "lpha"}`)
-	if strings.Contains(out, "beta-docs") || strings.Count(out, "| alpha-docs] ---") != 2 {
-		t.Fatalf("source LIKE filter:\n%s", out)
-	}
-	out, _ = h.call("ctx_search", `{"queries": ["shared"], "contentType": "code"}`)
-	if strings.Count(out, "--- [") != 1 || !strings.Contains(out, "### A code\n") {
-		t.Fatalf("contentType filter:\n%s", out)
-	}
-	if out, isErr := h.call("ctx_search", `{"queries": ["shared"], "contentType": "binary"}`); !isErr || out != `ctx_search: contentType: Invalid option: expected one of "code"|"prose". Correct call: ctx_search({queries:["auth middleware"]})` {
-		t.Fatalf("bad contentType: %q", out)
-	}
-}
-
-func TestSearchTimelineSort(t *testing.T) {
-	h := newHarness(t, nil)
-	// Older source is the weaker match, so relevance and timeline disagree.
-	h.index("older", store.Chunk{Title: "Old", Content: "timeword " + strings.Repeat("padding filler text ", 40)})
-	time.Sleep(1100 * time.Millisecond) // indexed_at has one-second resolution
-	h.index("newer", store.Chunk{Title: "timeword", Content: "timeword timeword"})
-
-	order := func(out string) string {
-		return strings.Join(regexp.MustCompile(`\| (older|newer)\] ---`).FindAllString(out, -1), ",")
-	}
-	if got := order(h.call2("ctx_search", `{"queries": ["timeword"]}`)); got != "| newer] ---,| older] ---" {
-		t.Fatalf("relevance order: %s", got)
-	}
-	if got := order(h.call2("ctx_search", `{"queries": ["timeword"], "sort": "timeline"}`)); got != "| older] ---,| newer] ---" {
-		t.Fatalf("timeline order: %s", got)
-	}
-}
-
-// call2 is call without the error flag.
-func (h *harness) call2(name, args string) string {
-	out, _ := h.call(name, args)
 	return out
 }
 
-func TestSearchOutputCap(t *testing.T) {
-	h := newHarness(t, nil)
-	for i := range 4 {
-		h.index(fmt.Sprintf("big-%d", i), store.Chunk{Title: fmt.Sprintf("Big %d", i), Content: strings.Repeat("capterm lorem ipsum ", 100)})
-	}
-	qs := make([]string, 20)
-	for i := range qs {
-		qs[i] = `"capterm"`
-	}
-	out, isErr := h.call("ctx_search", `{"queries": [`+strings.Join(qs, ",")+`]}`)
-	if isErr {
-		t.Fatalf("unexpected error: %s", out)
-	}
-	// The 16 KB reply cap (upstream surface spec §2.1, S5) cuts before the 40 KB section cap.
-	if len(out) > outputCap || !utf8.ValidString(out) || !strings.HasPrefix(out, "## capterm\n\n--- [current-session") {
-		t.Fatalf("len %d, valid %v, head %q", len(out), utf8.ValidString(out), out[:min(60, len(out))])
-	}
-	if n := strings.Count(out, "## capterm\n\n--- [current-session"); n < 4 || len(out) < outputCap-4096 {
-		t.Fatalf("answered %d sections in %d B", n, len(out))
+func wantReply(t *testing.T, h *harness, args, want string, wantErr bool) {
+	t.Helper()
+	if out, isErr := h.call("ctx_search", args); out != want || isErr != wantErr {
+		t.Errorf("%s: isError=%v\n%s\nwant isError=%v\n%s", args, isErr, out, wantErr, want)
 	}
 }
 
-func TestSearchStrict(t *testing.T) {
-	h := newHarness(t, nil)
-	h.index("notes", store.Chunk{Title: "Alpha", Content: "gizmo text"})
-	for raw, want := range map[string]string{
-		`{"queries":"x"}`:                   `ctx_search: queries: Invalid input: expected array, received string. Correct call: ctx_search({queries:["auth middleware"]})`,
-		`{"queries":["x"],"limit":0}`:       `ctx_search: limit: Too small: expected number to be >0. Correct call: ctx_search({queries:["auth middleware"]})`,
-		`{"queries":["x"],"sort":"newest"}`: `ctx_search: sort: Invalid option: expected one of "relevance"|"timeline". Correct call: ctx_search({queries:["auth middleware"]})`,
-	} {
-		if out, isErr := h.call("ctx_search", raw); !isErr || out != want {
-			t.Errorf("%s: isErr=%v %q", raw, isErr, out)
+func TestSearchArgErrors(t *testing.T) {
+	h := searchHarness(t)
+	h.index("docs", store.Chunk{Title: "A", Content: "alpha beta"})
+	wantReply(t, h, `{"queries":["a"],"sort":"timeline","offset":3}`, `Invalid argument offset. Fix: drop offset; page a timeline with "after".`, true)
+	wantReply(t, h, `{"queries":["a"],"after":5}`, `Invalid argument after. Fix: drop after, or pass sort:"timeline".`, true)
+	for _, args := range []string{`{"queries":["alpha"],"offset":0}`, `{"queries":["alpha"],"sort":"timeline","offset":0}`, `{"queries":["alpha"],"after":0}`} {
+		if out, isErr := h.call("ctx_search", args); isErr || strings.HasPrefix(out, "Invalid argument") {
+			t.Errorf("%s: isError=%v %q", args, isErr, out)
 		}
+	}
+}
+
+func TestSearchZeroHits(t *testing.T) {
+	h := searchHarness(t)
+	h.index("docs", store.Chunk{Title: "A", Content: "alpha beta"})
+	wantReply(t, h, `{"queries":["qqqzzz"]}`, `No hits in scope "worktree" across 1 source(s).`, false)
+	wantReply(t, h, `{"queries":["qqqzzz"],"offset":5}`, `No more hits past offset 5 in scope "worktree" across 1 source(s).`, false)
+	wantReply(t, h, `{"queries":["qqqzzz"],"source":"  "}`, `No hits in scope "worktree" across 1 source(s).`, false)
+	wantReply(t, h, `{"queries":[]}`, `No hits in scope "worktree" across 1 source(s).`, false)
+}
+
+func TestSearchUnknownSource(t *testing.T) {
+	h := searchHarness(t)
+	wantReply(t, h, `{"queries":["alpha"],"source":"nope"}`,
+		"No hits in scope \"worktree\" across 0 source(s).\nSource \"nope\" is not a stored source in scope \"worktree\".", true)
+	for _, l := range []string{"docs", "a", "b", "c", "d", "e"} {
+		h.index(l, store.Chunk{Title: "A", Content: "alpha"})
+	}
+	wantReply(t, h, `{"queries":["alpha"],"source":"nope"}`, "No hits in scope \"worktree\" across 0 source(s).\n"+
+		"Source \"nope\" is not a stored source in scope \"worktree\".\n"+
+		`Stored sources, newest first: "e", "d", "c", "b", "a", .... ctx_search({queries:[], scope:"worktree", sort:"timeline"}) lists them all.`, true)
+}
+
+func TestSearchWiderScope(t *testing.T) {
+	h := searchHarness(t)
+	k := h.Deps.key()
+	k.Session = "s2"
+	if _, err := h.Deps.Store.Index(k, "docs", []store.Chunk{{Title: "A", Content: "alpha beta"}}); err != nil {
+		t.Fatal(err)
+	}
+	wantReply(t, h, `{"queries":["alpha"],"scope":"session","source":"docs"}`, "No hits in scope \"session\" across 0 source(s).\n"+
+		`Source "docs" is stored in scope "worktree": ctx_search({queries:["alpha"], scope:"worktree", source:"docs"}) searches it.`, false)
+}
+
+var hitLine = regexp.MustCompile(`^docs #\d: alpha`)
+
+func TestSearchHits(t *testing.T) {
+	h := searchHarness(t)
+	h.index("docs", chunks(7, "alpha")...)
+	out, isErr := h.call("ctx_search", `{"queries":["alpha"]}`)
+	lines := strings.Split(out, "\n")
+	if isErr || len(lines) != 7 || lines[0] != `Query "alpha":` || lines[6] != `More: ctx_search({queries:["alpha"], scope:"worktree", offset:5})` {
+		t.Fatalf("isError=%v\n%s", isErr, out)
+	}
+	for _, l := range lines[1:6] {
+		if !hitLine.MatchString(l) {
+			t.Errorf("hit line %q", l)
+		}
+	}
+	out, _ = h.call("ctx_search", `{"queries":["alpha"],"offset":5}`)
+	if lines := strings.Split(out, "\n"); len(lines) != 3 || !hitLine.MatchString(lines[1]) || !hitLine.MatchString(lines[2]) {
+		t.Fatalf("offset 5:\n%s", out)
+	}
+}
+
+func TestSearchMoreGrouped(t *testing.T) {
+	h := searchHarness(t)
+	h.index("docs", chunks(7, "alpha beta")...)
+	out, _ := h.call("ctx_search", `{"queries":["alpha","beta"]}`)
+	if !strings.HasSuffix(out, "\nMore: ctx_search({queries:[\"alpha\",\"beta\"], scope:\"worktree\", offset:5})") || strings.Count(out, "More:") != 1 {
+		t.Fatalf("%s", out)
+	}
+}
+
+var searchMoreLine = regexp.MustCompile(`^More: ctx_search\(\{queries:(\[.*\]), scope:"worktree", offset:(\d+)\}\)$`)
+
+func TestSearchCapCut(t *testing.T) {
+	h := searchHarness(t)
+	words := []string{"alpha", "bravo", "charlie", "delta", "echo", "foxtrot"}
+	body := strings.Join(words, " ") + " " + strings.Repeat("x", 750)
+	h.index("docs", chunks(7, body)...)
+	out, _ := h.call("ctx_search", `{"queries":["alpha","bravo","charlie","delta","echo","foxtrot"]}`)
+	if len(out) > outputCap {
+		t.Fatalf("reply %d B", len(out))
+	}
+	shown := map[string]int{} // query -> hit lines
+	paged := map[string]int{} // query -> More offset
+	q := ""
+	for _, l := range strings.Split(out, "\n") {
+		switch {
+		case strings.HasPrefix(l, "Query "):
+			q, _ = strconv.Unquote(strings.TrimSuffix(strings.TrimPrefix(l, "Query "), ":"))
+		case strings.HasPrefix(l, "docs #"):
+			shown[q]++
+		case strings.HasPrefix(l, "More: "):
+			m := searchMoreLine.FindStringSubmatch(l)
+			if m == nil {
+				t.Fatalf("More line %q", l)
+			}
+			pos, _ := strconv.Atoi(m[2])
+			for _, w := range regexp.MustCompile(`"(\w+)"`).FindAllStringSubmatch(m[1], -1) {
+				paged[w[1]] = pos
+			}
+		}
+	}
+	if !strings.HasPrefix(out[strings.LastIndex(out, "\n")+1:], "More: ") || shown["foxtrot"] != 0 {
+		t.Fatalf("no cut:\n%s", out)
+	}
+	for _, w := range words {
+		if p, ok := paged[w]; !ok || p != shown[w] {
+			t.Errorf("%s: %d shown, More offset %d (%v)", w, shown[w], p, ok)
+		}
+	}
+}
+
+func TestSearchCard(t *testing.T) {
+	h := searchHarness(t)
+	h.index("docs", store.Chunk{Title: "A", Content: "alpha beta\n"})
+	wantReply(t, h, `{"queries":[],"source":"docs"}`, "Source s1: label 4 B, 1 chunk(s), 11 B of content.\nLabel:\ndocs", false)
+}
+
+var orderedMore = regexp.MustCompile(`\nMore: ctx_search\(\{queries:\[""\], scope:"worktree", source:"([^"]+)", offset:(\d+)\}\)$`)
+
+// readOrdered follows the ordered-read pages of source and returns their texts joined.
+func readOrdered(t *testing.T, h *harness, source string, total int) string {
+	t.Helper()
+	head := regexp.MustCompile(`^Source "` + regexp.QuoteMeta(source) + `" in order, bytes (\d+)-(\d+) of ` + strconv.Itoa(total) + `:$`)
+	var all strings.Builder
+	offset := 0
+	for range 20 {
+		out, isErr := h.call("ctx_search", fmt.Sprintf(`{"queries":[""],"source":%q,"offset":%d}`, source, offset))
+		if isErr || len(out) > outputCap {
+			t.Fatalf("offset %d: isError=%v, %d B", offset, isErr, len(out))
+		}
+		first, rest, _ := strings.Cut(out, "\n")
+		m := head.FindStringSubmatch(first)
+		if m == nil || m[1] != strconv.Itoa(offset) {
+			t.Fatalf("offset %d head %q", offset, first)
+		}
+		more := orderedMore.FindStringSubmatchIndex(rest)
+		if more == nil {
+			return all.String() + rest
+		}
+		all.WriteString(rest[:more[0]])
+		offset, _ = strconv.Atoi(rest[more[4]:more[5]])
+		if m[2] != strconv.Itoa(offset) {
+			t.Fatalf("head end %s, More offset %d", m[2], offset)
+		}
+	}
+	t.Fatal("more than 20 pages")
+	return ""
+}
+
+func TestOrderedReadPagesJoin(t *testing.T) {
+	h := searchHarness(t)
+	var b strings.Builder
+	for i := range 2000 {
+		fmt.Fprintf(&b, "%05d é alpha brav\n", i) // 20 B
+	}
+	text := b.String()
+	if len(text) != 40000 {
+		t.Fatalf("fixture %d B", len(text))
+	}
+	h.index("big", store.ChunkSpans(text, store.ChunkMaxBytes)...)
+	if got := readOrdered(t, h, "big", 40000); got != text {
+		t.Fatalf("pages join to %d B, want %d", len(got), len(text))
+	}
+	wantReply(t, h, `{"queries":[""],"source":"big","offset":999999}`, `No more text past offset 40000 in source "big" (40000 B).`, false)
+}
+
+func TestOrderedReadBash(t *testing.T) {
+	h := searchHarness(t)
+	var b strings.Builder
+	for i := 0; b.Len() < 30000; i++ {
+		fmt.Fprintf(&b, "row %d   \n\n\n", i) // trailing spaces and blank runs the chunker drops
+	}
+	raw := b.String()
+	if _, err := h.Deps.Store.IndexBashOutput(h.Deps.key(), "bash:t1", raw, store.ChunkPlainText(raw, 20), 1, 1); err != nil {
+		t.Fatal(err)
+	}
+	if got := readOrdered(t, h, "bash:t1", len(raw)); got != raw {
+		t.Fatalf("pages join to %d B, want %d", len(got), len(raw))
+	}
+}
+
+func TestOrderedReadOffsetPastHits(t *testing.T) {
+	h := searchHarness(t)
+	h.index("docs", chunks(2, "alpha")...)
+	wantReply(t, h, `{"queries":["alpha"],"source":"docs","offset":5}`, `No more hits past offset 5 in scope "worktree" across 1 source(s).`, false)
+}
+
+func TestOrderedReadNeedsNoMatch(t *testing.T) {
+	h := searchHarness(t)
+	h.index("docs", chunks(2, "alpha")...)
+	if out, _ := h.call("ctx_search", `{"queries":["alpha"],"source":"docs"}`); !strings.HasPrefix(out, "Query \"alpha\":\ndocs #") {
+		t.Fatalf("%s", out)
+	}
+}
+
+func TestSearchCollisionNote(t *testing.T) {
+	h := searchHarness(t)
+	h.index("s2", store.Chunk{Title: "A", Content: "one\n"})
+	h.index("docs", store.Chunk{Title: "A", Content: "two\n"})
+	want := `Source "s2" in order, bytes 0-4 of 4: Source "s2": used the label s2 (s1); handle s2 is docs, search it with source:"docs".` + "\none\n"
+	wantReply(t, h, `{"queries":[""],"source":"s2"}`, want, false)
+}
+
+func TestSearchLongLabel(t *testing.T) {
+	h := searchHarness(t)
+	long := "label-" + strings.Repeat("x", 294)
+	h.index(long, chunks(7, "alpha")...)
+	out, _ := h.call("ctx_search", fmt.Sprintf(`{"queries":["alpha"],"source":%q}`, long))
+	lines := strings.Split(out, "\n")
+	prefix := "s1 [label (300 B): " + long[:32] + "…] #"
+	if len(lines) != 7 || !strings.HasPrefix(lines[1], prefix) || lines[6] != `More: ctx_search({queries:["alpha"], scope:"worktree", source:"s1", offset:5})` {
+		t.Fatalf("%s", out)
+	}
+}
+
+func TestSearchTimeline(t *testing.T) {
+	h := searchHarness(t)
+	h.events("s1", "", store.Event{Type: "t", Category: "x", Priority: 2, Data: "one"}, store.Event{Type: "t", Category: "x", Priority: 2, Data: "two"})
+	h.events("s1", "", store.Event{Type: "t", Category: "decision", Priority: 2, Data: "keep\nmore"})
+	h.exec("DELETE FROM session_events WHERE id < 3")
+	h.exec("UPDATE session_events SET created_at = '2026-12-04 10:00:00' WHERE id = 3")
+	id := h.index("docs", store.Chunk{Title: "A", Content: "alpha beta"})
+	h.exec("UPDATE sources SET indexed_at = '2026-12-04 10:00:01' WHERE id = ?", id)
+	wantReply(t, h, `{"queries":["a"],"sort":"timeline"}`, "[2026-12-04T10:00:00.000Z] decision #3 keep\n[2026-12-04T10:00:01.000Z] docs alpha beta", false)
+
+	h = searchHarness(t)
+	base := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	for i := range 25 {
+		id := h.index(fmt.Sprintf("src%02d", i), store.Chunk{Title: "A", Content: "row"})
+		h.exec("UPDATE sources SET indexed_at = ? WHERE id = ?", base.Add(time.Duration(i)*time.Second).Format("2006-01-02 15:04:05"), id)
+	}
+	out, _ := h.call("ctx_search", `{"queries":["a"],"sort":"timeline"}`)
+	lines := strings.Split(out, "\n")
+	ms := base.Add(19 * time.Second).UnixMilli()
+	if len(lines) != 21 || lines[20] != fmt.Sprintf(`more: ctx_search({queries:["a"], scope:"worktree", sort:"timeline", after:%d})`, ms) {
+		t.Fatalf("%d lines\n%s", len(lines), out)
+	}
+}
+
+func TestSearchTimelineMemory(t *testing.T) {
+	h := searchHarness(t)
+	p := filepath.Join(h.Deps.Cfg.ProjectDir, "CLAUDE.md")
+	if err := os.WriteFile(p, []byte("rule one\nrule two"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mtime := time.Date(2026, 12, 4, 9, 0, 0, 0, time.UTC)
+	if err := os.Chtimes(p, mtime, mtime); err != nil {
+		t.Fatal(err)
+	}
+	wantReply(t, h, `{"queries":["a"],"sort":"timeline"}`, "[2026-12-04T09:00:00.000Z] memory project/CLAUDE.md rule one", false)
+	wantReply(t, h, `{"queries":["a"],"sort":"timeline","scope":"session"}`, `No hits in scope "session" across 0 source(s).`, false)
+}
+
+func TestSearchSessionEvents(t *testing.T) {
+	h := searchHarness(t)
+	h.events("s1", "", store.Event{Type: "t", Category: "x", Priority: 2, Data: "one"}, store.Event{Type: "t", Category: "x", Priority: 2, Data: "two"})
+	h.events("s1", "", store.Event{Type: "t", Category: "decision", Priority: 2, Data: "keep\nmore"})
+	wantReply(t, h, `{"queries":["keep"],"source":"session-events"}`, "Query \"keep\":\ndecision #3: keep\nmore", false)
+}
+
+func TestSearchStrict2b(t *testing.T) {
+	h := searchHarness(t)
+	wantReply(t, h, `{"queries":["a"],"limit":3}`, `ctx_search: Unknown field "limit". Fix: use "queries". Correct call: ctx_search({queries:["auth middleware"]})`, true)
+}
+
+// v2 names a hit by source and ord, so two chunks with one title never fold.
+func TestSearchSameTitleChunks(t *testing.T) {
+	h := searchHarness(t)
+	h.index("docs", store.Chunk{Title: "Output", Content: "alpha one"}, store.Chunk{Title: "Output", Content: "alpha two"})
+	out, _ := h.call("ctx_search", `{"queries":["alpha"]}`)
+	if !strings.Contains(out, "\ndocs #0: alpha one") || !strings.Contains(out, "\ndocs #1: alpha two") {
+		t.Fatalf("%s", out)
 	}
 }

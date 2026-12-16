@@ -4,12 +4,13 @@
 //   TS_REPO=/path/to/context-mode node tools/golden-gen/gen.mjs
 //
 // Reads testdata/corpus/ and writes testdata/golden/{chunks,sanitize,search,
-// snippets,tools,html}.json from the TS fork at $TS_REPO (commit a5e6dd31).
-// Everything the TS code writes goes to a fresh temp dir: HOME, TMPDIR,
-// CONTEXT_MODE_DIR, CLAUDE_PROJECT_DIR and the server cwd all point there.
+// snippets,html}.json from the TS fork at $TS_REPO (commit a5e6dd31).
+// Everything the TS code writes goes to a fresh temp dir: HOME and TMPDIR
+// point there. The TS ctx_search MCP replies (tools.json) are no longer
+// generated: v2-search.json (gen-v2.mjs) covers ctx_search now.
 // Nothing is written to ~/.claude or $TS_REPO; start.mjs/postinstall never run.
-import { spawn, spawnSync, execFileSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync, execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -143,157 +144,6 @@ async function storePhase(tmp) {
 }
 
 // ─────────────────────────────────────────────────────────
-// Server phase: drive $TS_REPO/server.bundle.mjs over stdio JSON-RPC
-// ─────────────────────────────────────────────────────────
-
-// Masks applied to every tool text, here and in the Go test (read from tools.json).
-const MASKS = [
-  { re: "\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}", to: "<DATE>" },
-  { re: "\\d+ms", to: "<N>ms" },
-  { re: "\\d+\\.\\dKB", to: "<N.N>KB" },
-  { re: "search calls in \\d+s", to: "search calls in <N>s" },
-];
-const mask = (s) => MASKS.reduce((acc, m) => acc.replace(new RegExp(m.re, "g"), m.to), s);
-
-// Tool calls replayed in this order by internal/mcpserver/golden_test.go, one
-// fresh server (and store, and search flood guard) per session.
-// Batch commands read the corpus through relative paths (cwd = project dir),
-// so the echoed "$ cmd" lines are identical in both implementations.
-const TOOL_SESSIONS = [[
-  ["t01", "ctx_search", { queries: ["pool"] }],
-  ["t02", "ctx_batch_execute", {
-    commands: [
-      { label: "getting started", command: "cat corpus/md/01-getting-started.md" },
-      { label: "troubleshooting", command: "cat corpus/md/09-troubleshooting.md" },
-      { label: "unicode", command: "cat corpus/md/08-unicode.md" },
-    ],
-    queries: ["connection refused", "max_connections", "café", "zzzz qqqq"],
-  }],
-  ["t03", "ctx_batch_execute", {
-    commands: [
-      { label: "mixed streams", command: "echo stdout line; echo stderr line >&2" },
-      { label: "silent", command: "true" },
-      { label: "failing", command: "false" },
-      { label: "stderr only", command: "echo only-err >&2" },
-      { label: "long command", command: "echo" + " word   spaced".repeat(45) },
-    ],
-    queries: ["stderr line", "spaced"],
-  }],
-  ["t04", "ctx_batch_execute", {
-    commands: [
-      { label: "changelog", command: "cat corpus/md/10-changelog.md" },
-      { label: "oversized", command: "cat corpus/md/05-oversized.md" },
-    ],
-    queries: ["pool", "connection ceiling", "rollback"],
-    concurrency: 2,
-  }],
-  ["t05", "ctx_batch_execute", {
-    commands: [{ label: "test log", command: "cat corpus/logs/sections.log" }],
-    queries: ["connection refused", "TestPoolTimeout"],
-    query_scope: "global",
-  }],
-  ["t06", "ctx_batch_execute", {
-    commands: JSON.stringify([{ label: "api", command: "cat corpus/md/02-api-reference.md" }]),
-    queries: "Pool.Get",
-  }],
-  ["t07", "ctx_search", { queries: ["connection pool", "rate limiter", "zzzz qqqq"] }],
-  ["t08", "ctx_search", { queries: ["pool"], source: "changelog" }],
-  ["t09", "ctx_search", { queries: ["Pool"], contentType: "code", limit: 5 }],
-  ["t10", "ctx_search", { queries: [] }],
-  ["t11", "ctx_search", { queries: ["deploy"], sort: "timeline" }],
-  ["t12", "ctx_search", { queries: ["café", "データベース"] }],
-  ["t13", "ctx_search", { queries: ["heartbeat"] }],
-  ["t14", "ctx_search", { queries: ["webhook"] }],
-  ["t15", "ctx_search", { queries: ["pool"] }],
-  ["t16", "ctx_search", { queries: ["pool"] }],
-], [
-  // Own session: if the legacy `query` call is counted by the flood guard in
-  // one implementation and not the other, later throttle lines would all shift.
-  ["t17", "ctx_batch_execute", {
-    commands: [{ label: "changelog", command: "cat corpus/md/10-changelog.md" }],
-    queries: ["breaking"],
-  }],
-  ["t18", "ctx_search", { query: "rollback" }],
-  ["t19", "ctx_search", { queries: ["migration guide"] }],
-]];
-
-function rpcClient(child) {
-  let buf = "";
-  let nextId = 1;
-  const pending = new Map();
-  child.stdout.setEncoding("utf8");
-  child.stdout.on("data", (d) => {
-    buf += d;
-    let nl;
-    while ((nl = buf.indexOf("\n")) >= 0) {
-      const line = buf.slice(0, nl).trim();
-      buf = buf.slice(nl + 1);
-      if (!line) continue;
-      let msg;
-      try { msg = JSON.parse(line); } catch { continue; }
-      if (msg.id !== undefined && pending.has(msg.id)) {
-        pending.get(msg.id)(msg);
-        pending.delete(msg.id);
-      }
-    }
-  });
-  const send = (m) => child.stdin.write(JSON.stringify(m) + "\n");
-  return {
-    request(method, params) {
-      const id = nextId++;
-      return new Promise((res, rej) => {
-        const timer = setTimeout(() => rej(new Error(`timeout waiting for ${method}`)), 60_000);
-        pending.set(id, (m) => { clearTimeout(timer); m.error ? rej(new Error(JSON.stringify(m.error))) : res(m.result); });
-        send({ jsonrpc: "2.0", id, method, params });
-      });
-    },
-    notify(method, params) { send({ jsonrpc: "2.0", method, params }); },
-  };
-}
-
-async function serverSession(tmp, session, toolSteps) {
-  const project = join(tmp, "project");
-  mkdirSync(project, { recursive: true });
-  cpSync(CORPUS, join(project, "corpus"), { recursive: true });
-  const env = {
-    PATH: process.env.PATH,
-    SHELL: process.env.SHELL || "/bin/bash",
-    LANG: "en_US.UTF-8",
-    HOME: tmp,
-    TMPDIR: tmp,
-    CONTEXT_MODE_DIR: join(tmp, "context-mode"),
-    CLAUDE_PROJECT_DIR: project,
-  };
-  const child = spawn(process.execPath, [join(TS_REPO, "server.bundle.mjs")], {
-    cwd: project, env, stdio: ["pipe", "pipe", "ignore"],
-  });
-  const rpc = rpcClient(child);
-  try {
-    await rpc.request("initialize", {
-      protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "golden-gen", version: "0" },
-    });
-    rpc.notify("notifications/initialized", {});
-    const { tools } = await rpc.request("tools/list", {});
-    for (const need of ["ctx_batch_execute", "ctx_search"]) {
-      if (!tools.some((t) => t.name === need)) throw new Error(`server did not list ${need}`);
-    }
-    const steps = [];
-    for (const [id, tool, args] of toolSteps) {
-      const r = await rpc.request("tools/call", { name: tool, arguments: args });
-      const text = (r.content || []).filter((c) => c.type === "text").map((c) => c.text).join("");
-      steps.push({ id, session, tool, args, isError: !!r.isError, text: mask(text) });
-    }
-    return steps;
-  } finally {
-    child.stdin.end();
-    const exited = new Promise((r) => child.once("exit", r));
-    const timer = setTimeout(() => child.kill("SIGKILL"), 5000);
-    await exited;
-    clearTimeout(timer);
-  }
-}
-
-// ─────────────────────────────────────────────────────────
 // HTML phase: Turndown with the options of buildFetchCode (S:3098-3101)
 // ─────────────────────────────────────────────────────────
 
@@ -325,13 +175,6 @@ async function main() {
     const env = { ...process.env, HOME: tmp, TMPDIR: tmp };
     const r = spawnSync(join(TS_REPO, "node_modules/.bin/tsx"), [SELF, "--phase=store", tmp], { env, stdio: "inherit" });
     if (r.status !== 0) throw new Error(`store phase failed (status ${r.status})`);
-    const steps = [];
-    for (const [i, toolSteps] of TOOL_SESSIONS.entries()) {
-      const dir = join(tmp, `session${i + 1}`);
-      mkdirSync(dir);
-      steps.push(...await serverSession(dir, i + 1, toolSteps));
-    }
-    writeJSON("tools.json", { tsCommit: TS_COMMIT, masks: MASKS, steps });
     htmlPhase();
   } finally {
     rmSync(tmp, { recursive: true, force: true });

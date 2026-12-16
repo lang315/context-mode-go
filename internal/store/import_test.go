@@ -121,7 +121,7 @@ func TestImportSource(t *testing.T) {
 	if err != nil || ok {
 		t.Fatalf("second ImportSource = %v, %v; want false, nil", ok, err)
 	}
-	if _, err := s.Index("/p", "mine", chunks[:1]); err != nil {
+	if _, err := s.Index(tk("/p"), "mine", chunks[:1]); err != nil {
 		t.Fatal(err)
 	}
 	if ok, err = s.ImportSource("/p", "mine", "2026-10-16 08:00:00", chunks); err != nil || ok {

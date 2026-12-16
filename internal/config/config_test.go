@@ -1,8 +1,10 @@
 package config
 
 import (
+	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -21,12 +23,29 @@ func TestLoadDefaults(t *testing.T) {
 	if c.ProjectDir != "/work/Proj" {
 		t.Fatalf("project dir: %q", c.ProjectDir)
 	}
+	// A missing dir outside any repo keys as itself, lowercased on darwin.
 	want := "/work/Proj"
 	if runtime.GOOS == "darwin" {
 		want = "/work/proj"
 	}
-	if c.ProjectKey != want {
-		t.Fatalf("project key: %q want %q", c.ProjectKey, want)
+	if c.ProjectKey != want || c.Worktree != want {
+		t.Fatalf("project key: %q worktree %q want %q", c.ProjectKey, c.Worktree, want)
+	}
+	// A non-git dir keys as its realpath, lowercased on darwin.
+	dir := filepath.Join(t.TempDir(), "Proj")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	c, err = Load(env(map[string]string{"HOME": "/h"}), func() (string, error) { return dir, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	want = real(t, dir)
+	if runtime.GOOS == "darwin" {
+		want = strings.ToLower(want)
+	}
+	if c.ProjectDir != dir || c.ProjectKey != want {
+		t.Fatalf("project dir %q key %q, want key %q", c.ProjectDir, c.ProjectKey, want)
 	}
 	if c.FetchStrict {
 		t.Fatal("strict should default off")

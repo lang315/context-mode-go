@@ -6,6 +6,9 @@ import (
 	"time"
 )
 
+// tk is the key of a project with one worktree, the project dir itself.
+func tk(project string) Key { return Key{Project: project, Worktree: project} }
+
 func openTest(t *testing.T) *Store {
 	t.Helper()
 	s, err := Open(filepath.Join(t.TempDir(), "sub", "cmgo.db"))

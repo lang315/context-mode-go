@@ -13,7 +13,8 @@ type Config struct {
 	DataDir     string // $CMGO_DIR, default ~/.claude/cmgo
 	DBPath      string // DataDir/cmgo.db
 	ProjectDir  string // absolute project dir, as given (used as cwd)
-	ProjectKey  string // NormalizeProject(ProjectDir), stored in sources.project
+	ProjectKey  string // Resolve(ProjectDir).Key: the repo dir, stored in sources.project
+	Worktree    string // Resolve(ProjectDir).Worktree
 	Home        string
 	ClaudeDir   string // $CLAUDE_CONFIG_DIR ("~" expanded), default ~/.claude: where settings.json lives
 	ClaudeJSON  string // where Claude Code keeps user-scope MCP servers, see ClaudeJSONPath
@@ -56,11 +57,13 @@ func Load(getenv func(string) string, getwd func() (string, error)) (Config, err
 	if err != nil {
 		return Config{}, err
 	}
+	id := Resolve(abs)
 	return Config{
 		DataDir:     dataDir,
 		DBPath:      filepath.Join(dataDir, "cmgo.db"),
 		ProjectDir:  abs,
-		ProjectKey:  NormalizeProject(abs),
+		ProjectKey:  id.Key,
+		Worktree:    id.Worktree,
 		Home:        home,
 		ClaudeDir:   claudeDir,
 		ClaudeJSON:  ClaudeJSONPath(getenv, home, claudeDir),

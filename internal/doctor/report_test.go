@@ -57,6 +57,7 @@ func TestReportHealthy(t *testing.T) {
 		"[OK] Version: cmgo v1.2.3 (hook binary v1.2.3)",
 		"[OK] Storage: " + e.DataDir + " (writable)",
 		"[OK] Database: " + e.DBPath + " schema v@, FTS5 PASS",
+		"[OK] Project keys",
 		"[OK] Executor: PASS (shell)",
 		"[OK] Runtimes: 1/12 — shell",
 		"[OK] Hooks: 7/7 events registered in " + e.SettingsPath,

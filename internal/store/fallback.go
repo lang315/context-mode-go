@@ -17,47 +17,61 @@ const defaultSearchLimit = 3
 
 // SearchWithFallback is the ctx_search entry point: RRF over porter +
 // trigram, proximity rerank, then one fuzzy-corrected retry when nothing
-// matched (ST:1393-1442). Timeline mode (spec §3.2) ranks up to
-// timelineCandidates matches, keeps the newest o.Limit by indexed_at (ties:
-// the later chunk), and returns them oldest first. TS kept the best ranked
-// ones (src/search/unified.ts:104-187).
+// matched (ST:1393-1442). A scoped or paged call ranks a fixed pool instead.
 func (s *Store) SearchWithFallback(query string, o SearchOpts) ([]SearchResult, error) {
 	if o.Limit <= 0 {
 		o.Limit = defaultSearchLimit
 	}
-	if o.Mode != "timeline" {
-		res, err := s.relevance(query, o)
-		if err != nil {
-			return nil, err
-		}
-		return res[:min(len(res), o.Limit)], nil
+	if o.Scope != "" || o.Offset > 0 {
+		return s.pooled(query, o)
 	}
-	pool := o
-	pool.Limit = max(o.Limit, timelineCandidates)
-	res, err := s.relevance(query, pool)
+	res, err := s.relevance(query, o)
 	if err != nil {
 		return nil, err
 	}
-	newest := slices.Clone(res)
-	slices.SortStableFunc(newest, func(a, b SearchResult) int {
-		if c := b.IndexedAt.Compare(a.IndexedAt); c != 0 {
-			return c
-		}
-		return cmp.Compare(b.ChunkID, a.ChunkID)
-	})
-	keep := map[int64]bool{}
-	for _, r := range newest[:min(len(newest), o.Limit)] {
-		keep[r.ChunkID] = true
-	}
-	res = slices.DeleteFunc(res, func(r SearchResult) bool { return !keep[r.ChunkID] })
-	// Stable, so equal times keep relevance order.
-	slices.SortStableFunc(res, func(a, b SearchResult) int { return a.IndexedAt.Compare(b.IndexedAt) })
-	return res, nil
+	return s.withOrd(res[:min(len(res), o.Limit)])
 }
 
-// timelineCandidates is how many ranked matches timeline mode considers
-// before it keeps the newest ones.
-const timelineCandidates = 200
+// searchPool is how many candidates a scoped or paged relevance search ranks
+// (upstream surface plan decision 3). The pool does not depend on Offset, so
+// pages never overlap or skip.
+const searchPool = 200
+
+// pooled ranks the pool, sorts it by tier (current session, then current
+// worktree, ” included, then score; stable) and returns the page at Offset.
+func (s *Store) pooled(query string, o SearchOpts) ([]SearchResult, error) {
+	p := o
+	p.Limit = searchPool
+	res, err := s.relevance(query, p)
+	if err != nil {
+		return nil, err
+	}
+	tier := func(r SearchResult) int {
+		t := 0
+		if o.Session != "" && r.session == o.Session {
+			t -= 2
+		}
+		if r.worktree == o.Worktree || r.worktree == "" {
+			t--
+		}
+		return t
+	}
+	slices.SortStableFunc(res, func(a, b SearchResult) int { return cmp.Compare(tier(a), tier(b)) })
+	if o.Offset >= len(res) {
+		return nil, nil
+	}
+	return s.withOrd(res[o.Offset:min(len(res), o.Offset+o.Limit)])
+}
+
+// withOrd fills Ord: the hit's chunk position in its source, by rowid.
+func (s *Store) withOrd(res []SearchResult) ([]SearchResult, error) {
+	for i := range res {
+		if err := s.db.QueryRow("SELECT count(*) FROM chunks WHERE source_id = ? AND rowid < ?", res[i].SourceID, res[i].ChunkID).Scan(&res[i].Ord); err != nil {
+			return nil, err
+		}
+	}
+	return res, nil
+}
 
 func (s *Store) relevance(query string, o SearchOpts) ([]SearchResult, error) {
 	res, err := s.rrfSearch(query, o.Limit, o)

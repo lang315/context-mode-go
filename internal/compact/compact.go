@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/lang315/context-mode-go/internal/hookio"
 )
 
 const (
@@ -42,10 +44,28 @@ func Output(stdout, stderr string) string {
 	return stdout + "\n" + stderr
 }
 
+// intentMaxBytes is v2's ECHO_MAX_BYTES: a longer intent is not echoed.
+const intentMaxBytes = 256
+
+// HandleLine is v2's REPLACE_HANDLE_LINE (U:contracts/constants.ts:56-60) with
+// no prefix and no asked words. An intent over intentMaxBytes becomes "...".
+func HandleLine(intent, handle string, bytes int) string {
+	if len(intent) > intentMaxBytes {
+		intent = "..."
+	}
+	return "ctx_search({queries:[" + string(hookio.QuoteString(intent)) + "], source:" + string(hookio.QuoteString(handle)) +
+		"}) (" + strconv.Itoa(bytes) + ` B); queries:[""] is in order.`
+}
+
+// Pointer is HandleLine plus cmgo's escape hatch (upstream surface spec §3.5).
+func Pointer(intent, handle string, bytes int) string {
+	return HandleLine(intent, handle, bytes) + ` Verbatim: re-run the command with "` + FullMarker + `" at the end.`
+}
+
 // Text returns what the model sees instead of output: the first and last
 // edgeBytes cut at line boundaries, up to maxMatches lines of the middle that
-// match error|fail|panic|warn, and how to get the rest from label.
-func Text(output, label string) string {
+// match error|fail|panic|warn, and the pointer line to the rest.
+func Text(output, pointer string) string {
 	head := cutHead(output, edgeBytes)
 	tail := cutTail(output[len(head):], edgeBytes)
 	middle := output[len(head) : len(output)-len(tail)]
@@ -74,8 +94,7 @@ func Text(output, label string) string {
 	}
 	b.WriteString("...\n")
 	b.WriteString(strings.TrimRight(tail, "\n"))
-	fmt.Fprintf(&b, "\n\n[cmgo: the full output is indexed as %q. Search it: ctx_search(queries: [\"...\"], source: %q). Need it verbatim? Re-run the command with %q at the end.]",
-		label, label, FullMarker)
+	b.WriteString("\n\n" + pointer)
 	return b.String()
 }
 

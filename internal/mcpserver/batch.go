@@ -84,7 +84,7 @@ func batchTool(ctx context.Context, d *Deps, rawArgs []byte) (*mcp.CallToolResul
 			}
 		}
 	}
-	res, err := d.Store.IndexSerial(d.Cfg.ProjectKey, "ctx_batch:", chunks)
+	res, err := d.Store.IndexSerial(d.key(), "ctx_batch:", chunks)
 	if err != nil {
 		return reply("Index error: "+err.Error(), true), raw
 	}
@@ -190,18 +190,24 @@ func runBatch(ctx context.Context, ex *executor.Executor, commands []string) ([]
 }
 
 // answerQueries is U:batch.ts:191-220: per query, this batch's own source
-// first, else the whole project (2a rows carry no session); whole own chunks,
-// a snippet for another source's hit; a chunk already shown is not repeated.
+// first, else the current session (worktree when the session is unknown,
+// decision 4); whole own chunks, a snippet for another source's hit; a chunk
+// already shown is not repeated.
 func answerQueries(d *Deps, label string, queries []string, share int, own map[int64]string) ([]string, map[int64]bool, error) {
+	k := d.key()
+	wide := store.SearchOpts{Project: k.Project, Worktree: k.Worktree, Session: k.Session, Scope: "session", Limit: batchSearchLimit}
+	if k.Session == "" {
+		wide.Scope = "worktree"
+	}
 	seen := map[int64]bool{}
 	var lines []string
 	for qi, q := range queries {
-		hits, err := d.Store.SearchWithFallback(q, store.SearchOpts{Project: d.Cfg.ProjectKey, Source: label, SourceExact: true, Limit: batchSearchLimit, Mode: "relevance"})
+		hits, err := d.Store.SearchWithFallback(q, store.SearchOpts{Project: d.Cfg.ProjectKey, Source: label, SourceExact: true, Limit: batchSearchLimit})
 		if err != nil {
 			return nil, nil, err
 		}
 		if len(hits) == 0 {
-			if hits, err = d.Store.SearchWithFallback(q, store.SearchOpts{Project: d.Cfg.ProjectKey, Limit: batchSearchLimit, Mode: "relevance"}); err != nil {
+			if hits, err = d.Store.SearchWithFallback(q, wide); err != nil {
 				return nil, nil, err
 			}
 		}
