@@ -23,10 +23,10 @@ func TestUnmeasuredCountsAddUp(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.AddToolStatExec("srvA", 100, "/p", "2026-10-21 08:00:00", "ctx_execute", 5, 0, 1); err != nil {
+	if err := s.AddToolStatExec("srvA", 100, "/p", "2026-10-21 08:00:00", "ctx_execute", 5, 0, 1, ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.AddToolStatExec("srvA", 100, "/p", "2026-10-21 08:00:00", "ctx_execute", 5, 0, 1); err != nil {
+	if err := s.AddToolStatExec("srvA", 100, "/p", "2026-10-21 08:00:00", "ctx_execute", 5, 0, 1, ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.AddToolStat("srvA", 100, "/p", "2026-10-21 08:00:00", "ctx_execute", 5, 0); err != nil {

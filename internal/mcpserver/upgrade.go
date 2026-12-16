@@ -27,11 +27,11 @@ func registerUpgrade(s *mcp.Server, d *Deps) {
 	}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		if _, line := upgradeSpec.check(req.Params.Arguments); line != "" {
 			res := reply(line, true)
-			d.Stats.Record(d, upgradeSpec.Name, 0, res)
+			d.Stats.Record(d, upgradeSpec.Name, callID(req), 0, res)
 			return res, nil
 		}
 		res := TextResult(upgradeText(d.Binary), false)
-		d.Stats.Record(d, "ctx_upgrade", 0, res)
+		d.Stats.Record(d, "ctx_upgrade", callID(req), 0, res)
 		return res, nil
 	})
 }

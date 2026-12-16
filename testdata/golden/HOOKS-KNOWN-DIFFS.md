@@ -44,6 +44,7 @@ row and checks that the extension changes the decision).
 | `capture:Read CLAUDE.md CC object response` | `hooks-capture.json` | spec §3.4: `rule_content` stores `tool_response.file.content` (TS stores the stringified response object) |
 | `capture:AskUserQuestion non-JSON` | `hooks-capture.json` | PR 4 spec §6: no event without an answer (TS records `Q: Q → A: `) |
 | `capture:AskUserQuestion no questions` | `hooks-capture.json` | PR 4 spec §6: no event without an answer (TS records `answer: b`) |
+| `posttooluse:subagent-agent` | (no TS case) | PostToolUse and PostToolUseFailure also match `mcp__cmgo__.*` (separate entries; the pipe lists keep their exact names). For a ctx_* call with a non-empty string `agent_id` and `tool_use_id`, the hook writes a `call_agents` row (the `agent_type`, else `subagent`) for `ctx_stats`' By agent block; otherwise it opens no store. Either way it records no capture event and prints nothing. The TS fork does not match those tools. No golden case runs such a call, so none is skipped. Spec `2026-12-06-cmgo-upstream-stats-design.md` §2.4. |
 
 ## Dropped event types (applied to every capture case)
 

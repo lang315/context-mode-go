@@ -64,7 +64,7 @@ func TestStatsRecordNeverWaitsOnTheDB(t *testing.T) {
 	row := h.recordStats()
 	release := h.holdDBLock()
 	within(t, time.Second, "Record with the DB write-locked", func() {
-		h.Deps.Stats.Record(h.Deps, "ctx_execute", 100, textResult("ten bytes!"))
+		h.Deps.Stats.Record(h.Deps, "ctx_execute", "", 100, textResult("ten bytes!"))
 	})
 	release()
 	if got := row("ctx_execute"); got.Calls != 1 || got.BytesReturned != 10 || got.BytesKept != 90 {
@@ -90,7 +90,7 @@ func TestStatsKeptCappedPerCall(t *testing.T) {
 		{"ctx_search", 4, 0},
 	}
 	for _, c := range cases {
-		h.Deps.Stats.RecordExec(h.Deps, c.tool, c.raw, ten, false)
+		h.Deps.Stats.RecordExec(h.Deps, c.tool, "", c.raw, ten, false)
 	}
 	for _, c := range cases {
 		if got := row(c.tool); got.Calls != 1 || got.BytesReturned != 10 || got.BytesKept != c.kept {
@@ -107,7 +107,7 @@ func TestStatsFullQueueDrops(t *testing.T) {
 	const n = 2000
 	within(t, 2*time.Second, "2000 Records with the DB write-locked", func() {
 		for range n {
-			h.Deps.Stats.Record(h.Deps, "ctx_execute", 0, textResult("x"))
+			h.Deps.Stats.Record(h.Deps, "ctx_execute", "", 0, textResult("x"))
 		}
 	})
 	release()
@@ -121,7 +121,7 @@ func TestStatsFullQueueDrops(t *testing.T) {
 func TestStatsCloseDrainsAndGivesUp(t *testing.T) {
 	h := newHarness(t, nil)
 	h.recordStats()
-	h.Deps.Stats.Record(h.Deps, "ctx_execute", 0, textResult("abc"))
+	h.Deps.Stats.Record(h.Deps, "ctx_execute", "", 0, textResult("abc"))
 	within(t, 5*time.Second, "Close", func() { h.Deps.Stats.Close(time.Second) })
 	snap, err := h.Deps.Store.Stats(store.StatsQuery{ServerID: "srv-test", Project: h.Deps.Cfg.ProjectKey})
 	if err != nil || len(snap.Tools) != 1 || snap.Tools[0].Calls != 1 {
@@ -132,14 +132,14 @@ func TestStatsCloseDrainsAndGivesUp(t *testing.T) {
 	h2 := newHarness(t, nil)
 	h2.recordStats()
 	h2.holdDBLock()
-	h2.Deps.Stats.Record(h2.Deps, "ctx_execute", 0, textResult("abc"))
+	h2.Deps.Stats.Record(h2.Deps, "ctx_execute", "", 0, textResult("abc"))
 	start := time.Now()
 	within(t, 5*time.Second, "Close with the DB write-locked", func() { h2.Deps.Stats.Close(300 * time.Millisecond) })
 	if d := time.Since(start); d > 2*time.Second {
 		t.Fatalf("Close took %v with a 300ms limit", d)
 	}
 	// Records after Close are ignored, not a panic.
-	h2.Deps.Stats.Record(h2.Deps, "ctx_execute", 0, textResult("late"))
+	h2.Deps.Stats.Record(h2.Deps, "ctx_execute", "", 0, textResult("late"))
 }
 
 // Calls still queued when ctx_purge runs must not be written after it: a

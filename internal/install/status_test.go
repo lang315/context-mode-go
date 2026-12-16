@@ -15,11 +15,8 @@ func TestInspectAfterInstall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var all []string
-	for _, he := range HookEvents {
-		all = append(all, he.Event)
-	}
-	want := Status{Events: all, HookBinary: "/opt/cmgo/bin/cmgo-hook", StatusLine: "/opt/cmgo/bin/cmgo-hook statusline", OwnStatusLine: true}
+	all := []string{"PreToolUse", "PostToolUse", "PostToolUseFailure", "UserPromptSubmit", "SessionStart", "Stop", "PreCompact"}
+	want := Status{Events: all, CallAgentEvents: []string{"PostToolUse", "PostToolUseFailure"}, HookBinary: "/opt/cmgo/bin/cmgo-hook", StatusLine: "/opt/cmgo/bin/cmgo-hook statusline", OwnStatusLine: true}
 	if !reflect.DeepEqual(st, want) {
 		t.Fatalf("Inspect = %+v\nwant %+v", st, want)
 	}
@@ -70,5 +67,25 @@ func TestMCPServer(t *testing.T) {
 	cmd, args, ok := MCPServer(o.ClaudeJSONPath)
 	if !ok || cmd != "/a/cmgo" || !reflect.DeepEqual(args, []string{"serve"}) {
 		t.Fatalf("got %q %v %v", cmd, args, ok)
+	}
+}
+
+// A cmgo command under the mcp__cmgo__.* matcher counts as the call agent
+// entry only, and one under another matcher as the event's own entry only.
+func TestInspectTellsMatchersApart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	writeSettings(t, path, `{
+  "hooks": {
+    "PostToolUse": [{"matcher": "mcp__cmgo__.*", "hooks": [{"type": "command", "command": "/x/cmgo-hook posttooluse"}]}],
+    "PostToolUseFailure": [{"matcher": "Bash|Read", "hooks": [{"type": "command", "command": "/x/cmgo-hook posttoolusefailure"}]}]
+  }
+}`, 0o644)
+	st, err := Inspect(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Status{Events: []string{"PostToolUseFailure"}, CallAgentEvents: []string{"PostToolUse"}, HookBinary: "/x/cmgo-hook"}
+	if !reflect.DeepEqual(st, want) {
+		t.Fatalf("Inspect = %+v\nwant %+v", st, want)
 	}
 }

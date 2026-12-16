@@ -64,7 +64,7 @@ func registerExecute(s *mcp.Server, d *Deps) {
 	}, func(ctx context.Context, req *mcp.CallToolRequest) (res *mcp.CallToolResult, _ error) {
 		var raw int64
 		var unmeasured bool
-		defer func() { d.Stats.RecordExec(d, "ctx_execute", raw, res, unmeasured) }()
+		defer func() { d.Stats.RecordExec(d, "ctx_execute", callID(req), raw, res, unmeasured) }()
 		return executeTool(ctx, d, req.Params.Arguments, callRootsOf(req), &raw, &unmeasured), nil
 	})
 }

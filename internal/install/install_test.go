@@ -163,7 +163,8 @@ func TestInstallKeepsUserHooks(t *testing.T) {
 	if c := commands(t, got, "Stop"); !slices.EqualFunc(c, [][]string{{"say done"}, own("stop")}, slices.Equal) {
 		t.Fatalf("Stop %q", c)
 	}
-	if c := commands(t, got, "PostToolUse"); !slices.EqualFunc(c, [][]string{own("posttooluse")}, slices.Equal) {
+	// The pipe-list entry, then the mcp__cmgo__.* entry (PR 5 spec §2.4).
+	if c := commands(t, got, "PostToolUse"); !slices.EqualFunc(c, [][]string{own("posttooluse"), own("posttooluse")}, slices.Equal) {
 		t.Fatalf("PostToolUse %q", c)
 	}
 	root := mustParse(t, got)
@@ -439,5 +440,53 @@ func TestSymlinkedSettings(t *testing.T) {
 	}
 	if readFile(t, real) != freshHooks(t, hookBin) || readFile(t, real+".cmgo-bak") != "{}" {
 		t.Fatal("target not updated")
+	}
+}
+
+// cmgo install writes the mcp__cmgo__.* entries for PostToolUse and
+// PostToolUseFailure, a second install changes nothing, and uninstall
+// removes them (PR 5 spec §2.4).
+func TestInstallCallAgentEntries(t *testing.T) {
+	o, _ := newOpts(t)
+	writeSettings(t, o.SettingsPath, userSettings, 0o644)
+	if err := Install(o); err != nil {
+		t.Fatal(err)
+	}
+	first := readFile(t, o.SettingsPath)
+	for _, ev := range [][2]string{{"PostToolUse", "posttooluse"}, {"PostToolUseFailure", "posttoolusefailure"}} {
+		hooks, _ := mustParse(t, first).get("hooks")
+		arr, _ := hooks.(*object).get(ev[0])
+		n := 0
+		for _, e := range arr.([]any) {
+			m, _ := e.(*object).get("matcher")
+			inner, _ := e.(*object).get("hooks")
+			c, _ := inner.([]any)[0].(*object).get("command")
+			if m == "mcp__cmgo__.*" && c == hookBin+" "+ev[1] && len(inner.([]any)) == 1 {
+				n++
+			}
+		}
+		if n != 1 {
+			t.Fatalf("%s: %d mcp__cmgo__.* entries running %s %s in\n%s", ev[0], n, hookBin, ev[1], first)
+		}
+	}
+	if err := Install(o); err != nil {
+		t.Fatal(err)
+	}
+	if second := readFile(t, o.SettingsPath); second != first {
+		t.Fatalf("second install changed the file:\n%s\nfirst:\n%s", second, first)
+	}
+	st, err := Inspect(o.SettingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(st.Events) != 7 || !slices.Equal(st.CallAgentEvents, []string{"PostToolUse", "PostToolUseFailure"}) {
+		t.Fatalf("Inspect Events %v CallAgentEvents %v", st.Events, st.CallAgentEvents)
+	}
+	if err := Uninstall(o); err != nil {
+		t.Fatal(err)
+	}
+	got := readFile(t, o.SettingsPath)
+	if strings.Contains(got, "mcp__cmgo__") || strings.Contains(got, "cmgo-hook") {
+		t.Fatalf("uninstall left cmgo entries:\n%s", got)
 	}
 }

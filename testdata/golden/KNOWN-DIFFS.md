@@ -69,6 +69,12 @@ No golden case differs because of a §2.2 item, so none is skipped:
   window = the session) for the Bash results `cmgo-hook` compacted, counted in `stats_totals` too,
   so `ctx_stats` lists `bash-compact` and lifetime includes it. TS has no such tool. No golden case
   records one, so none is skipped. Its bytes count toward the session's processed total like the ctx_* tools. Spec: `2026-10-27-cmgo-bash-compact-design.md`.
+- `stats:by-agent`: the "This session" section of `ctx_stats` ends its tool rows with a `By agent`
+  block when the session is linked and a subagent made at least one ctx_* call: `main session`
+  (the session's totals minus the subagent rows), then one row per subagent type, in the tool row
+  format. The rows join `tool_calls` (one per call, keyed by Claude Code's `_meta["claudecode/toolUseId"]`)
+  with `call_agents` (written by the PostToolUse hook). The TS fork has no such block. No golden
+  case runs such a call, so none is skipped. Spec: `2026-12-06-cmgo-upstream-stats-design.md` §2.
 - Fetch transport, one-DB layout, no mmap, busy handling, dropped platforms:
   not observable in these outputs.
 

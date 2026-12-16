@@ -28,12 +28,12 @@ func registerStats(s *mcp.Server, d *Deps, version string) {
 	}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		if _, line := statsSpec.check(req.Params.Arguments); line != "" {
 			res := reply(line, true)
-			d.Stats.Record(d, statsSpec.Name, 0, res)
+			d.Stats.Record(d, statsSpec.Name, callID(req), 0, res)
 			return res, nil
 		}
 		d.Stats.Flush(statsFlushWait) // the report sees the calls made before it
 		res := statsTool(d, version)
-		d.Stats.Record(d, "ctx_stats", 0, res)
+		d.Stats.Record(d, "ctx_stats", callID(req), 0, res)
 		return res, nil
 	})
 }
@@ -73,6 +73,9 @@ func statsReport(s store.StatsSnapshot, now time.Time, version string) stats.Rep
 	}
 	for _, t := range s.Tools {
 		r.Tools = append(r.Tools, stats.ToolRow{Tool: t.Tool, Calls: t.Calls, Returned: t.BytesReturned, Kept: t.BytesKept, Unmeasured: t.Unmeasured})
+	}
+	for _, a := range s.Agents {
+		r.Agents = append(r.Agents, stats.AgentRow{Name: a.Type, Calls: a.Calls, Kept: a.Kept, Returned: a.Returned})
 	}
 	for name, n := range s.Categories {
 		r.Categories = append(r.Categories, stats.Category{Name: name, Count: n})

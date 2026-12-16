@@ -26,7 +26,7 @@ func registerDoctor(s *mcp.Server, d *Deps, version string) {
 	}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		if _, line := doctorSpec.check(req.Params.Arguments); line != "" {
 			res := reply(line, true)
-			d.Stats.Record(d, doctorSpec.Name, 0, res)
+			d.Stats.Record(d, doctorSpec.Name, callID(req), 0, res)
 			return res, nil
 		}
 		e := doctor.NewEnv(d.Cfg, version, d.Exec)
@@ -35,7 +35,7 @@ func registerDoctor(s *mcp.Server, d *Deps, version string) {
 		}
 		text, _ := doctor.Report(ctx, e)
 		res := TextResult(text, false)
-		d.Stats.Record(d, "ctx_doctor", 0, res)
+		d.Stats.Record(d, "ctx_doctor", callID(req), 0, res)
 		return res, nil
 	})
 }

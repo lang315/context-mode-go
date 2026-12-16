@@ -29,11 +29,13 @@ type Env struct {
 	DBPath         string
 	SettingsPath   string
 	ClaudeJSONPath string
+	ProjectKey     string // the Index line's project
 	Exec           Executor
 	// HookVersion returns the version `<path> version` prints; nil runs it.
 	HookVersion func(ctx context.Context, path string) (string, error)
-	HookTimeout time.Duration // 0 = 2 s (spec §1)
-	ExecTimeout time.Duration // 0 = 5 s, the TS server test timeout
+	HookTimeout time.Duration    // 0 = 2 s (spec §1)
+	ExecTimeout time.Duration    // 0 = 5 s, the TS server test timeout
+	Now         func() time.Time // the Hook errors window; nil = time.Now
 }
 
 // NewEnv is the Env of this process: paths from cfg, Binary from
@@ -50,6 +52,7 @@ func NewEnv(cfg config.Config, version string, ex Executor) Env {
 		DBPath:         cfg.DBPath,
 		SettingsPath:   filepath.Join(cfg.ClaudeDir, "settings.json"),
 		ClaudeJSONPath: cfg.ClaudeJSON,
+		ProjectKey:     cfg.ProjectKey,
 		Exec:           ex,
 	}
 }

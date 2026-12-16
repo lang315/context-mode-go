@@ -216,12 +216,16 @@ func TestHookPostToolUseBashCompactLockedDB(t *testing.T) {
 }
 
 func TestKnownDiffsListBashCompact(t *testing.T) {
-	for file, id := range map[string]string{"HOOKS-KNOWN-DIFFS.md": "posttooluse:bash-compact", "KNOWN-DIFFS.md": "stats:bash-compact"} {
+	for _, c := range [][2]string{
+		{"HOOKS-KNOWN-DIFFS.md", "posttooluse:bash-compact"}, {"KNOWN-DIFFS.md", "stats:bash-compact"},
+		{"HOOKS-KNOWN-DIFFS.md", "posttooluse:subagent-agent"}, {"KNOWN-DIFFS.md", "stats:by-agent"}, // PR 5 spec §6
+	} {
+		file, id := c[0], c[1]
 		b, err := os.ReadFile(filepath.Join("..", "..", "testdata", "golden", file))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(string(b), id) {
+		if !strings.Contains(string(b), "`"+id+"`") {
 			t.Errorf("%s has no %s entry", file, id)
 		}
 	}

@@ -67,7 +67,7 @@ Re-enable the TS plugin in Claude Code if you want it back. The data in `~/.clau
 |---|---|
 | `cmgo serve` | MCP server over stdio, one process per Claude Code session (Claude Code starts it) |
 | `cmgo install` / `uninstall` | Edit `settings.json` hooks and the user MCP entry; both take `--dry-run` |
-| `cmgo doctor` | Check version, storage, DB/FTS5, executor, runtimes, hooks, MCP registration, skills, statusline, TS plugin |
+| `cmgo doctor` | Check version, storage, DB/FTS5 (and a newer-schema warning), integrity, index counts, executor, runtimes, hooks, hook binary, hook round trip, recent hook errors, MCP registration, skills, statusline, TS plugin |
 | `cmgo upgrade` | `git pull` and `go install` from `--source` or `$CMGO_SOURCE` (else `go install …@latest`), then `cmgo install`; takes `--dry-run` |
 | `cmgo import` | One-time import of TS data; `--from`, `--dry-run`, `--force` |
 | `cmgo version` | Print the version |
@@ -96,7 +96,7 @@ Each installed `SKILL.md` ends with a `cmgo-skill` line that holds the sha256 of
 | `ctx_index` | Fetch a URL (SSRF-guarded), convert HTML to Markdown, index it |
 | `ctx_search` | BM25 + trigram search over indexed content; `sort: "timeline"` adds session memory and auto-memory |
 | `ctx_resume` | This session's state block (≤ 2 KB) after a compaction, or one earlier event in full |
-| `ctx_stats` | Bytes kept out of context, per tool, for this session and lifetime |
+| `ctx_stats` | Bytes kept out of context, per tool, for this session and lifetime; this session by agent (main session and each subagent type) |
 | `ctx_doctor`, `ctx_upgrade`, `ctx_purge` | Diagnostics, upgrade instructions, delete a session's or project's data |
 
 While `cmgo serve` is running, the PreToolUse hook blocks `curl`/`wget`, inline HTTP, build tools and `WebFetch`, and points the model at these tools instead. SessionStart adds one line pointing at these tools; after a compaction it also adds this session's state block (at most 2 KB). Hooks fail open: a hook error never blocks Claude Code.

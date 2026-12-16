@@ -146,7 +146,14 @@ func readStdin(r io.Reader) ([]byte, error) {
 	}
 }
 
+// hookLogMax is the hook-errors.log size past which it moves to .1 (PR 5 spec §4).
+const hookLogMax = 1 << 20
+
 // logHookError appends one line to $CMGO_DIR/hook-errors.log, best effort.
+// A log over hookLogMax is first renamed to hook-errors.log.1, replacing an
+// older one. Two hooks rotating at once can lose lines, or in the worst case
+// the full log (the second rename moves the first hook's new, small log over
+// .1); accepted for an error log (PR 5 spec §4).
 func logHookError(getenv func(string) string, event string, err error) {
 	// The project dir does not affect DataDir, so a failed parse can still log.
 	cfg, cerr := config.Load(getenv, func() (string, error) { return "/", nil })
@@ -156,7 +163,11 @@ func logHookError(getenv func(string) string, event string, err error) {
 	if os.MkdirAll(cfg.DataDir, 0o755) != nil {
 		return
 	}
-	f, ferr := os.OpenFile(filepath.Join(cfg.DataDir, "hook-errors.log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	path := filepath.Join(cfg.DataDir, "hook-errors.log")
+	if fi, err := os.Stat(path); err == nil && fi.Size() > hookLogMax {
+		os.Rename(path, path+".1")
+	}
+	f, ferr := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	if ferr != nil {
 		return
 	}
@@ -231,6 +242,9 @@ func preToolUse(h *hookCtx) error {
 // original; its error is returned with the events' error, to be logged.
 func postToolUse(h *hookCtx) error {
 	tool, _ := h.in.String("tool_name")
+	if handled, err := recordCallAgent(h, tool); handled {
+		return err
+	}
 	input, _ := h.in.Object("tool_input")
 	resp, _ := h.in.Get("tool_response") // nil when absent
 	cerr := compactBash(h, tool, input)
@@ -318,6 +332,9 @@ func compactBash(h *hookCtx, tool string, input *hookio.Object) error {
 
 func postToolUseFailure(h *hookCtx) error {
 	tool, _ := h.in.String("tool_name")
+	if handled, err := recordCallAgent(h, tool); handled {
+		return err
+	}
 	return h.insertEvents("PostToolUseFailure", capture.PostToolUseFailure(tool, h.in))
 }
 
