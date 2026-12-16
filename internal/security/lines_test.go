@@ -58,6 +58,14 @@ func TestLineFallbackLimits(t *testing.T) {
 	if got := p.AskCommand("echo don't; git push x"); got != "" {
 		t.Errorf("AskCommand = %q, want none", got)
 	}
+	// known limit (ask spec §2): the { of ${#x} splits the line and the # then starts a comment, so the rest is
+	// dropped. The leading # don't makes the main splitter miss, so the fallback decides; the control matches.
+	if got := p.AskCommand("# don't\necho x; git push x"); got == "" {
+		t.Error("control: AskCommand found no match")
+	}
+	if got := p.AskCommand("# don't\necho ${#x}; git push x"); got != "" {
+		t.Errorf("AskCommand = %q, want none", got)
+	}
 	// known limit (spec 7b §2, Q207): the later line of a multi-line quoted string is checked as a command.
 	if blocked, _ := p.CheckCommand("echo 'x\nsudo ls'"); !blocked {
 		t.Error("multi-line quoted string not over-matched")
