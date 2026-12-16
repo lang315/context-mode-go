@@ -42,7 +42,7 @@ func TestExecuteFileOutsideProject(t *testing.T) {
 	text, isErr := h.call("ctx_execute_file", fmt.Sprintf(`{"path":%q,"language":"shell","code":"echo hi"}`, outside))
 	want := `File access blocked: "` + outside + `" resolves outside the project root (` + h.Project + `). ` +
 		`context-mode confines ctx_execute_file to the workspace so it cannot be used to bypass the host's sandbox/permission controls (issue #852). ` +
-		`To intentionally process a file outside the project, add a host allow rule, e.g. "permissions": { "allow": ["Read(` + outside + `)"] } in your settings.`
+		`To intentionally process a file outside the project, add a host allow rule, e.g. "permissions": { "allow": ["Read(/` + outside + `)"] } in your settings.`
 	if !isErr || text != want {
 		t.Errorf("got %v %q", isErr, text)
 	}

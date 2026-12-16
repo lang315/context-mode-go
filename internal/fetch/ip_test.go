@@ -56,7 +56,7 @@ func TestClassifyIP(t *testing.T) {
 		{"fd12:3456::1", false, true},
 		// IPv6 public
 		{"2001:4860:4860::8888", false, false},
-		{"fec0::1", false, false}, // just past fe80::/10
+		{"fec0::1", false, true}, // just past fe80::/10: site-local fec0::/10 is private (upstream security spec §4)
 		{"fe7f::1", false, false},
 		{"fe8::1", false, false}, // 0fe8:: — TS string prefix check got this wrong
 		// IPv4-mapped IPv6 uses the IPv4 rules
@@ -88,7 +88,7 @@ func dialErr(t *testing.T, strict bool, r *net.Resolver, addr string) error {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	c, err := dialContext(strict, r)(ctx, "tcp", addr)
+	c, err := dialContext(strict, r, nil)(ctx, "tcp", addr)
 	if c != nil {
 		c.Close()
 	}
@@ -192,5 +192,34 @@ func TestDialerChecksResolvedIPNotHostname(t *testing.T) {
 	}
 	if se.host != "evil.test" || se.ip != "127.0.0.1" || se.verdict != "private" {
 		t.Fatalf("got %+v", se)
+	}
+}
+
+func TestClassifyIPv2Ranges(t *testing.T) {
+	for _, c := range []struct {
+		ip               string
+		blocked, private bool
+	}{
+		{"64:ff9b::a9fe:a9fe", true, false},
+		{"2002:a9fe:a9fe::", true, false},
+		{"::169.254.169.254", true, false},
+		{"64:ff9b::a00:1", false, true},
+		{"100.64.0.1", false, true},
+		{"100.100.100.200", false, true},
+		{"198.18.0.1", false, true},
+		{"198.19.255.255", false, true},
+		{"fec0::1", false, true},
+		{"64:ff9b:1::1", false, true},
+		{"::", true, false},
+		{"::1", false, true},
+		{"100.128.0.1", false, false},
+		{"198.20.0.1", false, false},
+		{"8.8.8.8", false, false},
+		{"64:ff9b::808:808", false, false},
+	} {
+		b, p := ClassifyIP(net.ParseIP(c.ip))
+		if b != c.blocked || p != c.private {
+			t.Errorf("ClassifyIP(%s) = %v, %v; want %v, %v", c.ip, b, p, c.blocked, c.private)
+		}
 	}
 }

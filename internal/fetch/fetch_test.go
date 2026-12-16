@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -251,5 +252,107 @@ func TestFetchTimeout(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), srv.URL) {
 		t.Fatalf("error should not repeat the URL: %v", err)
+	}
+}
+
+// In strict mode a 198.18/15 answer passes only for a host name, and only when
+// the resolver is a Fake-IP proxy (upstream security spec §4, Q31).
+func TestFakeIPExemption(t *testing.T) {
+	r := fakeResolver(func(name string, ty dnsmessage.Type) []net.IP {
+		if name == "example.test." && ty == dnsmessage.TypeA {
+			return []net.IP{net.ParseIP("198.18.0.5")}
+		}
+		return nil
+	})
+	var calls atomic.Int32
+	probe := func(answer bool) func(context.Context) bool {
+		return func(context.Context) bool { calls.Add(1); return answer }
+	}
+	dial := func(strict bool, fakeIP func(context.Context) bool, addr string) error {
+		ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+		defer cancel()
+		c, err := dialContext(strict, r, fakeIP)(ctx, "tcp", addr)
+		if c != nil {
+			c.Close()
+		}
+		return err
+	}
+	var se *ssrfError
+
+	if err := dial(true, probe(true), "example.test:80"); errors.As(err, &se) {
+		t.Errorf("(a) strict, Fake-IP resolver: want no SSRF error, got %v", err)
+	}
+	if err := dial(true, probe(false), "example.test:80"); err == nil || !strings.Contains(err.Error(), "(private)") {
+		t.Errorf("(b) strict, real resolver: want (private), got %v", err)
+	}
+	if err := dial(true, probe(true), "198.18.0.5:80"); err == nil || !strings.Contains(err.Error(), "(private)") {
+		t.Errorf("(c) strict, IP literal: want (private), got %v", err)
+	}
+	calls.Store(0)
+	if err := dial(false, probe(true), "example.test:80"); errors.As(err, &se) {
+		t.Errorf("(d) non-strict: want no SSRF error, got %v", err)
+	}
+	if n := calls.Load(); n != 0 {
+		t.Errorf("(d) non-strict: probe called %d times, want 0", n)
+	}
+}
+
+// The probe resolves a random .invalid name once and caches the verdict.
+func TestFakeIPProbe(t *testing.T) {
+	var lookups atomic.Int32
+	resolver := func(ips ...string) func() *net.Resolver {
+		return func() *net.Resolver {
+			return fakeResolver(func(name string, ty dnsmessage.Type) []net.IP {
+				if !strings.HasSuffix(name, ".invalid.") || ty != dnsmessage.TypeA {
+					return nil
+				}
+				lookups.Add(1)
+				var out []net.IP
+				for _, s := range ips {
+					out = append(out, net.ParseIP(s))
+				}
+				return out
+			})
+		}
+	}
+	p := fakeIPProbe(resolver("198.18.3.4"))
+	if !p(context.Background()) || !p(context.Background()) {
+		t.Error("Fake-IP answer: want true")
+	}
+	if n := lookups.Load(); n != 1 {
+		t.Errorf("lookups = %d, want 1 (cached)", n)
+	}
+	if fakeIPProbe(resolver())(context.Background()) {
+		t.Error("NXDOMAIN: want false")
+	}
+	if fakeIPProbe(resolver("198.18.3.4", "8.8.8.8"))(context.Background()) {
+		t.Error("mixed answer: want false")
+	}
+}
+
+// Every hop carries a cmgo User-Agent with no URL in it, and Accept: */*.
+func TestFetchHeaders(t *testing.T) {
+	var mu sync.Mutex
+	var seen []http.Header
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		seen = append(seen, r.Header.Clone())
+		mu.Unlock()
+		if r.URL.Path == "/" {
+			http.Redirect(w, r, "/next", http.StatusFound)
+			return
+		}
+		fmt.Fprint(w, "ok")
+	}))
+	defer srv.Close()
+	mustFetch(t, testFetcher(false), srv.URL+"/")
+	if len(seen) != 2 {
+		t.Fatalf("requests = %d, want 2", len(seen))
+	}
+	for i, h := range seen {
+		ua := h.Get("User-Agent")
+		if !strings.HasPrefix(ua, "cmgo/") || strings.Contains(ua, "http") || h.Get("Accept") != "*/*" {
+			t.Errorf("hop %d: User-Agent %q, Accept %q", i, ua, h.Get("Accept"))
+		}
 	}
 }

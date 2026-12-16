@@ -1,7 +1,9 @@
 package routing
 
 import (
+	neturl "net/url"
 	"os"
+	"strings"
 
 	"github.com/lang315/context-mode-go/internal/hookio"
 	"github.com/lang315/context-mode-go/internal/security"
@@ -65,6 +67,9 @@ func Route(toolName string, toolInput *hookio.Object, subagent bool, d Deps) Dec
 			return Decision{}
 		}
 		url, _ := toolInput.String("url")
+		if neverDenyHost(url) {
+			return Decision{}
+		}
 		return Decision{Action: "deny", Reason: webFetchMessage(url), Redirect: &Redirect{
 			Tool: "WebFetch", Type: "webfetch-redirected", BytesAvoided: 16384, Summary: hookio.JSPrefix(url, 200),
 		}}
@@ -72,6 +77,22 @@ func Route(toolName string, toolInput *hookio.Object, subagent bool, d Deps) Dec
 		return routeAgent(toolInput)
 	}
 	return Decision{}
+}
+
+// neverDenyHost reports whether rawURL's host is, or is under, one of Claude's
+// own artifact hosts, which WebFetch must reach (U: contracts/constants.ts:351-352).
+func neverDenyHost(rawURL string) bool {
+	u, err := neturl.Parse(rawURL)
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	for _, d := range []string{"claude.ai", "claude.site", "claudeusercontent.com"} {
+		if host == d || strings.HasSuffix(host, "."+d) {
+			return true
+		}
+	}
+	return false
 }
 
 // canRedirect ports mcpRedirect (routing.mjs:28-32): the redirects that

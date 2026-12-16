@@ -1,0 +1,82 @@
+# Gap analysis: MCP tool surface, cmgo (TS 1.0.169 port) vs upstream v2.2.7
+
+U = upstream-v2 clone, paths under `src/`. G = cmgo `internal/mcpserver/`.
+Size: S <1 day, M 1-3 days, L >3 days. "Noticed" = the model sees a different tool name, schema, or reply text.
+Method: read-only; source read, nothing executed.
+
+## Server level
+
+| ID | Upstream v2 | cmgo now | Why it matters on Claude Code | Size | Noticed |
+|---|---|---|---|---|---|
+| S1 | Server sends MCP `instructions` (U `prompt/instructions.md`, 3 short paragraphs, cap 2048 chars; U `entries/server.ts:417`). Server key `context-mode`. | `mcp.NewServer(..., nil)`: no instructions (G `server.go:30`). Server key `cmgo`, tool prefix `mcp__cmgo__`. | Routing text now arrives only through hooks. v2 relies on the MCP instructions. A port would move or duplicate that text. Tool-name prefix is baked into the hook strings. | S | Yes |
+| S2 | Tool descriptions are tiny: 257-963 bytes each, whole surface capped at 8000 chars (`DESCRIPTION_CAP` 1024, `SURFACE_CAP` 8000, U `contracts/constants.ts`). Each starts with `Example: \`ctx_x({...}). Required: ...\`` (U `prompt/tools/*.md`). | Long TS-1.0.169 descriptions, roughly 15-20 KB total (WHEN / WHEN NOT / RETURNS / EXAMPLE blocks, G `*.go` desc consts). | Per-session tool-list tokens drop sharply. Habits that depend on the long WHEN text change. | M (rewrite 9 descriptions) | Yes |
+| S3 | Strict schemas: unknown field returns `UNKNOWN_FIELD`; a bad call returns one line "what was wrong. Correct call: ctx_x({...})" (U `tools/registry.ts:invalidCallLine`). | Loose coercion (strings to numbers/arrays, `Args` getters, G `args.go`), unknown fields ignored. | cmgo is lenient where v2 is strict. Different error text on a bad call. | M | Yes (only on bad calls) |
+| S4 | `readOnly` / `alwaysLoad` flags per tool (ctx_execute alwaysLoad, search/resume/stats readOnly; U `registry.ts:41`). | Annotations per tool (read-only/destructive hints), no alwaysLoad. | Claude Code deferred-tool loading: v2 marks ctx_execute always-loaded. Not in cmgo. | S | No |
+| S5 | Every reply capped at `OUTPUT_CAP` 16,384 B (U `sandbox/cap.ts`). Each tool journals one row (`kind` cmd/index) on its own. | Per-tool caps: batch 80 KB, search 40 KB, no global cap (G `batch.go:30`, `search.go:19`). | v2 replies are much smaller and bounded. | M | Yes |
+
+## A. Missing features (v2 has, cmgo lacks)
+
+| ID | Upstream | cmgo | Why it matters | Size | Noticed |
+|---|---|---|---|---|---|
+| T1 | `ctx_index` tool: `path` (file OR folder), `content`, `url`, `source`; exactly one of path/content/url (U `tools/index.ts:25-35`, `:146`). | No ctx_index. Search/empty-KB text still mentions `ctx_index(content, source)` which does not exist in cmgo (G `search.go:101`, a TS-parity wart). | Cannot index a local doc or folder, or arbitrary text, for later search. | M | Yes |
+| T2 | Folder indexing: `walkDir` honours nested `.gitignore`, negation, symlink containment, skips non-UTF-8 binary files, label = project-relative path with forward slashes (U `index/walk.ts`, `tools/index.ts:78-101`). | None (cmgo has no path indexing at all). | Docs/codebase indexing for repeated queries. | M | Yes |
+| T3 | `ctx_resume({session?, seq?})`: read-only state block <= 2048 B (last task, last request, files changed, open errors, `source sN` list, recall units), or one full row by `seq` (U `tools/resume.ts`). Compaction pointer line names it (U `constants.ts:123`). | None. Resume is done by the `sessionstart` hook directive plus `ctx_search(sort:"timeline")` and `source:"session-events"` (G `search.go:99,210`). | v2 lets the model re-pull state on demand, after compaction, with no hook. cmgo only injects once. | M-L (needs a renderer over session_events) | Yes |
+| T4 | `ctx_search` `scope`: `session` / `worktree` (default) / `project` (U `search.ts:23-30`). Rows carry session_id and worktree. | Project-only. No scope param (G `search.go:100`). Store has no worktree column. | Single user, single project per dir; low value unless worktrees matter. | M (schema migration) | Yes |
+| T5 | `ctx_search` `offset` (relevance paging) and `after` (timeline cursor, epoch ms), with `More: ctx_search({...offset:N})` lines (U `search.ts:156-170,449-470`). | No paging; `limit` per query (default 3, cmgo caps at 2 per query, G `search.go:182`). | Cannot read past the first hits. | M | Yes |
+| T6 | Ordered source read: `ctx_search({queries:[""], source})` returns the stored text in order, pages by byte `offset` (D-1372, U `search.ts:305-345`). Also an empty-query "source card" (U `:122`). | None. | Replaces re-reading a large indexed output; v2 hook handle lines depend on it. | M | Yes |
+| T7 | `source:"decision"` lists rows where the user answered a question (U `search.ts:141-150`, ADR-0009 8.2). | Has `source:"session-events"` instead (G `search.go:99`). No decision list. | Different memory surface. | M | Yes |
+| T8 | JSON-array sources answer with whole BM25-ranked rows plus a schema line, e.g. `5000 objects {id,title}` (U `search.ts:172-215`, `index/shape.ts`). | JSON chunked by key path at index time only (G store `chunk_json.go`); search returns snippets. | Big API-JSON queries stay small. | M | Yes |
+| T9 | `ctx_execute` `background` returns `started in background, pid N`; exposes `file` (CTX_FILE env), `summary:true` (echo block). | cmgo has `background` but partial-output semantics; no `summary`. | Minor. | S | Yes |
+| T10 | Lost-bet marker, handle names (`s1`..) for sources, `Same as above:` dedupe, lean hits (3 when top hit has all words), small-source share cap (U `search.ts:219-260`, `store/fts.ts:644-820`). | None. | Reduces search reply size. Single-user value moderate. | L | Yes |
+| T11 | Output cache of replaced results: hooks index big tool results; model re-queries by handle (U `constants.ts` REPLACE_*). | cmgo has `bash:<tool_use_id>` compaction for Bash only (CLAUDE.md). | Hook area, owned by another report. | n/a | n/a |
+
+## B. Changed behavior (same job, different shape)
+
+| ID | Upstream | cmgo | Why it matters | Size | Noticed |
+|---|---|---|---|---|---|
+| T12 | **ctx_execute reply**. Fits in 16 KB and no intent: raw output, bare on exit 0. Else head line `exit N · B bytes` + best whole chunks of the output (BM25 over `intent`, or preview 4096 B) + `ctx_search({queries:[...],source:...})` line. Non-zero exit: stderr appended (U `execute.ts:finish`, `:142-170`). | Output >5 KB with `intent`: index plus section titles with 120-char previews, `Searchable terms:` list; >100 KB without intent: indexed pointer; `Exit code: N\n\nstdout:...\n\nstderr:...` on error; echo block (G `execute.go:66-100`, `intent.go`). | The reply text is different and v2 returns real content chunks, not titles. cmgo returns up to 100 KB inline when no intent. | M | Yes |
+| T13 | ctx_execute schema: `language, code, file?, intent?, timeoutMs?(max 600000, default 600000), background?, summary?` (U `execute.ts:34-42`). Languages: shell, powershell, javascript, typescript, python, plus any runtime on PATH. Shell is `sh -c`. | `language` (12-value enum), `code, timeout, background, cwd, intent`; no default timeout ("host RPC governs"); shell language ruby, go, rust, php, perl, r, elixir, csharp built in (G `execute.go:118-175`, `executor/runtime.go:20-30`). | Param renamed `timeout` to `timeoutMs`; `cwd` dropped (v2 always runs in the project worktree); `summary` added. Model scripts that pass `cwd` or `timeout` would break against v2. | S-M | Yes |
+| T14 | **ctx_execute_file merged**: no separate tool; `ctx_execute({file})` sets env `CTX_FILE` and nothing else is injected (U `execute.ts:156-160`). | `ctx_execute_file(path, language, code)`: injects `FILE_CONTENT`, `FILE_CONTENT_PATH`, `file_path` per language (G `executor/script.go:37-58`). | Habit-breaking: existing prompts rely on `FILE_CONTENT`. Read-deny check applies in cmgo only (G `executefile.go:36`); v2 uses containment root. | M | Yes |
+| T15 | **ctx_batch**: `commands: string[]`, `queries: string[]` both min 1. No labels, no concurrency, no timeout, no cwd, no query_scope. Commands run one at a time; output indexed as one source `ctx_batch:<turn>:<n>`; replies are `## <query>` blocks of whole chunks, `more: ctx_search({queries:[...], source:...})` footer, `exit N` line when last command fails; <=16 KB; ingest budget 500 MB (U `batch.ts:25-28,228-294`). | `ctx_batch_execute`: `commands: [{label, command}]`, `queries`, `timeout`, `concurrency` 1-8, `cwd`, `query_scope batch|global`; reply `Executed N commands...`, `## Commands`, `## Indexed Sections`, per-query hits (3 per query, 3000 B snippets, 80 KB cap), `Searchable terms for follow-up` (G `batch.go:30-60,150-235`). | Different reply, much smaller in v2. Tool renamed and schema incompatible (label objects vs strings). Model sees all of it. | M | Yes |
+| T16 | **Search ranking**: porter + trigram FTS, RRF (k=60) fused, typo correction from index vocabulary; order: current session, then worktree, then score; BM25 title weight 1.0; snippet <=800 B, whole fenced code blocks up to 2048 B (U `store/fts.ts:27-100,364-440`, `constants.ts:91-92`). | Porter + trigram + fuzzy fallback (`SearchWithFallback`), snippets up to 1500 B (G `search.go:17-18`, `store/search.go`, `fallback.go`). Hit format `--- [origin | ts | source] ---\n### title`. | Similar families, different fusion and snippet policy. cmgo is a TS-1.0.169 port; v2 re-tuned. Needs a diff of ranking on a sample corpus; not measured here. | M | Partly |
+| T17 | **Search reply format**: `Query "q":` then lines `label #ord: snippet`, `Same as above:` and `More: ctx_search(...)`; zero hit: `No hits in scope "worktree" across N source(s).`; 5 hits per reply (`SEARCH_REPLY_HITS`), page 20 for the decision list (U `search.ts:65-82,300-345`). | `## q\n\n--- [current-session | ts | source] ---\n### title\n\nsnippet`, `No results found.`, throttle footers (G `search.go:140-190`). | Different. Model-visible. | M | Yes |
+| T18 | **No flood guard in v2**: replies are bounded by design and `More:` paging. | Flood guard: calls 4-8 in 60 s return 1 result; call 9+ blocked with "STOP making individual search calls" (G `floodguard.go`, `search.go:132-150`). | cmgo can block a legitimate session after 8 searches; v2 never refuses. Easy to drop. | S | Yes |
+| T19 | **ctx_search params**: `queries, scope, source, offset, sort, after`. No `limit`, no `contentType`. | `queries, limit(3), source, contentType code|prose, sort` (G `search.go:100-115`). | `limit` and `contentType` exist only in cmgo. | S | Yes |
+| T20 | **Timeline sort**: oldest-first across session, prior sessions, memory; line `[ISO ts] label #seq first-line`; paged by `after` (U `search.ts:347-395`). Memory files read live from the worktree (CLAUDE.md, AGENTS.md...) and merged into default hits (2 per query) (U `index/auto-memory.ts`). | Timeline returns newest N overall, shown oldest first (G `search.go:230-260`). Auto-memory only in timeline mode, from `~/.claude/projects/*/memory` (G `memory.SearchAutoMemory`). | cmgo memory = Claude auto-memory dir; v2 = project instruction files. Different data. | M | Yes |
+| T21 | **ctx_index url / ctx_fetch_and_index merge**: `ctx_index({url})` uses `safeFetch` (SSRF per hop, proxy env), HTML to readable Markdown (`htmlToReadable`), raw HTML kept as `"<label> (raw)"`, 600 s timeout; reply `Indexed 1 source(s), N chunk(s) from sN. ...` (U `index.ts:150-190`, `sandbox/fetch.ts`, `index/html-text.ts`). No preview in the reply. | `ctx_fetch_and_index`: `url`/`source` or `requests[]`, `concurrency`, `force`, `ttl`, 24 h cache; reply has 3 KB preview and `You MUST call ctx_search()` text; 50 MB body cap, 30 s timeout (G `fetchindex.go:18-60`, `fetchindex_format.go:12-110`, `fetch/fetch.go:37-47`). | Different tool name, args, reply. v2 has no TTL cache and no batch. DENY_WEBFETCH in v2 names `ctx_index` and `ctx_search` (U `constants.ts:296`) so the hook redirect text changes. SSRF: v2 blocks private ranges always (+Fake-IP DNS exemption); cmgo only with `CMGO_FETCH_STRICT=1` (CLAUDE.md). | M | Yes |
+| T22 | **ctx_purge**: `session?, source?, project?(bool)`; exactly one scope, no `confirm`; replies fixed lines (`PURGE_SUMMARY`) (U `purge.ts:21-26,60-95`). Source scope exists (by label or short handle). | `confirm` (required true), `sessionId`, `scope session|project`; cancel text; no source scope (G `purge.go:20-105`). | Param names changed (`sessionId` to `session`, `scope` to `project:true`); v2 adds `source`; v2 drops `confirm`. Model-visible. | S | Yes |
+| T23 | **ctx_stats**: no inputs; one report with bars, per tool, per agent, a Markdown table; "Show the text block to the user unchanged" (U `stats.ts`, 529 lines; `prompt/tools/ctx_stats.md`). | `stats.Format` report: session, per tool, memory, project, lifetime (G `ctxstats.go`, `internal/stats`). | Different layout; cmgo is Claude-only and has its own spec. Low value. | M | Yes |
+| T24 | **ctx_doctor**: D1-D11 table; FAIL rows carry cause, fix, docs link; whole report indexed under `ctx_doctor:report` when >4096 B; includes hook round-trip timing, DB integrity check with healing, `gh issue` hint (U `doctor.ts`). | `[OK]/[WARN]/[FAIL]` text from `internal/doctor` (G `doctor.go`). | Equivalent intent, different checks (Node/node:sqlite checks irrelevant to Go). | S-M | Yes |
+| T25 | **ctx_upgrade**: `mode upgrade|uninstall`, `confirmDelete`; runs the host update command, rewrites own entries, returns change table + restart note (U `upgrade.ts`). | Returns a shell command (`cmgo upgrade`) for the model to run (G `upgrade.go`). Takes no inputs. | v2's uninstall mode has no cmgo counterpart; cmgo already has `cmgo uninstall` CLI. | S | Yes |
+
+## C. Renamed / merged (v2 name -> cmgo name)
+
+| ID | v2 | cmgo | Notes |
+|---|---|---|---|
+| T26 | `ctx_batch` | `ctx_batch_execute` | Schema also differs (T15). Hook/skill text in cmgo uses the long name. |
+| T27 | `ctx_index` (url branch) | `ctx_fetch_and_index` | Merged into one tool with path/content (T21). |
+| T28 | `ctx_execute({file})` | `ctx_execute_file` | Merged (T14). |
+| T29 | `ctx_resume` | none | Replaced by hook directive plus `ctx_search(sort:"timeline")` (T3). |
+| T30 | Param renames | | `timeoutMs`/`timeout`, `session`/`sessionId`, `project`/`scope`. Also `source` in purge. |
+
+## D. v2 dropped what cmgo has
+
+| ID | cmgo has | v2 | Why it matters |
+|---|---|---|---|
+| T31 | Flood guard with throttle footers (T18). | Dropped. | Candidate removal; fewer tokens, fewer refusals. |
+| T32 | `ctx_batch_execute` `concurrency` 1-8, per-command timeout, `cwd`, `query_scope:"global"`. | Dropped; commands are sequential. | Loses parallel I/O speedup. |
+| T33 | `ctx_execute` `cwd`, 12-language enum, no timeout default. | `cwd` dropped, 5 named + any PATH runtime, 600 s default. | Minor; mind the 600 s cap and the shell is `sh`. |
+| T34 | `ctx_fetch_and_index` `requests[]`, `concurrency`, `ttl`/`force` cache, 24 h TTL, 14-day cleanup. | Dropped. One URL per call, always refetched. | Repeat docs lookups cost a refetch. |
+| T35 | `ctx_search` `limit`, `contentType`, `source:"session-events"`. | Dropped. | `contentType:"code"` is the only code/prose filter; v2 keeps code fences whole instead. |
+| T36 | Python read counters (`CMGO_PY_COUNTERS`), `FILE_CONTENT` injection, fetch cache. | Dropped. | cmgo-specific extras. |
+| T37 | Confirm-gated purge (`confirm:true`). | No confirm. | Safety net is gone; `ctx_purge` is destructive with one call. |
+| T38 | Throttle/ledger stats categories. | Different stats. | n/a |
+
+## Could not determine
+
+- Whether Claude Code actually shows server `instructions` in cmgo's current setup: hooks inject their own routing block, so S1 may be redundant today. Not checked in the live ~/.claude.
+- Search quality delta (T16): no corpus run. The ranking pipelines look similar in design (porter+trigram+RRF); real recall/precision differences would need a benchmark.
+- Exact total description bytes for cmgo (S2): my awk estimate (about 3.3 KB execute, 3.5 KB search) includes schema neighbors; treat as +-30%.
+- Did not read `stats.ts`, `doctor.ts` and `upgrade.ts` beyond headers; T23-T25 are from headers, descriptions and docs/tools.md.
+- Did not check v2 hook text (`src/prompt/hooks`), which would show exactly how the model is told to call these tools. Another area.
+- v2 `index/chunk.ts` (397 lines) vs cmgo `store/chunk_*.go` chunking differences not compared; only the 4096 B max chunk is common (`MAX_CHUNK_BYTES` / `ChunkMaxBytes`).

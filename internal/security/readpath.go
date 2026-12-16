@@ -3,7 +3,9 @@ package security
 import (
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -22,7 +24,9 @@ func (p *Policy) CheckReadPath(path string) error {
 				`(%s). context-mode confines ctx_execute_file to the workspace so it `+
 				`cannot be used to bypass the host's sandbox/permission controls (issue #852). `+
 				`To intentionally process a file outside the project, add a host allow rule, `+
-				`e.g. "permissions": { "allow": ["Read(%s)"] } in your settings.`, path, p.projectDir, path)
+				`e.g. "permissions": { "allow": ["Read(%s)"] } in your settings.`, path, p.projectDir,
+				// "//" marks an absolute Read rule (spec §3); TS suggested the bare path.
+				"/"+resolveIn(p.projectDir, path))
 		}
 	}
 	if glob, ok := matchFileRules(cands, rules, func(r *fileRules) []fileRule { return r.readDeny }); ok {
@@ -42,7 +46,8 @@ func resolveIn(root, p string) string {
 // pathCandidates ports the candidate set of evaluateFilePath
 // (security.ts:628-638): the raw input, the path resolved against the project
 // root, and its realpath when it exists. Backslash normalisation is dropped
-// with Windows support.
+// with Windows support. cmgo adds the OS-order realpath of a path with ".."
+// and the project-spelled form of a realpath inside a symlinked root.
 func pathCandidates(path, root string) []string {
 	cands := []string{path}
 	if root == "" {
@@ -50,10 +55,39 @@ func pathCandidates(path, root string) []string {
 	}
 	lexical := resolveIn(root, path)
 	cands = append(cands, lexical)
-	if real, err := filepath.EvalSymlinks(lexical); err == nil {
+	realRoot, rootErr := filepath.EvalSymlinks(root)
+	addReal := func(real string) {
 		cands = append(cands, real)
+		// Rules are anchored at root as spelled; when root itself goes through
+		// a symlink, also give a realpath inside it in root's spelling (R3).
+		if rootErr == nil && realRoot != root {
+			if rel, err := filepath.Rel(realRoot, real); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				cands = append(cands, filepath.Join(root, rel))
+			}
+		}
+	}
+	if real, err := filepath.EvalSymlinks(lexical); err == nil {
+		addReal(real)
+	}
+	if raw := rawJoin(root, path); hasDotDot(raw) {
+		if real, err := filepath.EvalSymlinks(raw); err == nil {
+			addReal(real) // the file the OS opens (R2)
+		}
 	}
 	return cands
+}
+
+// rawJoin joins path to root without cleaning, so ".." keeps the meaning the
+// OS gives it: applied after the symlinks before it are followed.
+func rawJoin(root, path string) string {
+	if filepath.IsAbs(path) {
+		return path
+	}
+	return root + string(filepath.Separator) + path
+}
+
+func hasDotDot(p string) bool {
+	return slices.Contains(strings.Split(p, string(filepath.Separator)), "..")
 }
 
 // matchFileRules ports the matching loop of evaluateFilePath
@@ -63,7 +97,7 @@ func matchFileRules(cands []string, rules []*fileRules, pick func(*fileRules) []
 	for _, r := range rules {
 		for _, fr := range pick(r) {
 			for _, c := range cands {
-				if fr.re.MatchString(c) {
+				if fr.re.MatchString(c) || fr.dir != nil && fr.dir.MatchString(c) {
 					return fr.glob, true
 				}
 			}
@@ -73,7 +107,9 @@ func matchFileRules(cands []string, rules []*fileRules, pick func(*fileRules) []
 }
 
 // isPathInsideProject ports security.ts:686-730: the resolved path must be
-// inside root, and when both exist their realpaths must be too (symlink escape).
+// inside root, and its realpath inside root's realpath (symlink escape).
+// Unlike TS, a path that does not exist yet is resolved through its nearest
+// existing ancestor (upstream security spec §3, C7).
 func isPathInsideProject(path, root string, fold bool) bool {
 	if root == "" {
 		return true
@@ -83,12 +119,44 @@ func isPathInsideProject(path, root string, fold bool) bool {
 	if !within(root, lexical, fold) {
 		return false
 	}
-	realRoot, err1 := filepath.EvalSymlinks(root)
-	real, err2 := filepath.EvalSymlinks(lexical)
-	if err1 == nil && err2 == nil && !within(realRoot, real, fold) {
-		return false
+	realRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return true
 	}
-	return true
+	// Lexical cleaning applies ".." before a symlink that precedes it; the OS
+	// does not. Resolve the raw path in OS order, and fail closed if it does
+	// not resolve.
+	if raw := rawJoin(root, path); hasDotDot(raw) {
+		real, err := filepath.EvalSymlinks(raw)
+		if err != nil || !within(realRoot, real, fold) {
+			return false
+		}
+	}
+	real, ok := realpathNearest(lexical)
+	return ok && within(realRoot, real, fold)
+}
+
+// realpathNearest returns the realpath of p's nearest existing ancestor,
+// joined with the components below it that do not exist. It returns false
+// when an entry exists but does not resolve (a dangling or looping symlink):
+// its target is unknown, so it may lead outside. This goes beyond upstream v2,
+// whose existsSync follows links and has the same gap.
+func realpathNearest(p string) (string, bool) {
+	tail := ""
+	for {
+		if real, err := filepath.EvalSymlinks(p); err == nil {
+			return filepath.Join(real, tail), true
+		}
+		if _, err := os.Lstat(p); err == nil {
+			return "", false
+		}
+		parent := filepath.Dir(p)
+		if parent == p {
+			return filepath.Join(p, tail), true
+		}
+		tail = filepath.Join(filepath.Base(p), tail)
+		p = parent
+	}
 }
 
 // within ports the inner helper of security.ts:696-713.
