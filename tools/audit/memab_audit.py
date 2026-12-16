@@ -90,7 +90,8 @@ def scan(lines):
                 out = json.loads(a.get("stdout") or "{}")
             except ValueError:
                 out = None
-            ctx = out.get("hookSpecificOutput", {}).get("additionalContext", "") if isinstance(out, dict) else ""
+            hso = out.get("hookSpecificOutput") if isinstance(out, dict) else None
+            ctx = hso.get("additionalContext", "") if isinstance(hso, dict) else ""
             if isinstance(ctx, str) and "<session_knowledge" in ctx:
                 cur["group"] = GROUPS[0] if jslen(ctx) > SPILL else (GROUPS[1] if cur["ts"] < CUT else GROUPS[2])
             continue
@@ -253,6 +254,9 @@ def self_test():
         {"type": "attachment", "attachment": {"type": "hook_success", "hookName": "SessionStart:compact", "command": None, "stdout": "{}"}},
         {"type": "attachment", "attachment": {"type": "hook_success", "hookName": "SessionStart:compact", "command": "cmgo-hook sessionstart", "stdout": "[1]"}},
         {"type": "attachment", "attachment": {"type": "hook_success", "hookName": "SessionStart:compact", "command": "cmgo-hook sessionstart", "stdout": "null"}},
+        {"type": "attachment", "attachment": {"type": "hook_success", "hookName": "SessionStart:compact", "command": "cmgo-hook sessionstart", "stdout": '{"hookSpecificOutput": null}'}},
+        {"type": "attachment", "attachment": {"type": "hook_success", "hookName": "SessionStart:compact", "command": "cmgo-hook sessionstart", "stdout": '{"hookSpecificOutput": [1]}'}},
+        {"type": "attachment", "attachment": {"type": "hook_success", "hookName": "SessionStart:compact", "command": "cmgo-hook sessionstart", "stdout": '{"hookSpecificOutput": {"additionalContext": null}}'}},
         hook(9981),
         {"type": "assistant", "requestId": "n1", "message": {"content": [{"type": "tool_use", "name": "Bash", "input": {"command": None}}]}},
         use("n2", "Edit"),
