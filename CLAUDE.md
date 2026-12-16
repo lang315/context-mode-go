@@ -59,6 +59,7 @@ Golden tests (`golden_test.go` in `store`, `mcpserver`, `fetch`, `routing`, `cap
 
 - cmgo is installed live on this machine: `~/go/bin/cmgo` and `cmgo-hook` serve the real `~/.claude`. When you run a binary by hand, point `CMGO_DIR`, `HOME` and `CLAUDE_CONFIG_DIR` at a scratch dir. Run `cmgo install`, `cmgo import` or `go install` only when the owner asks.
 - The TS repo is reference only. Never run `npm install`, `scripts/postinstall.mjs` or `start.mjs` there: they write the real `~/.claude`.
+- Upstream mksglu/context-mode is cloned at `upstream/context-mode` (gitignored), the one reference for the v2 surface. Read it with git and read tools only (`git log`, `git show <tag>:<path>`); never run npm, node or any of its scripts there. To generate goldens, copy it to a scratch dir and check out the tag you need there.
 - In a shell command that also runs `pkill`/`pgrep`, build the process marker at runtime. A literal marker matches the shell itself.
 - `python3 -I` still writes `bench/__pycache__`. It is excluded in `.git/info/exclude`; never commit it.
 - Import grouping: stdlib first, then a blank line, then module imports (`github.com/lang315/context-mode-go/...` with third-party).
