@@ -339,6 +339,15 @@ func TestSearchSessionEvents(t *testing.T) {
 	wantReply(t, h, `{"queries":["keep"],"source":"session-events"}`, "Query \"keep\":\ndecision #3: keep\nmore", false)
 }
 
+// Ranking spec §8: session-events search is unchanged, so an event hit found by
+// two queries is printed for both, never as Same as above.
+func TestSearchSessionEventsNoDedupe(t *testing.T) {
+	h := searchHarness(t)
+	h.events("s1", "", store.Event{Type: "t", Category: "decision", Priority: 2, Data: "keep both"})
+	wantReply(t, h, `{"queries":["keep","both"],"source":"session-events"}`,
+		"Query \"keep\":\ndecision #1: keep both\nQuery \"both\":\ndecision #1: keep both", false)
+}
+
 // PR 4 spec §8: scope:"session" narrows session events to this session.
 func TestSearchSessionEventsScope(t *testing.T) {
 	h := searchHarness(t)

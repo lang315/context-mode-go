@@ -299,7 +299,8 @@ func (s *searcher) hitsReply(fetched [][]hit) (string, error) {
 		for i, h := range page {
 			key := [2]int64{h.id, h.ord}
 			name := shownLabel(h.label, h.id)
-			if shown[key] {
+			// A session event hit (id 0) is never deduped: that search is unchanged (ranking spec §8).
+			if shown[key] && h.id != 0 {
 				if ords[name] == nil {
 					again = append(again, name)
 				}
@@ -316,7 +317,7 @@ func (s *searcher) hitsReply(fetched [][]hit) (string, error) {
 				break
 			}
 			lines, used = append(lines, line), used+len(line)+1
-			shown[key], mine[h.id] = true, true
+			shown[key], mine[h.id] = true, true // mine[0] is harmless: an event hit has bytes -1
 			spent[h.id] += len(line) + 1
 		}
 		if len(again) > 0 {
