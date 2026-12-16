@@ -100,9 +100,20 @@ func TestEmbeddedRubyBacktickMultiline(t *testing.T) {
 		"x = `rm -rf /tmp/a`",
 		"# don`t do this\nx = `rm -rf /tmp/a`",          // a stray backtick on an earlier line
 		"puts \"use ` for shell\"\nx = `rm -rf /tmp/a`", // same, inside a string
+		"a = `ls`\nb = `rm -rf\n /x`",                   // a one-line pair before a multi-line command
 	} {
 		if blocked, _, _ := p.CheckCodeMatch("ruby", code); !blocked {
 			t.Errorf("CheckCodeMatch(ruby, %q) not blocked", code)
 		}
+	}
+}
+
+// Code between two one-line pairs is Ruby, not a command: it must not be paired
+// into a span and checked.
+func TestEmbeddedRubyBetweenPairs(t *testing.T) {
+	p, _, home, _ := newTestPolicy(t)
+	writeFile(t, homeSettings(home), `{"permissions":{"deny":["Bash(rm *)"]}}`)
+	if blocked, cmd, _ := p.CheckCodeMatch("ruby", "x = `ls`\nrm = 1\ny = `pwd`"); blocked {
+		t.Errorf("blocked on %q", cmd)
 	}
 }
