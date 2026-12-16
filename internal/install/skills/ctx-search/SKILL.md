@@ -14,7 +14,7 @@ user-invocable: true
 4. Pass `source` when the user names an indexed label or a handle such as `s12`. With `queries: [""]` it reads that source whole, in order. With `queries: []` it shows the source's card.
 5. When a reply ends in a `More:` line, call it as given: it carries the next `offset`. `offset` is for relevance order only.
 6. Answer from the returned snippets and name their sources. Do not reread the raw files or pages they came from.
-7. If nothing matches, say so. To add content, use `ctx_index` for URLs or `ctx_batch` for command output.
+7. If nothing matches, say so. To add content, use `ctx_index` (a file, a folder, text or a URL) or `ctx_batch` for command output.
 
 ```json
 { "queries": ["token refresh", "auth middleware"] }

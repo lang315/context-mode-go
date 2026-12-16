@@ -17,6 +17,9 @@ import (
 // writeProjectFile writes body to <project>/name.
 func (h *harness) writeProjectFile(name, body string) {
 	h.t.Helper()
+	if err := os.MkdirAll(filepath.Dir(filepath.Join(h.Project, name)), 0o755); err != nil {
+		h.t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(h.Project, name), []byte(body), 0o644); err != nil {
 		h.t.Fatal(err)
 	}
@@ -85,7 +88,7 @@ func TestExecuteFileOutside(t *testing.T) {
 	}
 	for _, file := range []string{"../x", "link/x", "/etc/hosts"} {
 		got, isErr := h.call("ctx_execute", args("language", "shell", "file", file, "code", "touch marker"))
-		if !strings.HasPrefix(got, `File access blocked: "`) || !isErr {
+		if got != outsideRootLine(file, h.Project) || !isErr {
 			t.Errorf("%s: got %q (isError %v)", file, got, isErr)
 		}
 	}

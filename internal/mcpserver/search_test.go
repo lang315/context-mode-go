@@ -97,7 +97,7 @@ func TestSearchZeroHits(t *testing.T) {
 func TestSearchUnknownSource(t *testing.T) {
 	h := searchHarness(t)
 	wantReply(t, h, `{"queries":["alpha"],"source":"nope"}`,
-		"No hits in scope \"worktree\" across 0 source(s).\nSource \"nope\" is not a stored source in scope \"worktree\".", true)
+		"No hits in scope \"worktree\" across 0 source(s).\nSource \"nope\" is not a stored source in scope \"worktree\".\nctx_index stores one: ctx_index({content:\"...\", source:\"nope\"}).", true)
 	for _, l := range []string{"docs", "a", "b", "c", "d", "e"} {
 		h.index(l, store.Chunk{Title: "A", Content: "alpha"})
 	}

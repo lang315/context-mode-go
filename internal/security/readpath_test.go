@@ -1,11 +1,10 @@
 package security
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
-	"strconv"
 	"strings"
 	"testing"
 )
@@ -26,26 +25,25 @@ func symlink(t *testing.T, target, link string) {
 	}
 }
 
-func boundaryMessage(path, project string) string {
-	rule := "/" + resolveIn(project, path)
-	return `File access blocked: "` + path + `" resolves outside the project root (` + project +
-		`). context-mode confines ctx_execute's file argument to the workspace so it cannot be used to bypass ` +
-		`the host's sandbox/permission controls (issue #852). To intentionally process a file outside ` +
-		`the project, add a host allow rule, e.g. "permissions": { "allow": ["Read(` + rule + `)"] } in your settings.`
-}
+// outside is the want of checkErr for a path outside every root: the error
+// must be ErrOutside.
+const wantOutside = "\x00outside"
 
 func denyMessage(glob string) string {
 	return "File access blocked by security policy: path matches Read deny pattern " + glob
 }
 
-// checkErr asserts CheckReadPath(path) returns nil (want == "") or exactly want.
+// checkErr asserts CheckReadPath(path, [project]) returns nil (want == ""),
+// ErrOutside (want == wantOutside) or exactly want.
 func checkErr(t *testing.T, p *Policy, path, want string) {
 	t.Helper()
-	err := p.CheckReadPath(path)
+	_, err := p.CheckReadPath(path, []string{p.projectDir})
 	switch {
 	case want == "" && err != nil:
 		t.Errorf("CheckReadPath(%q) = %q, want nil", path, err)
-	case want != "" && (err == nil || err.Error() != want):
+	case want == wantOutside && !errors.Is(err, ErrOutside):
+		t.Errorf("CheckReadPath(%q) = %v, want ErrOutside", path, err)
+	case want != "" && want != wantOutside && (err == nil || err.Error() != want):
 		t.Errorf("CheckReadPath(%q) = %v,\nwant %q", path, err, want)
 	}
 }
@@ -66,11 +64,11 @@ func TestCheckReadPathBoundary(t *testing.T) {
 	checkErr(t, p, "data/../data/in.txt", "")
 
 	up := "../" + filepath.Base(outside) + "/secret.txt"
-	checkErr(t, p, up, boundaryMessage(up, project))
+	checkErr(t, p, up, wantOutside)
 	abs := filepath.Join(outside, "secret.txt")
-	checkErr(t, p, abs, boundaryMessage(abs, project))
-	checkErr(t, p, "/etc/passwd", boundaryMessage("/etc/passwd", project))
-	checkErr(t, p, "escape.txt", boundaryMessage("escape.txt", project))
+	checkErr(t, p, abs, wantOutside)
+	checkErr(t, p, "/etc/passwd", wantOutside)
+	checkErr(t, p, "escape.txt", wantOutside)
 }
 
 func TestCheckReadPathAllowRule(t *testing.T) {
@@ -89,11 +87,11 @@ func TestCheckReadPathAllowRule(t *testing.T) {
 	if realpath(t, outside) == outside {
 		checkErr(t, p, "log-link.txt", "")
 	} else {
-		checkErr(t, p, "log-link.txt", boundaryMessage("log-link.txt", project))
+		checkErr(t, p, "log-link.txt", wantOutside)
 	}
 	// * does not cross "/", so a deeper file is still outside and not allowed.
 	deep := filepath.Join(outside, "other", "x.txt")
-	checkErr(t, p, deep, boundaryMessage(deep, project))
+	checkErr(t, p, deep, wantOutside)
 }
 
 func TestCheckReadPathDenyCandidates(t *testing.T) {
@@ -213,10 +211,7 @@ func TestBoundaryNonExistingViaSymlink(t *testing.T) {
 	outside := t.TempDir()
 	symlink(t, outside, filepath.Join(project, "link"))
 
-	path := filepath.Join(project, "link", "new.txt")
-	if err := p.CheckReadPath(path); err == nil || !strings.HasPrefix(err.Error(), `File access blocked: "`) {
-		t.Errorf("CheckReadPath(%q) = %v, want boundary error", path, err)
-	}
+	checkErr(t, p, filepath.Join(project, "link", "new.txt"), wantOutside)
 	checkErr(t, p, filepath.Join(project, "sub", "new.txt"), "")
 }
 
@@ -226,33 +221,21 @@ func TestBoundaryDanglingSymlink(t *testing.T) {
 	symlink(t, filepath.Join(t.TempDir(), "missing"), filepath.Join(project, "link"))
 
 	for _, path := range []string{filepath.Join(project, "link"), filepath.Join(project, "link", "new.txt")} {
-		checkErr(t, p, path, boundaryMessage(path, project))
+		checkErr(t, p, path, wantOutside)
 	}
 	checkErr(t, p, filepath.Join(project, "sub", "new.txt"), "")
 }
 
-// The allow rule the boundary error suggests must admit the path when
-// written to settings as is (R1).
-func TestBoundaryAdviceWorks(t *testing.T) {
-	re := regexp.MustCompile(`"allow": \["(Read\(.*\))"\]`)
-	for _, rel := range []bool{false, true} {
-		p, project, _, _ := newTestPolicy(t)
-		outside := filepath.Join(filepath.Dir(project), "outside-"+filepath.Base(project))
-		writeFile(t, filepath.Join(outside, "x.txt"), "x")
-		path := filepath.Join(outside, "x.txt")
-		if rel {
-			path = "../" + filepath.Base(outside) + "/x.txt"
-		}
-		err := p.CheckReadPath(path)
-		if err == nil {
-			t.Fatalf("CheckReadPath(%q) = nil, want boundary error", path)
-		}
-		m := re.FindStringSubmatch(err.Error())
-		if m == nil {
-			t.Fatalf("no suggested rule in %q", err)
-		}
-		writeFile(t, sharedSettings(project), `{"permissions":{"allow":[`+strconv.Quote(m[1])+`]}}`)
-		checkErr(t, p, path, "")
+// An outside path is admitted by a Read() allow rule, with no root.
+func TestAllowRuleAdmitsOutside(t *testing.T) {
+	p, project, _, _ := newTestPolicy(t)
+	out := filepath.Join(filepath.Dir(project), "outside-"+filepath.Base(project))
+	writeFile(t, filepath.Join(out, "x.txt"), "x")
+	path := filepath.Join(out, "x.txt")
+	checkErr(t, p, path, wantOutside)
+	writeFile(t, sharedSettings(project), `{"permissions":{"allow":["Read(/`+path+`)"]}}`)
+	if root, err := p.CheckReadPath(path, []string{project}); root != "" || err != nil {
+		t.Fatalf("CheckReadPath = %q, %v; want \"\", nil", root, err)
 	}
 }
 
@@ -267,7 +250,7 @@ func TestBoundaryDotDotAfterSymlink(t *testing.T) {
 	symlink(t, filepath.Join(outside, "deep"), filepath.Join(project, "link"))
 
 	for _, path := range []string{filepath.Join(project, "link") + "/../secret.txt", "link/../secret.txt"} {
-		checkErr(t, p, path, boundaryMessage(path, project))
+		checkErr(t, p, path, wantOutside)
 	}
 	// With the outside allowed, a deny rule sees the real target.
 	writeFile(t, sharedSettings(project), `{"permissions":{"allow":["Read(/`+realOutside+`/**)"],"deny":["Read(/`+realOutside+`/secret.txt)"]}}`)
@@ -313,5 +296,94 @@ func TestDenyDirectoryRule(t *testing.T) {
 	p2, project2, home2, _ := newTestPolicy(t)
 	writeFile(t, homeSettings(home2), `{"permissions":{"allow":["Read(//`+filepath.Dir(project2)[1:]+`/sib)"]}}`)
 	path := filepath.Join(filepath.Dir(project2), "sib", "f.txt")
-	checkErr(t, p2, path, boundaryMessage(path, project2))
+	checkErr(t, p2, path, wantOutside)
+}
+
+func TestCheckReadPathRoots(t *testing.T) {
+	p, _, _, _ := newTestPolicy(t)
+	a, b := t.TempDir(), t.TempDir()
+	writeFile(t, filepath.Join(b, "f.txt"), "f")
+	roots := []string{a, b}
+	if root, err := p.CheckReadPath(filepath.Join(b, "f.txt"), roots); root != b || err != nil {
+		t.Errorf("file in b: %q, %v", root, err)
+	}
+	if _, err := p.CheckReadPath(filepath.Join(t.TempDir(), "f.txt"), roots); !errors.Is(err, ErrOutside) {
+		t.Errorf("file in neither: %v", err)
+	}
+	if root, err := p.CheckReadPath(filepath.Join(a, "new", "f.txt"), roots); root != a || err != nil {
+		t.Errorf("missing file under a: %q, %v", root, err)
+	}
+}
+
+// A relative path joins the project dir, never the root being tried.
+func TestCheckReadPathRootsRelative(t *testing.T) {
+	p, project, _, _ := newTestPolicy(t)
+	other := t.TempDir()
+	writeFile(t, filepath.Join(other, "f.txt"), "f")
+	if _, err := p.CheckReadPath("f.txt", []string{other}); !errors.Is(err, ErrOutside) {
+		t.Errorf("relative against another root: %v", err)
+	}
+	if root, err := p.CheckReadPath("f.txt", []string{other, project}); root != project || err != nil {
+		t.Errorf("relative inside the project: %q, %v", root, err)
+	}
+}
+
+func TestInsideRootSpellings(t *testing.T) {
+	tmp := t.TempDir()
+	writeFile(t, filepath.Join(tmp, "real", "f.txt"), "f")
+	symlink(t, filepath.Join(tmp, "real"), filepath.Join(tmp, "ln"))
+	realF := filepath.Join(realpath(t, tmp), "real", "f.txt")
+	if !insideRoot(realF, filepath.Join(tmp, "ln")) {
+		t.Error("a root spelled through a link does not admit the realpath")
+	}
+	if !insideRoot(filepath.Join(tmp, "ln", "f.txt"), realpath(t, filepath.Join(tmp, "real"))) {
+		t.Error("a realpath root does not admit a path spelled through the link")
+	}
+	if runtime.GOOS == "darwin" {
+		d, err := os.MkdirTemp("/tmp", "cmgo-roots-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.RemoveAll(d) })
+		if !insideRoot(filepath.Join(d, "x"), "/private"+d) {
+			t.Errorf("%s/x is not inside /private%s", d, d)
+		}
+	}
+}
+
+func TestInsideRootRejectsBadRoots(t *testing.T) {
+	p, project, _, _ := newTestPolicy(t)
+	writeFile(t, filepath.Join(project, "rel", "dir", "f.txt"), "f")
+	t.Chdir(project)
+	for _, root := range []string{"", "rel/dir", filepath.Join(project, "missing")} {
+		if insideRoot(filepath.Join(project, "rel", "dir", "f.txt"), root) {
+			t.Errorf("root %q admits a path", root)
+		}
+	}
+	if _, err := p.CheckReadPath(filepath.Join(project, "rel", "dir", "f.txt"), []string{""}); !errors.Is(err, ErrOutside) {
+		t.Errorf(`CheckReadPath with root "": %v`, err)
+	}
+}
+
+// Review Focus 4: <proj>/ln -> <outside>/x, so ln/../secret reads <outside>/secret.
+func TestCheckReadPathRootsDotDotAfterSymlink(t *testing.T) {
+	p, project, _, _ := newTestPolicy(t)
+	out := t.TempDir()
+	writeFile(t, filepath.Join(out, "x", "y"), "y")
+	writeFile(t, filepath.Join(out, "secret"), "s")
+	symlink(t, filepath.Join(out, "x"), filepath.Join(project, "ln"))
+	if _, err := p.CheckReadPath("ln/../secret", []string{project}); !errors.Is(err, ErrOutside) {
+		t.Errorf("ln/../secret: %v", err)
+	}
+}
+
+func TestReadDenied(t *testing.T) {
+	p, project, _, _ := newTestPolicy(t)
+	writeFile(t, sharedSettings(project), `{"permissions":{"deny":["Read(.env)"]}}`)
+	if glob, denied := p.ReadDenied(filepath.Join(project, "a", ".env")); glob != ".env" || !denied {
+		t.Errorf("denied file: %q %v", glob, denied)
+	}
+	if glob, denied := p.ReadDenied(filepath.Join(project, "a.txt")); glob != "" || denied {
+		t.Errorf("plain file: %q %v", glob, denied)
+	}
 }

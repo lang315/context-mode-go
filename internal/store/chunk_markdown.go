@@ -144,3 +144,43 @@ func buildTitle(stack []mdHead, currentHeading string) string {
 	}
 	return strings.Join(parts, " > ")
 }
+
+// HasMdStructure reports whether text has a fenced block or an ATX heading
+// line (U:index/chunk.ts:154 hasMdStructure): ctx_index content with it is
+// chunked as Markdown.
+func HasMdStructure(text string) bool {
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.Replace(line, "\r", "", 1) // JS String.replace drops the first only
+		if isMdFence(line) || isMdHeading(line) {
+			return true
+		}
+	}
+	return false
+}
+
+// isMdHeading is U:index/chunk.ts headingOf != undefined: up to 3 spaces, 1-6
+// "#", then a space, a tab or the end of the line.
+func isMdHeading(line string) bool {
+	i := 0
+	for i < len(line) && i < 4 && line[i] == ' ' {
+		i++
+	}
+	if i > 3 {
+		return false
+	}
+	level := 0
+	for i+level < len(line) && line[i+level] == '#' {
+		level++
+	}
+	if level < 1 || level > 6 {
+		return false
+	}
+	return i+level == len(line) || line[i+level] == ' ' || line[i+level] == '\t'
+}
+
+// isMdFence is U:index/chunk.ts fenceOf != "": three "`" or "~" after
+// leading white space.
+func isMdFence(line string) bool {
+	t := strings.TrimLeftFunc(line, hookio.IsJSSpace)
+	return strings.HasPrefix(t, "```") || strings.HasPrefix(t, "~~~")
+}

@@ -2,38 +2,45 @@ package security
 
 import (
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 )
 
-// CheckReadPath ports the ctx_execute_file path checks (server.ts:2118-2123),
-// now made for ctx_execute's file argument:
-// first the project boundary with its Read() allow exception
-// (checkProjectBoundary, server.ts:1184-1209), then the Read() deny rules
-// (checkFilePathDenyPolicy, server.ts:1215-1241). The error text is the TS
-// message. projectDir is expected to be absolute (config.Load: config.go:46);
-// an empty projectDir disables the boundary, as TS does for an unknown root.
-func (p *Policy) CheckReadPath(path string) error {
+// ErrOutside is CheckReadPath's error for a path outside every allowed root
+// with no Read() allow rule. The caller words the reply (upstream index spec
+// §4: v2's OUTSIDE_ROOT line).
+var ErrOutside = errors.New("outside the allowed roots")
+
+// CheckReadPath checks a path for ctx_execute's file and ctx_index's path
+// (upstream index spec §4). A relative path joins the project dir. It is
+// inside when insideRoot holds for one of roots, tried in order; root is the
+// first that holds. Otherwise a Read() allow rule admits it with root "".
+// Otherwise the error is ErrOutside. Then the Read() deny rules apply
+// (checkFilePathDenyPolicy, server.ts:1215-1241). An empty projectDir
+// disables the boundary, as TS does for an unknown root.
+func (p *Policy) CheckReadPath(path string, roots []string) (root string, err error) {
 	rules := p.rules()
 	cands := pathCandidates(path, p.projectDir)
-	if !isPathInsideProject(path, p.projectDir, caseInsensitive) {
-		if _, ok := matchFileRules(cands, rules, func(r *fileRules) []fileRule { return r.readAllow }); !ok {
-			return fmt.Errorf(`File access blocked: "%s" resolves outside the project root `+
-				`(%s). context-mode confines ctx_execute's file argument to the workspace so it `+
-				`cannot be used to bypass the host's sandbox/permission controls (issue #852). `+
-				`To intentionally process a file outside the project, add a host allow rule, `+
-				`e.g. "permissions": { "allow": ["Read(%s)"] } in your settings.`, path, p.projectDir,
-				// "//" marks an absolute Read rule (spec §3); TS suggested the bare path.
-				"/"+resolveIn(p.projectDir, path))
+	if p.projectDir != "" {
+		raw := rawJoin(p.projectDir, path)
+		if i := slices.IndexFunc(roots, func(r string) bool { return insideRoot(raw, r) }); i >= 0 {
+			root = roots[i]
+		} else if _, ok := matchFileRules(cands, rules, func(r *fileRules) []fileRule { return r.readAllow }); !ok {
+			return "", ErrOutside
 		}
 	}
 	if glob, ok := matchFileRules(cands, rules, func(r *fileRules) []fileRule { return r.readDeny }); ok {
-		return errors.New("File access blocked by security policy: path matches Read deny pattern " + glob)
+		return "", errors.New("File access blocked by security policy: path matches Read deny pattern " + glob)
 	}
-	return nil
+	return root, nil
+}
+
+// ReadDenied is the Read() deny check alone, for the files a folder walk
+// meets: the first matching glob.
+func (p *Policy) ReadDenied(path string) (glob string, denied bool) {
+	return matchFileRules(pathCandidates(path, p.projectDir), p.rules(), func(r *fileRules) []fileRule { return r.readDeny })
 }
 
 // resolveIn mirrors node's path.resolve(root, p) for an absolute root.
@@ -107,34 +114,30 @@ func matchFileRules(cands []string, rules []*fileRules, pick func(*fileRules) []
 	return "", false
 }
 
-// isPathInsideProject ports security.ts:686-730: the resolved path must be
-// inside root, and its realpath inside root's realpath (symlink escape).
-// Unlike TS, a path that does not exist yet is resolved through its nearest
-// existing ancestor (upstream security spec §3, C7).
-func isPathInsideProject(path, root string, fold bool) bool {
-	if root == "" {
-		return true
-	}
-	root = filepath.Clean(root)
-	lexical := resolveIn(root, path)
-	if !within(root, lexical, fold) {
+// insideRoot reports whether rawAbs, an absolute path not yet cleaned, is
+// inside root (upstream index spec §4): realpath against realpath, with no
+// lexical gate, so /tmp/x is inside a root spelled /private/tmp. A root that
+// is empty, relative or does not resolve admits nothing. A path that does not
+// exist yet is resolved through its nearest existing ancestor (upstream
+// security spec §3, C7). Lexical cleaning applies ".." before a symlink that
+// precedes it; the OS does not, so a path with ".." must also resolve in OS
+// order inside the root, and fails closed if it does not resolve.
+func insideRoot(rawAbs, root string) bool {
+	if root == "" || !filepath.IsAbs(root) {
 		return false
 	}
 	realRoot, err := filepath.EvalSymlinks(root)
 	if err != nil {
-		return true
+		return false
 	}
-	// Lexical cleaning applies ".." before a symlink that precedes it; the OS
-	// does not. Resolve the raw path in OS order, and fail closed if it does
-	// not resolve.
-	if raw := rawJoin(root, path); hasDotDot(raw) {
-		real, err := filepath.EvalSymlinks(raw)
-		if err != nil || !within(realRoot, real, fold) {
+	if hasDotDot(rawAbs) {
+		real, err := filepath.EvalSymlinks(rawAbs)
+		if err != nil || !within(realRoot, real, caseInsensitive) {
 			return false
 		}
 	}
-	real, ok := realpathNearest(lexical)
-	return ok && within(realRoot, real, fold)
+	real, ok := realpathNearest(filepath.Clean(rawAbs))
+	return ok && within(realRoot, real, caseInsensitive)
 }
 
 // realpathNearest returns the realpath of p's nearest existing ancestor,

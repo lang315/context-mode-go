@@ -97,3 +97,29 @@ func TestChunkMarkdownGolden(t *testing.T) {
 		t.Fatalf("blank input gave %d chunks", len(got))
 	}
 }
+
+func TestHasMdStructure(t *testing.T) {
+	for _, c := range []struct {
+		text string
+		want bool
+	}{
+		{"# h", true},
+		{"   ## h", true},
+		{"    # h", false},
+		{"#h", false},
+		{"####### h", false},
+		{"#", true},
+		{"#\th", true},
+		{" ```go", true},
+		{"~~~", true},
+		{"``", false},
+		{"plain", false},
+		{"", false},
+		{"text\r\n# h\r\n", true},
+		{"a\nb\n", false},
+	} {
+		if got := HasMdStructure(c.text); got != c.want {
+			t.Errorf("HasMdStructure(%q) = %v, want %v", c.text, got, c.want)
+		}
+	}
+}

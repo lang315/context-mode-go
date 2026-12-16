@@ -313,8 +313,11 @@ func (s *searcher) zeroHits(offset int) (string, error) {
 	s.isErr = true
 	line := "Source " + string(hookio.QuoteString(s.arg)) + ` is not a stored source in scope "` + s.scope + `".`
 	rows, err := s.d.Store.StoredSources(s.k, s.scope, 6)
-	if err != nil || len(rows) == 0 { // the ctx_index({content...}) line waits for PR 3
+	if err != nil {
 		return head + "\n" + line, err
+	}
+	if len(rows) == 0 { // nothing stored: how to store one (U:search.ts:100)
+		return head + "\n" + line + "\nctx_index stores one: ctx_index({content:\"...\", source:" + string(hookio.QuoteString(s.arg)) + "}).", nil
 	}
 	var names []string
 	for _, r := range rows[:min(5, len(rows))] {

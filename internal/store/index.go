@@ -75,7 +75,15 @@ func vocabWords(text string) []string {
 // (ST:1085-1143). Vocabulary comes from the chunk contents because the raw
 // text is not passed in.
 func (s *Store) Index(k Key, label string, chunks []Chunk) (IndexResult, error) {
-	return s.index(k, func(*sql.Tx) (string, error) { return label, nil }, chunks)
+	return s.index(k, func(*sql.Tx) (string, error) { return label, nil }, chunks, "")
+}
+
+// IndexText is Index plus a source_text row holding text when text is not
+// "", in the same transaction, so an ordered read gives text back byte for
+// byte (upstream index spec §5). A replaced source drops its old text through
+// the sources delete trigger.
+func (s *Store) IndexText(k Key, label string, chunks []Chunk, text string) (IndexResult, error) {
+	return s.index(k, func(*sql.Tx) (string, error) { return label, nil }, chunks, text)
 }
 
 // IndexSerial is Index under the label prefix+n, n being 1 + the largest
@@ -86,11 +94,11 @@ func (s *Store) IndexSerial(k Key, prefix string, chunks []Chunk) (IndexResult, 
 	return s.index(k, func(tx *sql.Tx) (string, error) {
 		n, err := nextLabelSerial(tx, k.Project, prefix)
 		return prefix + strconv.Itoa(n), err
-	}, chunks)
+	}, chunks, "")
 }
 
-// index is Index with the label computed by labelOf inside the transaction.
-func (s *Store) index(k Key, labelOf func(*sql.Tx) (string, error), chunks []Chunk) (IndexResult, error) {
+// index is IndexText with the label computed by labelOf inside the transaction.
+func (s *Store) index(k Key, labelOf func(*sql.Tx) (string, error), chunks []Chunk, text string) (IndexResult, error) {
 	res := IndexResult{TotalChunks: len(chunks)}
 	for _, c := range chunks {
 		if c.HasCode {
@@ -117,6 +125,11 @@ func (s *Store) index(k Key, labelOf func(*sql.Tx) (string, error), chunks []Chu
 		return res, err
 	}
 	res.SourceID = id
+	if text != "" {
+		if _, err := tx.Exec("INSERT INTO source_text (source_id, body) VALUES (?, ?)", id, text); err != nil {
+			return res, err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return res, err
 	}

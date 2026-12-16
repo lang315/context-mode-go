@@ -76,7 +76,7 @@ func (r *StatsRecorder) Record(d *Deps, tool string, raw int64, res *mcp.CallToo
 // RecordExec is Record for a call that ran code: unmeasured says the executor
 // could not count what the code read, so its kept bytes are unknown (not zero).
 func (r *StatsRecorder) RecordExec(d *Deps, tool string, raw int64, res *mcp.CallToolResult, unmeasured bool) {
-	if r == nil || res == nil {
+	if r == nil || res == nil || res.InputRequests != nil { // the first round of a two-round call counts with the second
 		return
 	}
 	var returned int64

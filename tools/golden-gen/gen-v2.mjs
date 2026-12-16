@@ -1,23 +1,24 @@
-// Generates testdata/golden/v2-tools.json (case set "tools", the default) or
-// v2-search.json (case set "search") from upstream context-mode v2.2.7
-// handlers, called directly (no MCP host). Run by hand only, never from go test.
+// Generates testdata/golden/v2-tools.json (case set "tools", the default),
+// v2-search.json (case set "search") or v2-index.json (case set "index") from
+// upstream context-mode v2.2.7 handlers, called directly (no MCP host). Run by
+// hand only, never from go test.
 //
-//   node gen-v2.mjs <scratch copy of the v2.2.7 clone> <output json> [tools|search]
+//   node gen-v2.mjs <scratch copy of the v2.2.7 clone> <output json> [tools|search|index]
 //
 // Setup (upstream surface spec §4, docs/.../pr2-facts-goldengen.md): Node
 // 24.16; the clone copied into scratch with node_modules (zod@^4, htmlparser2,
 // typescript, installed with --ignore-scripts) linked in; HOME,
 // CLAUDE_CONFIG_DIR, CONTEXT_MODE_DATA_DIR and CLAUDE_PROJECT_DIR in scratch.
 // The script writes src/prompt/_generated.ts into the scratch copy only.
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const [up, out] = process.argv.slice(2, 4).map((p) => resolve(p));
 const set = process.argv[4] ?? "tools";
-if (!up || !out || (set !== "tools" && set !== "search")) {
-  console.error("usage: node gen-v2.mjs <v2 scratch copy> <output json> [tools|search]");
+if (!up || !out || !["tools", "search", "index"].includes(set)) {
+  console.error("usage: node gen-v2.mjs <v2 scratch copy> <output json> [tools|search|index]");
   process.exit(2);
 }
 const proj = process.env.CLAUDE_PROJECT_DIR;
@@ -109,6 +110,62 @@ const searchCases = [
   ["p-many", "ctx_purge", { session: "a", source: "b" }],
   ["h-line", "hook", ["ls -la", "s5", 17006]],
 ];
+// The index set (upstream index plan, Task 0). The fixture tree is written
+// under the scratch project before any case, in this order; the JSON keeps it
+// so the Go test can recreate it. Each case runs on a fresh DB.
+const fixtures = [
+  { path: "ix/one.txt", text: "alpha one\n" },
+  { path: "ix/doc.md", text: "# Title\nbody\n" },
+  { path: "ix/empty.txt", text: "" },
+  { path: "ix/single/only.txt", text: "only\n" },
+  { path: "ix/mixed/good.txt", text: "good\n" },
+  { path: "ix/mixed/bad.bin", b64: Buffer.from([0xff, 0xfe, 0x00]).toString("base64") },
+  { path: "ix/emptydir", dir: true },
+  { path: "ix/tree/.gitignore", text: "*.log\nbuild/**\n!build/keep.txt\ncache/\n" },
+  { path: "ix/tree/a.txt", text: "a\n" },
+  { path: "ix/tree/x.log", text: "x\n" },
+  { path: "ix/tree/build/keep.txt", text: "keep\n" },
+  { path: "ix/tree/build/drop.txt", text: "drop\n" },
+  { path: "ix/tree/cache/c.txt", text: "c\n" },
+  { path: "ix/tree/sub/.gitignore", text: "!x.log\n" },
+  { path: "ix/tree/sub/x.log", text: "sub\n" },
+  { path: "ix/tree/bin.dat", b64: Buffer.from([0xff, 0xfe, 0x00]).toString("base64") },
+  { path: "ix/tree/out", link: "/etc" },
+];
+const writeFixtures = () => {
+  rmSync(join(proj, "ix"), { recursive: true, force: true });
+  for (const f of fixtures) {
+    const p = join(proj, f.path);
+    if (f.dir) {
+      mkdirSync(p, { recursive: true });
+      continue;
+    }
+    mkdirSync(dirname(p), { recursive: true });
+    if (f.link !== undefined) symlinkSync(f.link, p);
+    else writeFileSync(p, f.b64 !== undefined ? Buffer.from(f.b64, "base64") : f.text);
+  }
+};
+const indexCases = [
+  ["c-plain", "ctx_index", { content: "alpha beta" }],
+  ["c-source", "ctx_index", { content: "alpha beta", source: "notes" }],
+  ["c-md", "ctx_index", { content: "# Title\nbody", source: "md" }],
+  ["c-empty", "ctx_index", { content: "" }],
+  ["one-none", "ctx_index", {}],
+  ["one-two", "ctx_index", { path: "ix/one.txt", content: "x" }],
+  ["unknown-field", "ctx_index", { content: "x", nope: 1 }],
+  ["p-file", "ctx_index", { path: "ix/one.txt" }],
+  ["p-file-source", "ctx_index", { path: "ix/one.txt", source: "mine" }],
+  ["p-md", "ctx_index", { path: "ix/doc.md" }],
+  ["p-empty-file", "ctx_index", { path: "ix/empty.txt" }],
+  ["p-missing", "ctx_index", { path: "ix/nope.txt" }],
+  ["p-outside", "ctx_index", { path: "/etc/hosts" }],
+  ["p-single", "ctx_index", { path: "ix/single" }],
+  ["p-mixed", "ctx_index", { path: "ix/mixed" }],
+  ["p-tree", "ctx_index", { path: "ix/tree" }],
+  ["p-emptydir", "ctx_index", { path: "ix/emptydir" }],
+  ["x-file-outside", "ctx_execute", sh("echo ok", { file: "/etc/hosts" })],
+  ["x-file-missing", "ctx_execute", sh("echo ok", { file: "ix/nope.txt" })],
+];
 const { REPLACE_HANDLE_LINE } = await import(pathToFileURL(join(up, "src/core/contracts/constants.ts")).href);
 
 // fresh makes a new DB root (tests/prd9-sandbox.test.mjs:114) and a ctx maker
@@ -132,7 +189,8 @@ const storeSetup = async (id, setup, ctxFor) => {
   }
 };
 
-const cases = set === "tools" ? toolCases : searchCases;
+const cases = { tools: toolCases, search: searchCases, index: indexCases }[set];
+if (set === "index") writeFixtures();
 const results = [];
 const byId = new Map();
 for (const [id, name, rawInput, setupArg] of cases) {
@@ -199,5 +257,6 @@ if (set === "search") {
   console.log(`ordered read: ${pages} pages join back to the setup content`);
 }
 
-writeFileSync(out, JSON.stringify({ upstream: "v2.2.7", cases: results }, null, 2) + "\n");
+const doc = set === "index" ? { upstream: "v2.2.7", fixtures, cases: results } : { upstream: "v2.2.7", cases: results };
+writeFileSync(out, JSON.stringify(doc, null, 2) + "\n");
 console.log(`wrote ${results.length} cases to ${out}`);

@@ -18,9 +18,7 @@ import (
 )
 
 // v2SearchKnown maps a case to the text cut from v2's reply before comparing.
-var v2SearchKnown = map[string]string{
-	"q-unknown-empty": "\nctx_index stores one: ctx_index({content:\"...\", source:\"nope\"}).", // unknown-no-sources
-}
+var v2SearchKnown = map[string]string{}
 
 func TestGoldenV2Search(t *testing.T) {
 	b, err := os.ReadFile("../../testdata/golden/v2-search.json")
