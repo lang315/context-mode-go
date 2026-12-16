@@ -17,7 +17,7 @@ const CallAgentMatcher = "mcp__cmgo__.*"
 // spec §3.5 order, then PreCompact (session memory spec §1), then the
 // CallAgentMatcher entries, separate so the pipe lists keep their exact names.
 var HookEvents = []struct{ Event, Arg, Matcher string }{
-	{"PreToolUse", "pretooluse", "Bash|WebFetch|Agent"},
+	{"PreToolUse", "pretooluse", "Bash|WebFetch|Agent|mcp__cmgo__ctx_execute|mcp__cmgo__ctx_batch"},
 	{"PostToolUse", "posttooluse", postMatcher},
 	{"PostToolUseFailure", "posttoolusefailure", postMatcher},
 	{"UserPromptSubmit", "userpromptsubmit", ""},

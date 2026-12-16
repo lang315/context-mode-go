@@ -20,11 +20,11 @@ row and checks that the extension changes the decision).
 
 | Case ID | File | Reason |
 |---|---|---|
-| `pretooluse:25` | `hooks-pretooluse.json` | spec §2.3: `ctx_execute` is not a PreToolUse matcher, so cmgo writes nothing (TS pins `cwd`) |
-| `pretooluse:26` | `hooks-pretooluse.json` | spec §2.3: `ctx_execute` is not a PreToolUse matcher; `cmgo serve` checks deny rules itself (TS denies `sudo ls` here) |
-| `pretooluse:28` | `hooks-pretooluse.json` | spec §2.3: `ctx_execute_file` is not a PreToolUse matcher; `cmgo serve` checks deny rules itself (TS denies the `.env` path here) |
-| `pretooluse:29` | `hooks-pretooluse.json` | spec §2.3: `ctx_batch_execute` is not a PreToolUse matcher; `cmgo serve` checks deny rules itself (TS denies `sudo id` here) |
-| `pretooluse:30` | `hooks-pretooluse.json` | spec §2.3: `ctx_batch_execute` is not a PreToolUse matcher, so cmgo writes nothing (TS pins `cwd`) |
+| `pretooluse:25` | `hooks-pretooluse.json` | spec §2.3: `ctx_execute` is not a PreToolUse matcher, so cmgo writes nothing (TS pins `cwd`) Since PR 7b cmgo's hook asks for its own `mcp__cmgo__ctx_execute` and `mcp__cmgo__ctx_batch` calls that match a `permissions.ask` rule (no golden case has one); deny stays in `cmgo serve`. |
+| `pretooluse:26` | `hooks-pretooluse.json` | spec §2.3: `ctx_execute` is not a PreToolUse matcher; `cmgo serve` checks deny rules itself (TS denies `sudo ls` here) Since PR 7b cmgo's hook asks for its own `mcp__cmgo__ctx_execute` and `mcp__cmgo__ctx_batch` calls that match a `permissions.ask` rule (no golden case has one); deny stays in `cmgo serve`. |
+| `pretooluse:28` | `hooks-pretooluse.json` | spec §2.3: `ctx_execute_file` is not a PreToolUse matcher; `cmgo serve` checks deny rules itself (TS denies the `.env` path here) Since PR 7b cmgo's hook asks for its own `mcp__cmgo__ctx_execute` and `mcp__cmgo__ctx_batch` calls that match a `permissions.ask` rule (no golden case has one); deny stays in `cmgo serve`. |
+| `pretooluse:29` | `hooks-pretooluse.json` | spec §2.3: `ctx_batch_execute` is not a PreToolUse matcher; `cmgo serve` checks deny rules itself (TS denies `sudo id` here) Since PR 7b cmgo's hook asks for its own `mcp__cmgo__ctx_execute` and `mcp__cmgo__ctx_batch` calls that match a `permissions.ask` rule (no golden case has one); deny stays in `cmgo serve`. |
+| `pretooluse:30` | `hooks-pretooluse.json` | spec §2.3: `ctx_batch_execute` is not a PreToolUse matcher, so cmgo writes nothing (TS pins `cwd`) Since PR 7b cmgo's hook asks for its own `mcp__cmgo__ctx_execute` and `mcp__cmgo__ctx_batch` calls that match a `permissions.ask` rule (no golden case has one); deny stays in `cmgo serve`. |
 | `pretooluse:31` | `hooks-pretooluse.json` | spec §2.3: external-MCP guidance dropped; the TS `mcp__` matcher never fires in Claude Code (R1 P11) |
 | `pretooluse:4` | `hooks-pretooluse.json` | upstream surface spec §2.6 (D2): the once-per-session tips are dropped (the Bash tip is off unless `CMGO_BASH_NUDGE_MIN_COMMAND_BYTES` is set), so cmgo writes nothing (TS gives the Bash tip) |
 | `pretooluse:17` | `hooks-pretooluse.json` | upstream surface spec §2.6 (D2): the once-per-session tips are dropped (the Bash tip is off unless `CMGO_BASH_NUDGE_MIN_COMMAND_BYTES` is set), so cmgo writes nothing (TS gives the Read tip); Read is no longer a PreToolUse matcher |

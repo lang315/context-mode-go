@@ -1,6 +1,7 @@
 package routing
 
 import (
+	"encoding/json"
 	neturl "net/url"
 	"strings"
 
@@ -38,7 +39,8 @@ type Decision struct {
 
 // Route ports routePreToolUse (routing.mjs:670-1017) for Claude Code with
 // the spec §2.3 differences: no ctx_* or external-MCP branches, no
-// fail-closed gate, and only the Claude Code input field names. subagent is
+// fail-closed gate, and only the Claude Code input field names; the one ctx_*
+// exception is an ask for ctx_execute and ctx_batch (ask spec §1). subagent is
 // true when the hook input has agent_id or agent_type.
 func Route(toolName string, toolInput *hookio.Object, subagent bool, d Deps) Decision {
 	if toolInput == nil {
@@ -60,8 +62,56 @@ func Route(toolName string, toolInput *hookio.Object, subagent bool, d Deps) Dec
 		}}
 	case "Agent":
 		return routeAgent(toolInput)
+	case ToolPrefix + "ctx_execute":
+		return routeCtxExecute(toolInput, d)
+	case ToolPrefix + "ctx_batch":
+		return routeCtxBatch(toolInput, d)
 	}
 	return Decision{}
+}
+
+// AskReasonPrefix starts the reason Claude Code shows for a ctx_* ask.
+const AskReasonPrefix = "cmgo: this call matches your ask rule "
+
+// routeCtxExecute asks when the code hits a Bash ask rule. A deny hit passes
+// through: the server blocks the call, so the user is not asked about it.
+func routeCtxExecute(in *hookio.Object, d Deps) Decision {
+	code, ok := in.String("code")
+	if !ok || d.Policy == nil {
+		return Decision{}
+	}
+	language, _ := in.String("language") // "shell" is the executor's shell language
+	if blocked, _, _ := d.Policy.CheckCodeMatch(language, code); blocked {
+		return Decision{}
+	}
+	return askDecision(d.Policy.AskCode(language, code))
+}
+
+// routeCtxBatch is routeCtxExecute for the commands of a ctx_batch call.
+func routeCtxBatch(in *hookio.Object, d Deps) Decision {
+	raw, _ := in.Get("commands")
+	var cmds []string
+	if d.Policy == nil || json.Unmarshal(raw, &cmds) != nil || len(cmds) == 0 {
+		return Decision{}
+	}
+	for _, c := range cmds {
+		if blocked, _ := d.Policy.CheckCommand(c); blocked {
+			return Decision{}
+		}
+	}
+	for _, c := range cmds {
+		if pat := d.Policy.AskCommand(c); pat != "" {
+			return askDecision(pat)
+		}
+	}
+	return Decision{}
+}
+
+func askDecision(pattern string) Decision {
+	if pattern == "" {
+		return Decision{}
+	}
+	return Decision{Action: "ask", Reason: AskReasonPrefix + pattern}
 }
 
 // neverDenyHost reports whether rawURL's host is, or is under, one of Claude's

@@ -35,6 +35,8 @@ func TestCheckHooks(t *testing.T) {
 		{"all", install.Status{Events: all, CallAgentEvents: both}, nil, "[OK] Hooks: 7/7 events registered in /c/settings.json"},
 		{"call agent missing", install.Status{Events: all}, nil, "[WARN] Hooks: PostToolUse, PostToolUseFailure mcp__cmgo__.* entry missing — fix: cmgo install"},
 		{"call agent failure missing", install.Status{Events: all, CallAgentEvents: both[:1]}, nil, "[WARN] Hooks: PostToolUseFailure mcp__cmgo__.* entry missing — fix: cmgo install"},
+		{"stale matcher", install.Status{Events: all, StaleMatchers: []string{"PreToolUse", "PostToolUse"}, CallAgentEvents: both}, nil, "[WARN] Hooks: PreToolUse, PostToolUse matcher out of date — fix: cmgo install"},
+		{"missing wins over stale", install.Status{Events: all[:4], StaleMatchers: []string{"PreToolUse"}}, nil, "[WARN] Hooks: missing SessionStart, Stop, PreCompact — fix: cmgo install"},
 		{"some missing", install.Status{Events: all[:4]}, nil, "[WARN] Hooks: missing SessionStart, Stop, PreCompact — fix: cmgo install"},
 		{"none", install.Status{}, nil, "[WARN] Hooks: missing " + strings.Join(all, ", ") + " — fix: cmgo install"},
 		{"unreadable", install.Status{}, errors.New("parse /c/settings.json: bad"), "[FAIL] Hooks: could not read /c/settings.json — parse /c/settings.json: bad"},

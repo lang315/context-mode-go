@@ -37,6 +37,9 @@ func Format(dec Decision) []byte {
 		switch dec.Action {
 		case "ask":
 			out.PermissionDecision = "ask"
+			if dec.Reason != "" {
+				out.PermissionDecisionReason = &dec.Reason
+			}
 		case "modify":
 			out.UpdatedInput = dec.UpdatedInput
 		case "context":

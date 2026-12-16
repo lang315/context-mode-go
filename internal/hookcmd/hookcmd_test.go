@@ -682,3 +682,26 @@ func TestHookLogRotates(t *testing.T) {
 		t.Fatalf("a 1 MiB log was rotated: %v", err)
 	}
 }
+
+func TestPreToolUseCtxExecuteAsk(t *testing.T) {
+	env := hookEnv(t)
+	settings := filepath.Join(env["CLAUDE_PROJECT_DIR"], ".claude", "settings.json")
+	if err := os.MkdirAll(filepath.Dir(settings), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(settings, []byte(`{"permissions":{"ask":["Bash(git push *)"]}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out := callHook(t, env, "pretooluse", `{"tool_name":"mcp__cmgo__ctx_execute","tool_input":{"language":"shell","code":"git push origin"},"session_id":"s1"}`)
+	want := `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"cmgo: this call matches your ask rule Bash(git push *)"}}` + "\n"
+	if out != want {
+		t.Fatalf("got %q want %q", out, want)
+	}
+	if out := callHook(t, env, "pretooluse", `{"tool_name":"mcp__cmgo__ctx_execute","tool_input":{"language":"shell","code":"ls"},"session_id":"s1"}`); out != "" {
+		t.Fatalf("no-hit got %q", out)
+	}
+	noDB(t, env)
+	if s := hookErrors(env); s != "" {
+		t.Fatalf("errors logged: %s", s)
+	}
+}

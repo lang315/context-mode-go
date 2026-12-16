@@ -118,7 +118,7 @@ func (p *Policy) CheckCodeMatch(language, code string) (blocked bool, cmd, patte
 	}
 	rules := p.rules() // one stat per settings file per call
 	for _, c := range cmds {
-		if blocked, pattern = matchCommand(rules, c); blocked {
+		if blocked, pattern = matchCommandLines(rules, c); blocked {
 			return true, c, pattern
 		}
 	}
