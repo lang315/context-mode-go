@@ -3,6 +3,7 @@ package routing
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -117,10 +118,9 @@ func TestRouteGating(t *testing.T) {
 		check(t, c.in+" subagent", Route(c.tool, input(t, c.in), true, d), "", "")
 		check(t, c.in+" not ready", Route(c.tool, input(t, c.in), false, notReady), "", "")
 	}
-	// Guidance, security and Agent injection still apply in a subagent.
-	check(t, "subagent bash guidance", Route("Bash", bash("find ."), true, d), "context", bashGuidance)
+	// Security and the Agent rewrite still apply in a subagent.
 	check(t, "subagent deny", Route("Bash", bash("sudo ls"), true, d), "deny", "Blocked by security policy: matches deny pattern Bash(sudo *)")
-	if dec := Route("Agent", input(t, `{"prompt":"x"}`), true, notReady); dec.Action != "modify" {
+	if dec := Route("Agent", input(t, `{"prompt":"x","subagent_type":"Bash"}`), true, notReady); dec.Action != "modify" {
 		t.Errorf("subagent Agent action %q", dec.Action)
 	}
 }
@@ -131,78 +131,57 @@ func TestRouteBashSecurity(t *testing.T) {
 	check(t, "chained deny", Route("Bash", bash("echo ok && sudo ls"), false, d), "deny", "Blocked by security policy: matches deny pattern Bash(sudo *)")
 	check(t, "ask", Route("Bash", bash("git push origin main"), false, d), "ask", "")
 	d.Policy = nil
-	check(t, "no policy", Route("Bash", bash("sudo ls"), false, d), "context", bashGuidance)
+	check(t, "no policy", Route("Bash", bash("sudo ls"), false, d), "", "")
 }
 
+// nudgeEnv sets CMGO_BASH_NUDGE_MIN_COMMAND_BYTES to v.
+func nudgeEnv(v string) func(string) string {
+	return func(k string) string {
+		if k == "CMGO_BASH_NUDGE_MIN_COMMAND_BYTES" {
+			return v
+		}
+		return ""
+	}
+}
+
+// The Bash tip is off by default; the nudge env var turns it on, once per session.
 func TestRouteBashGuidance(t *testing.T) {
+	check(t, "off by default", Route("Bash", bash("npm install"), false, testDeps(t)), "", "")
 	d := testDeps(t)
+	d.Getenv = nudgeEnv("1")
 	check(t, "bounded", Route("Bash", bash("git status"), false, d), "", "")
 	check(t, "first", Route("Bash", bash("npm install"), false, d), "context", bashGuidance)
 	check(t, "second", Route("Bash", bash("find /"), false, d), "", "")
-	check(t, "empty command", Route("Bash", bash(""), false, testDeps(t)), "context", bashGuidance)
-	check(t, "no command", Route("Bash", nil, false, testDeps(t)), "context", bashGuidance)
+	check(t, "subagent", Route("Bash", bash("find ."), true, func() Deps { d := testDeps(t); d.Getenv = nudgeEnv("1"); return d }()), "context", bashGuidance)
+	if strings.Contains(bashGuidance, "ctx_batch_execute") || !strings.Contains(bashGuidance, "mcp__cmgo__ctx_batch(commands, queries)") {
+		t.Errorf("bash tip names: %s", bashGuidance)
+	}
 }
 
 func TestRouteBashNudgeThreshold(t *testing.T) {
-	env := func(v string) func(string) string {
-		return func(k string) string {
-			if k == "CMGO_BASH_NUDGE_MIN_COMMAND_BYTES" {
-				return v
-			}
-			return ""
-		}
-	}
 	for _, c := range []struct{ env, cmd, want string }{
+		{"", "find / -type f", ""}, // unset: off
 		{"64", "ps aux", ""},
 		{"16", "find / -type f -name '*.log' -exec cat {} +", "context"},
-		{"7", "ps aux", ""},        // 6 bytes, below the threshold
-		{"6", "ps aux", "context"}, // at the threshold
-		{"64abc", "ps aux", ""},    // parseInt
-		{"0", "ps", "context"},
-		{"-5", "ps", "context"},
-		{"abc", "ps", "context"},
-		{"100001", "ps", "context"},
+		{"7", "ps aux", ""},           // 6 bytes, below the threshold
+		{"6", "ps aux", "context"},    // at the threshold
+		{"5abc", "ps aux", "context"}, // parseInt
+		{"0", "ps", ""},
+		{"-5", "ps", ""},
+		{"abc", "ps", ""},
+		{"100001", "ps", ""},
 		{"4096", "curl https://x.io", "modify"}, // redirects are never relaxed
 	} {
 		d := testDeps(t)
-		d.Getenv = env(c.env)
+		d.Getenv = nudgeEnv(c.env)
 		if got := Route("Bash", bash(c.cmd), false, d).Action; got != c.want {
 			t.Errorf("env %q cmd %q: action %q, want %q", c.env, c.cmd, got, c.want)
 		}
 	}
 }
 
-func TestRouteRead(t *testing.T) {
+func TestRouteWebFetch(t *testing.T) {
 	d := testDeps(t)
-	dir := t.TempDir()
-	small, big := filepath.Join(dir, "small.txt"), filepath.Join(dir, "big.txt")
-	if err := os.WriteFile(small, []byte(strings.Repeat("x", 50000)), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(big, []byte(strings.Repeat("x", 50001)), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	rd := func(p string) *hookio.Object { o := &hookio.Object{}; o.SetString("file_path", p); return o }
-	check(t, "small first", Route("Read", rd(small), false, d), "context", readGuidance)
-	check(t, "small second", Route("Read", rd(small), false, d), "", "")
-	check(t, "missing", Route("Read", rd(filepath.Join(dir, "nope")), false, d), "", "")
-	for i := 0; i < 2; i++ { // large files get guidance on every call
-		dec := Route("Read", rd(big), false, d)
-		check(t, "big", dec, "context", readGuidance)
-		if r := dec.Redirect; r == nil || *r != (Redirect{Tool: "Read", Type: "read-redirected", BytesAvoided: 50001, Summary: big}) {
-			t.Errorf("big redirect = %+v", r)
-		}
-	}
-	check(t, "dir", Route("Read", rd(dir), false, testDeps(t)), "context", readGuidance)
-	if dec := Route("Read", rd(dir), false, testDeps(t)); dec.Redirect != nil {
-		t.Error("a directory got a redirect")
-	}
-}
-
-func TestRouteGrepAndWebFetch(t *testing.T) {
-	d := testDeps(t)
-	check(t, "grep first", Route("Grep", input(t, `{"pattern":"x"}`), false, d), "context", grepGuidance)
-	check(t, "grep second", Route("Grep", input(t, `{"pattern":"y"}`), false, d), "", "")
 	for i := 0; i < 2; i++ { // never throttled
 		dec := Route("WebFetch", input(t, `{"url":"https://example.com/a","prompt":"p"}`), false, d)
 		check(t, "webfetch", dec, "deny", webFetchMessage("https://example.com/a"))
@@ -213,59 +192,58 @@ func TestRouteGrepAndWebFetch(t *testing.T) {
 	check(t, "webfetch no url", Route("WebFetch", input(t, `{}`), false, d), "deny", webFetchMessage(""))
 }
 
-func TestRouteAgent(t *testing.T) {
+// Tips are dropped (upstream surface spec §2.6, D2): Read, Grep and plain Bash
+// route nothing and leave no guidance marker.
+func TestRouteNoTips(t *testing.T) {
 	d := testDeps(t)
-	q := func(s string) string { return string(hookio.QuoteString(s)) }
-	cases := []struct{ in, want string }{
-		{`{"prompt":"do X","subagent_type":"Explore","description":"d"}`,
-			`{"prompt":` + q("do X"+RoutingBlock(false, true)) + `,"subagent_type":"Explore","description":"d"}`},
-		{`{"description":"d","subagent_type":"Bash","prompt":"do Y"}`,
-			`{"description":"d","subagent_type":"general-purpose","prompt":` + q("do Y"+RoutingBlock(false, true)) + `}`},
-		{`{"other_param":123,"request":"analyze","nested":{"a":1}}`,
-			`{"other_param":123,"request":` + q("analyze"+RoutingBlock(false, true)) + `,"nested":{"a":1}}`},
-		{`{"task":"t","query":"q"}`,
-			`{"task":"t","query":` + q("q"+RoutingBlock(false, true)) + `}`},
-		{`{"unknown_field":"content"}`,
-			`{"unknown_field":"content","prompt":` + q(RoutingBlock(false, true)) + `}`},
-		{`{"prompt":null,"subagent_type":"bash"}`,
-			`{"prompt":` + q(RoutingBlock(false, true)) + `,"subagent_type":"bash"}`},
-	}
-	for _, c := range cases {
-		in := input(t, c.in)
-		check(t, c.in, Route("Agent", in, false, d), "modify", c.want)
-		if b, _ := in.MarshalJSON(); string(b) != string(mustCompact(t, c.in)) {
-			t.Errorf("%s: input changed to %s", c.in, b)
-		}
-	}
-}
-
-func mustCompact(t *testing.T, js string) []byte {
-	t.Helper()
-	b, err := input(t, js).MarshalJSON()
-	if err != nil {
+	dir := t.TempDir()
+	big, small := filepath.Join(dir, "big.txt"), filepath.Join(dir, "small.txt")
+	if err := os.WriteFile(big, []byte(strings.Repeat("x", 60000)), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return b
-}
-
-func TestRoutePassthrough(t *testing.T) {
-	d := testDeps(t)
-	for _, tool := range []string{"Task", "TaskCreate", "Write", "Edit", "Glob", "WebSearch", "", "mcp__cmgo__ctx_execute", "mcp__slack__list", "bash"} {
-		check(t, tool, Route(tool, input(t, `{"command":"curl x","prompt":"p","language":"shell","code":"sudo ls"}`), false, d), "", "")
+	if err := os.WriteFile(small, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
 	}
-}
-
-// WebFetch to Claude's own artifact hosts is never redirected (H17).
-func TestWebFetchNeverDenyHosts(t *testing.T) {
-	d := testDeps(t)
-	for _, u := range []string{"https://claude.ai/public/artifacts/x", "https://a.claudeusercontent.com/y", "https://CLAUDE.SITE/"} {
-		if dec := Route("WebFetch", input(t, `{"url":"`+u+`"}`), false, d); dec.Action != "" || dec.Redirect != nil {
-			t.Errorf("%s: got %+v, want no decision", u, dec)
+	rd := func(p string) *hookio.Object { o := &hookio.Object{}; o.SetString("file_path", p); return o }
+	for name, dec := range map[string]Decision{
+		"read big":   Route("Read", rd(big), false, d),
+		"read small": Route("Read", rd(small), false, d),
+		"grep":       Route("Grep", input(t, `{"pattern":"x"}`), false, d),
+		"bash ls":    Route("Bash", bash("ls -la"), false, d),
+		"bash find":  Route("Bash", bash("find /"), false, d),
+	} {
+		if dec.Action != "" || dec.AdditionalContext != "" || dec.Redirect != nil {
+			t.Errorf("%s: %+v, want Decision{}", name, dec)
 		}
 	}
-	for _, u := range []string{"https://evilclaude.ai/", "https://claude.ai.evil.com/", "https://example.com/"} {
-		if dec := Route("WebFetch", input(t, `{"url":"`+u+`"}`), false, d); dec.Action != "deny" {
-			t.Errorf("%s: action %q, want deny", u, dec.Action)
+	if ents, _ := os.ReadDir(d.RunDir); slices.ContainsFunc(ents, func(e os.DirEntry) bool { return strings.HasPrefix(e.Name(), "guidance-") }) {
+		t.Errorf("guidance marker dir created: %v", ents)
+	}
+}
+
+// The Agent prompt block is dropped (D3); only subagent_type Bash is rewritten.
+func TestRouteAgent(t *testing.T) {
+	d := testDeps(t)
+	check(t, "explore", Route("Agent", input(t, `{"prompt":"p","subagent_type":"Explore"}`), false, d), "", "")
+	check(t, "no type", Route("Agent", input(t, `{"prompt":"p"}`), false, d), "", "")
+	in := input(t, `{"prompt":"p","subagent_type":"Bash"}`)
+	check(t, "bash", Route("Agent", in, false, d), "modify", `{"prompt":"p","subagent_type":"general-purpose"}`)
+	if b, _ := in.MarshalJSON(); string(b) != `{"prompt":"p","subagent_type":"Bash"}` {
+		t.Errorf("input changed to %s", b)
+	}
+}
+
+func TestWebFetchMessageNames(t *testing.T) {
+	dec := Route("WebFetch", input(t, `{"url":"https://example.com/a"}`), false, testDeps(t))
+	if !strings.Contains(dec.Reason, "mcp__cmgo__ctx_index(url: \"") || strings.Contains(dec.Reason, "fetch_and_index") {
+		t.Errorf("webfetch reason: %s", dec.Reason)
+	}
+	if !strings.Contains(curlMessage, "mcp__cmgo__ctx_index(url, source)") || strings.Contains(curlMessage, "fetch_and_index") {
+		t.Errorf("curl message: %s", curlMessage)
+	}
+	for _, s := range []string{bashReadLong, bashReadShort} {
+		if strings.Contains(s, "ctx_execute_file") || strings.Contains(s, "ctx_batch_execute") {
+			t.Errorf("old tool name in %q", s)
 		}
 	}
 }

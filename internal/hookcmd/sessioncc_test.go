@@ -66,7 +66,7 @@ func sessionCC(t *testing.T, env map[string]string, sid string) int {
 
 // Stats spec §1.2: every SessionStart source records the Claude Code pid of
 // its session, clear included (it starts a new session id in the same
-// process), and still prints the routing block first.
+// process), and still prints the SessionStart line first.
 func TestHookSessionStartRecordsCCPID(t *testing.T) {
 	fakeClaude(t)
 	env := hookEnv(t)

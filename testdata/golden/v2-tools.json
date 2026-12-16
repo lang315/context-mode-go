@@ -1,0 +1,274 @@
+{
+  "upstream": "v2.2.7",
+  "cases": [
+    {
+      "id": "x-bare",
+      "tool": "ctx_execute",
+      "input": {
+        "language": "shell",
+        "code": "echo hi"
+      },
+      "text": "hi\n",
+      "isError": false
+    },
+    {
+      "id": "x-empty",
+      "tool": "ctx_execute",
+      "input": {
+        "language": "shell",
+        "code": "true"
+      },
+      "text": "exit 0 · 0 B\n",
+      "isError": false
+    },
+    {
+      "id": "x-fail",
+      "tool": "ctx_execute",
+      "input": {
+        "language": "shell",
+        "code": "echo out; echo err >&2; exit 3"
+      },
+      "text": "exit 3 · 8 B\nout\nerr\n",
+      "isError": true
+    },
+    {
+      "id": "x-soft",
+      "tool": "ctx_execute",
+      "input": {
+        "language": "shell",
+        "code": "exit 1"
+      },
+      "text": "exit 1 · 0 B\n",
+      "isError": false
+    },
+    {
+      "id": "x-summary",
+      "tool": "ctx_execute",
+      "input": {
+        "language": "shell",
+        "code": "echo hi",
+        "summary": true
+      },
+      "text": "exit 0 · 3 B\n```shell\necho hi\n```\nhi\n",
+      "isError": false
+    },
+    {
+      "id": "x-timeout",
+      "tool": "ctx_execute",
+      "input": {
+        "language": "shell",
+        "code": "sleep 5",
+        "timeoutMs": 200
+      },
+      "text": "Timed out after 200 ms. Fix: pass background: true.",
+      "isError": true
+    },
+    {
+      "id": "x-bg",
+      "tool": "ctx_execute",
+      "input": {
+        "language": "shell",
+        "code": "sleep 30",
+        "background": true
+      },
+      "text": "started in background, pid <PID>",
+      "isError": false
+    },
+    {
+      "id": "s-unknown",
+      "tool": "ctx_execute",
+      "input": {
+        "language": "shell",
+        "code": "x",
+        "foo": 1
+      },
+      "text": "ctx_execute: Unknown field \"foo\". Fix: use \"queries\". Correct call: ctx_execute({language:\"shell\",code:\"git log --oneline -5\"})",
+      "isError": true
+    },
+    {
+      "id": "s-missing-lang",
+      "tool": "ctx_execute",
+      "input": {
+        "code": "echo hi"
+      },
+      "text": "ctx_execute: language: missing. Correct call: ctx_execute({language:\"shell\",code:\"echo hi\"})",
+      "isError": true
+    },
+    {
+      "id": "s-empty",
+      "tool": "ctx_execute",
+      "input": {},
+      "text": "ctx_execute: language: missing; code: missing. Correct call: ctx_execute({language:\"shell\",code:\"git log --oneline -5\"})",
+      "isError": true
+    },
+    {
+      "id": "s-t0",
+      "tool": "ctx_execute",
+      "input": {
+        "language": "shell",
+        "code": "x",
+        "timeoutMs": 0
+      },
+      "text": "ctx_execute: timeoutMs: Too small: expected number to be >0. Correct call: ctx_execute({language:\"shell\",code:\"git log --oneline -5\"})",
+      "isError": true
+    },
+    {
+      "id": "s-tbig",
+      "tool": "ctx_execute",
+      "input": {
+        "language": "shell",
+        "code": "x",
+        "timeoutMs": 700000
+      },
+      "text": "ctx_execute: timeoutMs: Too big: expected number to be <=600000. Correct call: ctx_execute({language:\"shell\",code:\"git log --oneline -5\"})",
+      "isError": true
+    },
+    {
+      "id": "s-tstr",
+      "tool": "ctx_execute",
+      "input": {
+        "language": "shell",
+        "code": "x",
+        "timeoutMs": "5"
+      },
+      "text": "ctx_execute: timeoutMs: Invalid input: expected number, received string. Correct call: ctx_execute({language:\"shell\",code:\"git log --oneline -5\"})",
+      "isError": true
+    },
+    {
+      "id": "s-tfrac",
+      "tool": "ctx_execute",
+      "input": {
+        "language": "shell",
+        "code": "x",
+        "timeoutMs": 1.5
+      },
+      "text": "ctx_execute: timeoutMs: Invalid input: expected int, received number. Correct call: ctx_execute({language:\"shell\",code:\"git log --oneline -5\"})",
+      "isError": true
+    },
+    {
+      "id": "s-code-empty",
+      "tool": "ctx_execute",
+      "input": {
+        "language": "shell",
+        "code": ""
+      },
+      "text": "ctx_execute: code: Too small: expected string to have >=1 characters. Correct call: ctx_execute({language:\"shell\",code:\"git log --oneline -5\"})",
+      "isError": true
+    },
+    {
+      "id": "s-bg-str",
+      "tool": "ctx_execute",
+      "input": {
+        "language": "shell",
+        "code": "x",
+        "background": "yes"
+      },
+      "text": "ctx_execute: background: Invalid input: expected boolean, received string. Correct call: ctx_execute({language:\"shell\",code:\"git log --oneline -5\"})",
+      "isError": true
+    },
+    {
+      "id": "s-intent-null",
+      "tool": "ctx_execute",
+      "input": {
+        "language": "shell",
+        "code": "x",
+        "intent": null
+      },
+      "text": "ctx_execute: intent: Invalid input: expected string, received null. Correct call: ctx_execute({language:\"shell\",code:\"git log --oneline -5\"})",
+      "isError": true
+    },
+    {
+      "id": "s-cwd",
+      "tool": "ctx_execute",
+      "input": {
+        "language": "shell",
+        "code": "x",
+        "cwd": "/"
+      },
+      "text": "ctx_execute: Unknown field \"cwd\". Fix: use \"queries\". Correct call: ctx_execute({language:\"shell\",code:\"git log --oneline -5\"})",
+      "isError": true
+    },
+    {
+      "id": "b-answer",
+      "tool": "ctx_batch",
+      "input": {
+        "commands": [
+          "echo alpha",
+          "echo beta"
+        ],
+        "queries": [
+          "alpha"
+        ]
+      },
+      "text": "## alpha\nalpha\n$ echo beta\nbeta",
+      "isError": false
+    },
+    {
+      "id": "b-footer",
+      "tool": "ctx_batch",
+      "input": {
+        "commands": [
+          "seq 1 3000"
+        ],
+        "queries": [
+          "zzz-none"
+        ]
+      },
+      "text": "## zzz-none\nNo hits.\nmore: ctx_search({queries:[...], source:\"ctx_batch:1:1\"})",
+      "isError": false
+    },
+    {
+      "id": "b-exit",
+      "tool": "ctx_batch",
+      "input": {
+        "commands": [
+          "echo a",
+          "exit 4"
+        ],
+        "queries": [
+          "a"
+        ]
+      },
+      "text": "exit 4\n## a\na\n$ exit 4",
+      "isError": false
+    },
+    {
+      "id": "b-empty-cmds",
+      "tool": "ctx_batch",
+      "input": {
+        "commands": [],
+        "queries": [
+          "a"
+        ]
+      },
+      "text": "ctx_batch: commands: Too small: expected array to have >=1 items. Correct call: ctx_batch({commands:[\"git log --oneline -5\"],queries:[\"recent changes\"]})",
+      "isError": true
+    },
+    {
+      "id": "b-no-queries",
+      "tool": "ctx_batch",
+      "input": {
+        "commands": [
+          "echo a"
+        ]
+      },
+      "text": "ctx_batch: queries: missing. Correct call: ctx_batch({commands:[\"echo a\"],queries:[\"recent changes\"]})",
+      "isError": true
+    },
+    {
+      "id": "b-cwd",
+      "tool": "ctx_batch",
+      "input": {
+        "commands": [
+          "echo a"
+        ],
+        "queries": [
+          "a"
+        ],
+        "cwd": "/"
+      },
+      "text": "ctx_batch: Unknown field \"cwd\". Fix: use \"queries\". Correct call: ctx_batch({commands:[\"git log --oneline -5\"],queries:[\"recent changes\"]})",
+      "isError": true
+    }
+  ]
+}

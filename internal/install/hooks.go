@@ -12,7 +12,7 @@ const postMatcher = "Bash|Read|Write|Edit|NotebookEdit|Glob|Grep|TodoWrite|TaskC
 // HookEvents lists (settings event name, cmgo hook arg, matcher) in hooks
 // spec §3.5 order, then PreCompact (session memory spec §1).
 var HookEvents = []struct{ Event, Arg, Matcher string }{
-	{"PreToolUse", "pretooluse", "Bash|WebFetch|Read|Grep|Agent"},
+	{"PreToolUse", "pretooluse", "Bash|WebFetch|Agent"},
 	{"PostToolUse", "posttooluse", postMatcher},
 	{"PostToolUseFailure", "posttoolusefailure", postMatcher},
 	{"UserPromptSubmit", "userpromptsubmit", ""},

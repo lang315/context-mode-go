@@ -3,6 +3,7 @@ package executor
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -13,33 +14,30 @@ import (
 	"time"
 )
 
-// Request is one ctx_execute / ctx_execute_file run.
+// Request is one ctx_execute run or ctx_batch command.
 type Request struct {
 	Language   Language
 	Code       string
 	Timeout    time.Duration // 0 = none
-	Background bool
-	Cwd        string // "" = project dir
-	FilePath   string // non-empty for ctx_execute_file: inject FILE_CONTENT prefix (absolute path)
+	Background bool          // start the process, detach at once and return its pid; stdout/stderr go to /dev/null
+	CtxFile    string        // absolute path exported as env CTX_FILE; "" = not set
 }
 
-// Result is what the run produced. ExitCode is 1 on timeout and 0 when backgrounded.
+// Result is what the run produced. ExitCode is 1 on timeout.
 type Result struct {
 	Stdout, Stderr         string
 	ExitCode               int
-	TimedOut, Backgrounded bool
+	TimedOut, Backgrounded bool  // Backgrounded: started with Background and detached
 	SandboxBytes           int64 // bytes a ctx_execute JS/TS or Python run read through files or the network
 	Measured               bool  // the run was instrumented and exited, so SandboxBytes is a real count (0 may be true)
+	Pid                    int   // the detached process's pid (Background only)
+	Held                   bool  // the process exited while a child still held stdout/stderr open
 }
 
 // Run writes the script to a fresh temp dir, runs it, and removes the dir unless the
 // run was backgrounded. The error is only for "cannot run" (missing runtime, temp dir).
 // Port of executor.ts:282-330 (execute/executeFile) and 377-407 (rust compile + run).
 func (e *Executor) Run(ctx context.Context, r Request) (Result, error) {
-	file := r.FilePath
-	if file != "" && !filepath.IsAbs(file) {
-		file = filepath.Join(e.projectDir, file)
-	}
 	dir, err := os.MkdirTemp(osTempDir(), ".cmgo-")
 	if err != nil {
 		return Result{}, err
@@ -50,7 +48,7 @@ func (e *Executor) Run(ctx context.Context, r Request) (Result, error) {
 			os.RemoveAll(dir)
 		}
 	}()
-	code := prepareCode(r.Language, r.Code, file, e.projectDir, r.Background)
+	code := prepareCode(r.Language, r.Code, e.projectDir, r.Background)
 	script, err := writeScript(dir, r.Language, code, os.Getenv("PATH"))
 	if err != nil {
 		return Result{}, err
@@ -59,14 +57,14 @@ func (e *Executor) Run(ctx context.Context, r Request) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	cwd := r.Cwd
-	if cwd == "" {
-		cwd = e.projectDir
-	}
+	cwd := e.projectDir
 	env := buildEnv(os.Environ(), dir)
+	if r.CtxFile != "" {
+		env = append(env, "CTX_FILE="+r.CtxFile)
+	}
 
 	countsFile := ""
-	if r.Language == Python && file == "" && !r.Background && e.getenv("CMGO_PY_COUNTERS") != "0" {
+	if r.Language == Python && !r.Background && e.getenv("CMGO_PY_COUNTERS") != "0" {
 		countsFile = filepath.Join(dir, ".counts")
 		argv = pyArgv(argv[0], countsFile, script)
 	}
@@ -77,7 +75,7 @@ func (e *Executor) Run(ctx context.Context, r Request) (Result, error) {
 		if r.Timeout > 0 && r.Timeout < limit {
 			limit = r.Timeout
 		}
-		c := e.spawn(ctx, []string{argv[0], script, "-o", bin}, dir, env, limit, false)
+		c := e.spawn(ctx, []string{argv[0], script, "-o", bin}, dir, env, limit)
 		if c.ExitCode != 0 {
 			msg := c.Stderr
 			if msg == "" && c.TimedOut {
@@ -88,31 +86,28 @@ func (e *Executor) Run(ctx context.Context, r Request) (Result, error) {
 		argv = []string{bin}
 	}
 
-	res := e.spawn(ctx, argv, cwd, env, r.Timeout, r.Background)
-	keep = res.Backgrounded
+	if r.Background {
+		res, err := e.detach(argv, cwd, env, dir)
+		keep = err == nil
+		return res, err
+	}
+	res := e.spawn(ctx, argv, cwd, env, r.Timeout)
 	if countsFile != "" {
 		res.SandboxBytes = readPyCounts(countsFile)
-		res.Measured = !res.Backgrounded // a detached run has not exited: no counts yet
+		res.Measured = true
 	}
 	if strings.HasPrefix(code, jsCounters) { // only a wrapJS run reports counts
 		res.Stderr, res.SandboxBytes = takeCounters(res.Stderr)
-		res.Measured = !res.Backgrounded
+		res.Measured = true
 	}
 	return res, nil
 }
 
 // spawn runs argv in its own process group. Port of executor.ts:409-571.
-// Timeout or the output cap SIGKILLs the whole group; with background the group is
-// left running, its pgid recorded for Shutdown, and the partial output returned.
-func (e *Executor) spawn(ctx context.Context, argv []string, cwd string, env []string, timeout time.Duration, background bool) Result {
-	// Not context.WithTimeout: a backgrounded run must outlive both the timeout and ctx.
+// Timeout or the output cap SIGKILLs the whole group.
+func (e *Executor) spawn(ctx context.Context, argv []string, cwd string, env []string, timeout time.Duration) Result {
 	runCtx, kill := context.WithCancel(context.Background())
-	detached := false
-	defer func() {
-		if !detached {
-			kill()
-		}
-	}()
+	defer kill()
 	stop := context.AfterFunc(ctx, kill)
 	defer stop()
 
@@ -123,9 +118,6 @@ func (e *Executor) spawn(ctx context.Context, argv []string, cwd string, env []s
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = 2 * time.Second
-	if background {
-		cmd.WaitDelay = 0 // never close a detached child's pipes; TS drains until they close
-	}
 	if err := cmd.Start(); err != nil {
 		return Result{Stderr: err.Error(), ExitCode: 1}
 	}
@@ -138,7 +130,7 @@ func (e *Executor) spawn(ctx context.Context, argv []string, cwd string, env []s
 		delete(e.fg, pgid)
 		e.mu.Unlock()
 	}()
-	done := make(chan error, 1) // buffered: a backgrounded run's Wait finishes with no reader
+	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
 
 	var expired <-chan time.Time
@@ -147,23 +139,14 @@ func (e *Executor) spawn(ctx context.Context, argv []string, cwd string, env []s
 		defer t.Stop()
 		expired = t.C
 	}
-	timedOut := false
+	timedOut, held := false, false
 	select {
-	case <-done:
-		if !background {
-			syscall.Kill(-pgid, syscall.SIGKILL) // leftover grandchildren; ESRCH when none, ignored
-		}
+	case err := <-done:
+		// shortcut: Go reports a cut pipe (ErrWaitDelay) only for a zero exit; a held pipe after a non-zero exit is not flagged.
+		held = errors.Is(err, exec.ErrWaitDelay)
+		syscall.Kill(-pgid, syscall.SIGKILL) // leftover grandchildren; ESRCH when none, ignored
 	case <-expired:
 		timedOut = true
-		if background {
-			stop()
-			detached = true
-			e.mu.Lock()
-			e.bg[cmd.Process.Pid] = struct{}{}
-			e.mu.Unlock()
-			stdout, stderr := out.detach()
-			return Result{Stdout: stdout, Stderr: stderr, ExitCode: 0, TimedOut: true, Backgrounded: true}
-		}
 		kill()
 		<-done
 	}
@@ -178,7 +161,31 @@ func (e *Executor) spawn(ctx context.Context, argv []string, cwd string, env []s
 	if out.exceeded {
 		stderr += fmt.Sprintf("\n[output capped at %.0fMB — process killed]", float64(e.hardCap)/1024/1024)
 	}
-	return Result{Stdout: out.stdout.String(), Stderr: stderr, ExitCode: code, TimedOut: timedOut}
+	return Result{Stdout: out.stdout.String(), Stderr: stderr, ExitCode: code, TimedOut: timedOut, Held: held}
+}
+
+// detach starts argv in its own process group with no output and returns at
+// once. The group is recorded for Shutdown until the leader exits; then a
+// goroutine reaps it, forgets the pid (it may be reused) and removes dir.
+func (e *Executor) detach(argv []string, cwd string, env []string, dir string) (Result, error) {
+	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd.Dir, cmd.Env = cwd, env
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		return Result{}, err
+	}
+	pid := cmd.Process.Pid
+	e.mu.Lock()
+	e.bg[pid] = struct{}{}
+	e.mu.Unlock()
+	go func() {
+		cmd.Wait()
+		e.mu.Lock()
+		delete(e.bg, pid)
+		e.mu.Unlock()
+		os.RemoveAll(dir)
+	}()
+	return Result{Backgrounded: true, Pid: pid}, nil
 }
 
 // capture collects stdout and stderr under one combined byte cap.
@@ -187,16 +194,7 @@ type capture struct {
 	stdout, stderr bytes.Buffer
 	total, max     int64
 	exceeded       bool
-	discard        bool // set once backgrounded: drain, keep nothing
 	kill           func()
-}
-
-// detach snapshots the output and switches both streams to discard.
-func (c *capture) detach() (string, string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.discard = true
-	return c.stdout.String(), c.stderr.String()
 }
 
 type stream struct {
@@ -210,9 +208,6 @@ func (s stream) Write(p []byte) (int, error) {
 	c := s.c
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.discard {
-		return len(p), nil
-	}
 	c.total += int64(len(p))
 	if c.total <= c.max {
 		s.buf.Write(p)

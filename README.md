@@ -83,7 +83,7 @@ Re-enable the TS plugin in Claude Code if you want it back. The data in `~/.clau
 | `/ctx-upgrade` | Runs the `ctx_upgrade` command and shows the steps as a checklist |
 | `/ctx-purge` | Asks for the scope, warns, then calls `ctx_purge` |
 
-Typing `ctx stats`, `ctx doctor`, `ctx upgrade` or `ctx purge` in the chat also works, through the routing block that SessionStart adds.
+Typing `ctx stats`, `ctx doctor`, `ctx upgrade` or `ctx purge` in the chat also works, through these skills' triggers.
 
 Each installed `SKILL.md` ends with a `cmgo-skill` line that holds the sha256 of the text above it. `cmgo install` updates and `cmgo uninstall` removes only files whose hash still matches.
 
@@ -91,15 +91,14 @@ Each installed `SKILL.md` ends with a `cmgo-skill` line that holds the sha256 of
 
 | Tool | Purpose |
 |---|---|
-| `ctx_execute` | Run code (shell, JS, TS, Python, Go, Rust, Ruby, Perl, …) in a sandbox; only what it prints comes back |
-| `ctx_execute_file` | Same, with a file's content passed to the code |
-| `ctx_batch_execute` | Run several commands, index their output, answer search queries in one call |
-| `ctx_fetch_and_index` | Fetch URLs (SSRF-guarded), convert HTML to Markdown, index it |
+| `ctx_execute` | Run code (shell, JS, TS, Python, Go, Rust, Ruby, Perl, …) in a sandbox, optionally on one file (`file`, read as `$CTX_FILE`); only what it prints comes back |
+| `ctx_batch` | Run several shell commands, index their output, answer search queries in one call |
+| `ctx_index` | Fetch a URL (SSRF-guarded), convert HTML to Markdown, index it |
 | `ctx_search` | BM25 + trigram search over indexed content; `sort: "timeline"` adds session memory and auto-memory |
 | `ctx_stats` | Bytes kept out of context, per tool, for this session and lifetime |
 | `ctx_doctor`, `ctx_upgrade`, `ctx_purge` | Diagnostics, upgrade instructions, delete a session's or project's data |
 
-While `cmgo serve` is running, the PreToolUse hook blocks `curl`/`wget`, inline HTTP, build tools and `WebFetch`, and points the model at these tools instead. Large `Read`s and `Grep` get a one-time guidance note. Hooks fail open: a hook error never blocks Claude Code.
+While `cmgo serve` is running, the PreToolUse hook blocks `curl`/`wget`, inline HTTP, build tools and `WebFetch`, and points the model at these tools instead. SessionStart adds one line pointing at these tools. Hooks fail open: a hook error never blocks Claude Code.
 
 ## Data
 
@@ -128,3 +127,7 @@ See [CLAUDE.md](CLAUDE.md) for build and test commands, the architecture, parity
 go vet ./... && go test ./... -count=1 && go test -race ./... -count=1
 python3 -I bench/hook-latency.py bin/cmgo-hook
 ```
+
+## License and provenance
+
+Tool descriptions, reply formats and some algorithms are adapted from mksglu/context-mode v2.2.7, which is licensed under the Elastic License 2.0. This repository is private and for one user.

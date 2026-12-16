@@ -26,20 +26,34 @@ type goldenCase struct {
 	Output     *string         `json:"output"`
 }
 
-// blockDiffs are the routing block lines where cmgo differs from TS on
-// purpose, the strings: rows of HOOKS-KNOWN-DIFFS. They apply to the golden
-// blocks that have <ctx_commands>.
-var blockDiffs = []struct{ id, ts, cmgo string }{
-	// cmgo asks for the scope and warns before it deletes, as the /ctx-purge
-	// skill does, instead of calling ctx_purge at once.
-	{"strings:ctx-purge",
-		"    → Call purge MCP tool with confirm: true. Warn: irreversible.\n",
-		"    → Ask whether to purge one session or the whole project, and warn: irreversible. Only after the user confirms, call purge MCP tool with confirm: true and that sessionId or scope: \"project\".\n"},
-	// ctx_doctor returns its report and runs nothing (the TS tool returned a
-	// shell command).
-	{"strings:ctx-doctor",
-		"    → Call doctor MCP tool, run returned shell command, display as checklist.\n",
-		"    → Call doctor MCP tool and show its report as it is, with the fix hints of any [WARN] or [FAIL] line.\n"},
+// renames maps the TS tool names in golden output to the v2 names cmgo uses
+// (upstream surface spec §2.6). Each pair must occur in at least one golden
+// output, or it is stale.
+var renames = [][2]string{
+	{"ctx_fetch_and_index(url: ", "ctx_index(url: "},
+	{"ctx_fetch_and_index(url, source)", "ctx_index(url, source)"},
+	{"ctx_batch_execute(commands, queries)", "ctx_batch(commands, queries)"},
+}
+
+// renamed applies renames to s and marks the pairs it used.
+func renamed(s string, used map[int]bool) string {
+	for i, r := range renames {
+		if strings.Contains(s, r[0]) {
+			used[i] = true
+			s = strings.ReplaceAll(s, r[0], r[1])
+		}
+	}
+	return s
+}
+
+// checkRenamesUsed fails for a rename pair no golden output contained.
+func checkRenamesUsed(t *testing.T, used map[int]bool) {
+	t.Helper()
+	for i, r := range renames {
+		if !used[i] {
+			t.Errorf("rename %q -> %q matches no golden output; drop it", r[0], r[1])
+		}
+	}
 }
 
 // knownDiff is a case where cmgo differs from TS on purpose, one row of
@@ -48,6 +62,8 @@ type knownDiff struct{ reason, want string }
 
 func knownDiffs() map[int]knownDiff {
 	const ctxMatcher = "spec §2.3: ctx_execute, ctx_execute_file and ctx_batch_execute are not PreToolUse matchers; cmgo serve checks deny rules itself"
+	const tips = "upstream surface spec §2.6 (D2): the Read, Grep and Bash tips are dropped"
+	const agentBlock = "upstream surface spec §2.6 (D3): no routing block is appended to Agent prompts"
 	return map[int]knownDiff{
 		25: {ctxMatcher, ""},
 		26: {ctxMatcher, ""},
@@ -55,6 +71,14 @@ func knownDiffs() map[int]knownDiff {
 		29: {ctxMatcher, ""},
 		30: {ctxMatcher, ""},
 		31: {"spec §2.3: external-MCP guidance dropped (the TS mcp__ matcher never fires, R1 P11)", ""},
+		4:  {tips, ""},
+		17: {tips, ""},
+		18: {tips, ""}, // the large-file Read guidance too
+		19: {tips, ""},
+		20: {tips, ""},
+		36: {tips, ""},
+		22: {agentBlock, ""},
+		23: {agentBlock, `{"hookSpecificOutput":{"hookEventName":"PreToolUse","updatedInput":{"prompt":"do Y","subagent_type":"general-purpose"}}}` + "\n"},
 	}
 }
 
@@ -102,6 +126,7 @@ func TestGoldenPreToolUse(t *testing.T) {
 
 	diffs := knownDiffs()
 	seen := map[int]bool{}
+	used := map[int]bool{}
 	for _, c := range cases { // in order: session s1's guidance markers carry over
 		in, err := hookio.ParseObject(c.Input)
 		if err != nil {
@@ -122,7 +147,7 @@ func TestGoldenPreToolUse(t *testing.T) {
 		got := string(Format(Route(c.Tool, in, c.Subagent, d)))
 		ts := ""
 		if c.Output != nil {
-			ts = *c.Output
+			ts = renamed(*c.Output, used)
 		}
 		if kd, ok := diffs[c.I]; ok {
 			seen[c.I] = true
@@ -140,63 +165,56 @@ func TestGoldenPreToolUse(t *testing.T) {
 	if len(cases) != 37 || len(seen) != len(diffs) {
 		t.Errorf("%d cases, %d of %d known diffs seen", len(cases), len(seen), len(diffs))
 	}
+	checkRenamesUsed(t, used)
 }
 
-// TestGoldenStrings checks the texts in ../../testdata/golden/hooks-strings.json,
-// rendered by gen-hooks.mjs from hooks/routing-block.mjs with the mcp__cmgo__
-// namer, and the redirect texts taken from TS routePreToolUse decisions.
+// droppedTexts are hooks-strings.json texts cmgo no longer emits: the Read
+// and Grep tips (upstream surface spec §2.6, D2), rows strings:<key> of HOOKS-KNOWN-DIFFS.
+var droppedTexts = map[string]bool{"guidance-read": true, "guidance-grep": true}
+
+// TestGoldenStrings checks the redirect texts in
+// ../../testdata/golden/hooks-strings.json, taken from TS routePreToolUse
+// decisions with the mcp__cmgo__ namer, after the rename table. The routing
+// blocks there are no longer compared: SessionStart prints one line and Agent
+// gets no block (upstream surface spec §2.6).
 func TestGoldenStrings(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("..", "..", "testdata", "golden", "hooks-strings.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	var g struct {
-		TSCommit      string `json:"tsCommit"`
-		RoutingBlocks []struct {
-			Name                string `json:"name"`
-			IncludeCommands     bool   `json:"includeCommands"`
-			ToolSearchBootstrap bool   `json:"toolSearchBootstrap"`
-			Text                string `json:"text"`
-		} `json:"routingBlocks"`
-		Texts map[string]string `json:"texts"`
+		TSCommit string            `json:"tsCommit"`
+		Texts    map[string]string `json:"texts"`
 	}
 	if err := json.Unmarshal(raw, &g); err != nil {
 		t.Fatal(err)
 	}
-	if g.TSCommit != "a5e6dd31" || len(g.RoutingBlocks) != 3 {
-		t.Fatalf("hooks-strings.json: commit %q, %d routing blocks", g.TSCommit, len(g.RoutingBlocks))
-	}
-	for _, b := range g.RoutingBlocks {
-		want := b.Text
-		for _, d := range blockDiffs {
-			if !b.IncludeCommands {
-				break
-			}
-			// The TS line must be there to replace, or the known diff is stale.
-			if !strings.Contains(want, d.ts) {
-				t.Fatalf("%s: %s: TS line not found; update HOOKS-KNOWN-DIFFS", b.Name, d.id)
-			}
-			want = strings.Replace(want, d.ts, d.cmgo, 1)
-		}
-		if got := RoutingBlock(b.IncludeCommands, b.ToolSearchBootstrap); got != want {
-			t.Errorf("%s: RoutingBlock(%v, %v) differs\ngot:\n%s", b.Name, b.IncludeCommands, b.ToolSearchBootstrap, got)
-		}
+	if g.TSCommit != "a5e6dd31" {
+		t.Fatalf("hooks-strings.json: commit %q", g.TSCommit)
 	}
 	got := map[string]string{
 		"guidance-bash":              bashGuidance,
-		"guidance-read":              readGuidance,
-		"guidance-grep":              grepGuidance,
 		"deny-curl-wget":             curlMessage,
 		"deny-inline-http":           inlineMessage,
 		"deny-build-gradlew-example": buildMessage("./gradlew build"),
 		"deny-webfetch-example":      webFetchMessage("https://example.com/a"),
 	}
-	if len(g.Texts) != len(got) {
-		t.Errorf("hooks-strings.json has %d texts, want %d", len(g.Texts), len(got))
+	for k := range droppedTexts {
+		if _, ok := g.Texts[k]; !ok {
+			t.Errorf("dropped text %s is not in hooks-strings.json; drop it from droppedTexts", k)
+		}
 	}
+	if len(g.Texts) != len(got)+len(droppedTexts) {
+		t.Errorf("hooks-strings.json has %d texts, want %d", len(g.Texts), len(got)+len(droppedTexts))
+	}
+	used := map[int]bool{}
 	for name, want := range g.Texts {
-		if got[name] != want {
+		if droppedTexts[name] {
+			continue
+		}
+		if want = renamed(want, used); got[name] != want {
 			t.Errorf("%s:\ngot  %q\nwant %q", name, got[name], want)
 		}
 	}
+	checkRenamesUsed(t, used)
 }

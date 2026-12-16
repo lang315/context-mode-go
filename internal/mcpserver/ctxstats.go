@@ -2,7 +2,6 @@ package mcpserver
 
 import (
 	"context"
-	"encoding/json"
 	"time"
 
 	"github.com/lang315/context-mode-go/internal/stats"
@@ -10,11 +9,12 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// statsDescription is S:3947-3950 minus "estimated token usage": cmgo keeps
-// no token counts (stats spec §0).
-const statsDescription = "Returns context consumption statistics for the current session. " +
-	"Shows bytes kept out of and returned to context, breakdown by tool, call counts, " +
-	"session memory, and context savings ratio."
+// statsSpec takes no arguments (upstream surface spec §2.1: cmgo's text in v2's style).
+var statsSpec = toolSpec{
+	Name: "ctx_stats",
+	Desc: "Example: `ctx_stats({})`. Required: none.\n" +
+		"Reports the bytes cmgo kept out of the conversation: this session, per tool, session memory, this project and lifetime. Show the report to the user unchanged. Use it when the user asks what it saved.",
+}
 
 // registerStats registers ctx_stats (stats spec §2). version is cmgo's, for
 // the report's last line.
@@ -22,10 +22,15 @@ func registerStats(s *mcp.Server, d *Deps, version string) {
 	s.AddTool(&mcp.Tool{
 		Name:        "ctx_stats",
 		Title:       "Session Statistics",
-		Description: statsDescription,
-		InputSchema: json.RawMessage(`{"type": "object", "properties": {}}`),
+		Description: statsSpec.Desc,
+		InputSchema: statsSpec.inputSchema(),
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: new(bool), IdempotentHint: true, OpenWorldHint: new(bool)},
 	}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		if _, line := statsSpec.check(req.Params.Arguments); line != "" {
+			res := reply(line, true)
+			d.Stats.Record(d, statsSpec.Name, 0, res)
+			return res, nil
+		}
 		d.Stats.Flush(statsFlushWait) // the report sees the calls made before it
 		res := statsTool(d, version)
 		d.Stats.Record(d, "ctx_stats", 0, res)

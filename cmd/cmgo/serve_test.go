@@ -105,7 +105,7 @@ func testEnv(t *testing.T) map[string]string {
 	return map[string]string{"HOME": filepath.Join(root, "home"), "CMGO_DIR": filepath.Join(root, "data"), "CMGO_PROJECT_DIR": project}
 }
 
-func TestServeListsNineToolsAndExitsOnEOF(t *testing.T) {
+func TestServeListsEightToolsAndExitsOnEOF(t *testing.T) {
 	env := testEnv(t)
 	p := startServe(t, env)
 	p.initialize()
@@ -116,7 +116,7 @@ func TestServeListsNineToolsAndExitsOnEOF(t *testing.T) {
 		names = append(names, tool.(map[string]any)["name"].(string))
 	}
 	sort.Strings(names)
-	want := "ctx_batch_execute,ctx_doctor,ctx_execute,ctx_execute_file,ctx_fetch_and_index,ctx_purge,ctx_search,ctx_stats,ctx_upgrade"
+	want := "ctx_batch,ctx_doctor,ctx_execute,ctx_index,ctx_purge,ctx_search,ctx_stats,ctx_upgrade"
 	if strings.Join(names, ",") != want {
 		t.Fatalf("tools = %v", names)
 	}
@@ -274,8 +274,8 @@ func TestServeConcurrentSessionsSameDB(t *testing.T) {
 			for i := 0; i < 10; i++ {
 				id := 100 + i
 				p.send(map[string]any{"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": map[string]any{
-					"name": "ctx_batch_execute", "arguments": map[string]any{
-						"commands": []any{map[string]any{"label": fmt.Sprintf("seq%d", i), "command": "seq 1 2000"}},
+					"name": "ctx_batch", "arguments": map[string]any{
+						"commands": []any{fmt.Sprintf("seq 1 2000 # %d", i)},
 						"queries":  []any{"1999"},
 					},
 				}})

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -83,9 +84,9 @@ func TestStatsKeptCappedPerCall(t *testing.T) {
 		kept int64
 	}{
 		{"ctx_execute", 750_000_000, 30000},
-		{"ctx_execute_file", 10 + 29999, 29999},
-		{"ctx_batch_execute", 10 + 30000, 30000},
-		{"ctx_fetch_and_index", 10 + 30001, 30000},
+		{"ctx_batch", 10 + 29999, 29999},
+		{"ctx_index", 10 + 30000, 30000},
+		{"ctx_doctor", 10 + 30001, 30000},
 		{"ctx_search", 4, 0},
 	}
 	for _, c := range cases {
@@ -149,7 +150,7 @@ func TestPurgeFlushesQueuedStatsFirst(t *testing.T) {
 	for range 30 {
 		h.call("ctx_execute", args("language", "shell", "code", "echo hi"))
 	}
-	if out, isErr := h.call("ctx_purge", `{"confirm": true}`); isErr || out != purgeProjectMsg {
+	if out, isErr := h.call("ctx_purge", `{"confirm": true, "project": true}`); isErr || !strings.HasPrefix(out, "ctx_purge: deleted ") || strings.HasPrefix(out, "ctx_purge: deleted 0 ") {
 		t.Fatalf("purge: isErr=%v %q", isErr, out)
 	}
 	h.Deps.Stats.Flush(5 * time.Second)

@@ -68,12 +68,9 @@ func TestEvents(t *testing.T) {
 			{Type: "webfetch-redirected", Category: "redirect", Priority: 2, Data: "WebFetch: https://e.com/a", BytesAvoided: 16384},
 			{Type: "rejected", Category: "rejected-approach", Priority: 2, Data: "WebFetch: " + webFetchMessage("https://e.com/a")},
 		}},
-		{"large read", "Read", Decision{Action: "context", AdditionalContext: readGuidance, Redirect: &Redirect{Tool: "Read", Type: "read-redirected", BytesAvoided: 50001, Summary: "/a/big.txt"}}, []store.Event{
-			{Type: "read-redirected", Category: "redirect", Priority: 2, Data: "Read: /a/big.txt", BytesAvoided: 50001},
-		}},
 		{"ask", "Bash", Decision{Action: "ask"}, nil},
-		{"agent", "Agent", Route("Agent", input(t, `{"prompt":"x"}`), false, d), nil},
-		{"guidance", "Grep", Decision{Action: "context", AdditionalContext: grepGuidance}, nil},
+		{"agent", "Agent", Route("Agent", input(t, `{"prompt":"x","subagent_type":"Bash"}`), false, d), nil},
+		{"guidance", "Bash", Decision{Action: "context", AdditionalContext: "tip"}, nil},
 		{"passthrough", "Bash", Decision{}, nil},
 	}
 	for _, c := range cases {

@@ -97,12 +97,11 @@ func TestHookPreToolUsePassthrough(t *testing.T) {
 			t.Fatalf("%s: got %q", in, out)
 		}
 	}
-	// A missing or non-object tool_input is an empty command: Bash guidance, once.
-	if out := callHook(t, env, "pretooluse", `{"tool_name":"Bash","session_id":"s2"}`); !strings.Contains(out, `"additionalContext":"<context_guidance>`) {
-		t.Fatalf("missing tool_input: got %q", out)
-	}
-	if out := callHook(t, env, "pretooluse", `{"tool_name":"Bash","tool_input":"x","session_id":"s2"}`); out != "" {
-		t.Fatalf("second guidance: got %q", out)
+	// A missing or non-object tool_input is an empty command: nothing to route.
+	for _, in := range []string{`{"tool_name":"Bash","session_id":"s2"}`, `{"tool_name":"Bash","tool_input":"x","session_id":"s2"}`} {
+		if out := callHook(t, env, "pretooluse", in); out != "" {
+			t.Fatalf("%s: got %q", in, out)
+		}
 	}
 	noDB(t, env)
 	if s := hookErrors(env); s != "" {
@@ -222,10 +221,27 @@ func TestHookStdinTimeout(t *testing.T) {
 	}
 }
 
-// sessionStartOut is the SessionStart output: the routing block, then extra.
+// sessionStartOut is the SessionStart output: the one-line pointer, then extra.
 func sessionStartOut(extra string) string {
 	return `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":` +
-		string(hookio.QuoteString(routing.RoutingBlock(true, false)+extra)) + "}}\n"
+		string(hookio.QuoteString(routing.SessionStartLine+extra)) + "}}\n"
+}
+
+// SessionStart prints one line in place of the routing block (upstream surface
+// spec §2.6); compact keeps the directive after it.
+func TestSessionStartLine(t *testing.T) {
+	const line = "cmgo: for large output use mcp__cmgo__ctx_execute, mcp__cmgo__ctx_batch and mcp__cmgo__ctx_search (load them with ToolSearch)."
+	env := hookEnv(t)
+	want := `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":` + string(hookio.QuoteString(line)) + "}}\n"
+	if out := callHook(t, env, "sessionstart", `{"session_id":"s0","source":"startup"}`); out != want {
+		t.Fatalf("startup: got %q", out)
+	}
+	evs := seedSession(t, env)
+	out := callHook(t, env, "sessionstart", `{"session_id":"s1","source":"compact"}`)
+	head := string(hookio.QuoteString(line + memory.Directive("compact", evs, 10)))
+	if !strings.Contains(out, `"additionalContext":`+strings.TrimSuffix(head, `"`)) { // the auto-memory injection follows
+		t.Fatalf("compact: got %q", out)
+	}
 }
 
 func TestHookSessionStartStartup(t *testing.T) {
@@ -336,7 +352,7 @@ func TestHookSessionStartResume(t *testing.T) {
 }
 
 // The directive needs the events, so the DB is read before printing; a
-// failed read prints the routing block alone. Writes come after the output,
+// failed read prints the SessionStart line alone. Writes come after the output,
 // so a locked DB still gets the directive out and logs the write error.
 func TestHookSessionStartCompactFailOpen(t *testing.T) {
 	env := hookEnv(t)

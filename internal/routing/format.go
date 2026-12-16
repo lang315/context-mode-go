@@ -11,8 +11,9 @@ import (
 var echoReason = sync.OnceValue(func() *regexp.Regexp { return jsRegexp(`(?s)^echo\s+"(.+)"$`) })
 
 // fallbackReason is the deny text for a modify whose command is not an echo
-// (formatters.mjs:56); routing never builds one.
-const fallbackReason = "Redirected to ctx_execute / ctx_fetch_and_index. Call ctx_execute(language, code) to fetch and derive your answer in one round trip, or call ctx_fetch_and_index(url, source) when you want to query the response later via ctx_search. Both have full network access. Retry the same call on a transient DNS error (EAI_AGAIN, ETIMEDOUT, ENETUNREACH)."
+// (formatters.mjs:56), with the v2 tool names (upstream surface spec §2.6);
+// routing never builds one.
+const fallbackReason = "Redirected to ctx_execute / ctx_index. Call ctx_execute(language, code) to fetch and derive your answer in one round trip, or call ctx_index(url, source) when you want to query the response later via ctx_search. Both have full network access. Retry the same call on a transient DNS error (EAI_AGAIN, ETIMEDOUT, ENETUNREACH)."
 
 // hookOutput is hookSpecificOutput with the keys in TS order.
 type hookOutput struct {

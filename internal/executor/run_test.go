@@ -75,12 +75,6 @@ func TestRunCwd(t *testing.T) {
 	if strings.TrimSpace(res.Stdout) != want {
 		t.Errorf("default cwd = %q; want %q", res.Stdout, want)
 	}
-	other := t.TempDir()
-	want, _ = filepath.EvalSymlinks(other)
-	res = run(t, e, Request{Language: Python, Code: "import os; print(os.path.realpath(os.getcwd()))", Cwd: other})
-	if strings.TrimSpace(res.Stdout) != want {
-		t.Errorf("cwd override = %q; want %q", res.Stdout, want)
-	}
 }
 
 func TestRunTempDirRemoved(t *testing.T) {
@@ -185,34 +179,6 @@ func TestRunChildEnvFiltered(t *testing.T) {
 	}
 }
 
-func TestRunFileContent(t *testing.T) {
-	e := newTestExec(t)
-	f := filepath.Join(e.projectDir, "it's data.txt")
-	os.WriteFile(f, []byte("alpha beta"), 0o644)
-	progs := map[Language]string{
-		Shell:      `printf '%s|%s' "$FILE_CONTENT" "$file_path"`,
-		Python:     `print(FILE_CONTENT + "|" + file_path, end="")`,
-		JavaScript: `process.stdout.write(FILE_CONTENT + "|" + file_path)`,
-		Go:         `fmt.Print(FILE_CONTENT + "|" + file_path)`,
-	}
-	for lang, code := range progs {
-		t.Run(string(lang), func(t *testing.T) {
-			if e.runtime(lang) == "" {
-				t.Skipf("%s runtime not installed", lang)
-			}
-			res := run(t, e, Request{Language: lang, Code: code, FilePath: f, Timeout: 60 * time.Second})
-			if res.Stdout != "alpha beta|"+f {
-				t.Fatalf("got %+v", res)
-			}
-		})
-	}
-	// A relative FilePath resolves against the project dir.
-	res := run(t, e, Request{Language: Shell, Code: `printf '%s' "$FILE_CONTENT"`, FilePath: "it's data.txt"})
-	if res.Stdout != "alpha beta" {
-		t.Fatalf("relative path: %+v", res)
-	}
-}
-
 func TestRunRustCompileError(t *testing.T) {
 	e := newTestExec(t)
 	if e.runtime(Rust) == "" {
@@ -235,5 +201,43 @@ func TestRunForegroundKillsLeftoverGrandchildren(t *testing.T) {
 	if alive("-f", marker) {
 		exec.Command("pkill", "-f", marker).Run()
 		t.Fatalf("%q still running after Run returned", marker)
+	}
+}
+
+func TestRunCtxFile(t *testing.T) {
+	res := run(t, newTestExec(t), Request{Language: Shell, Code: `printf '%s|%s' "$CTX_FILE" "${FILE_CONTENT-unset}"`, CtxFile: "/tmp/x.txt"})
+	if res.Stdout != "/tmp/x.txt|unset" {
+		t.Fatalf("stdout = %q", res.Stdout)
+	}
+	res = run(t, newTestExec(t), Request{Language: Shell, Code: `printf '%s' "${CTX_FILE-unset}"`})
+	if res.Stdout != "unset" {
+		t.Fatalf("no CtxFile: stdout = %q", res.Stdout)
+	}
+}
+
+func TestRunHeld(t *testing.T) {
+	start := time.Now()
+	res := run(t, newTestExec(t), Request{Language: Shell, Code: `(sleep 5 &); echo hi`})
+	if res.Stdout != "hi\n" || !res.Held || res.ExitCode != 0 {
+		t.Fatalf("got %+v", res)
+	}
+	if d := time.Since(start); d > 4*time.Second {
+		t.Fatalf("took %v", d)
+	}
+	if res := run(t, newTestExec(t), Request{Language: Shell, Code: `echo hi`}); res.Held {
+		t.Fatal("Held set for a plain run")
+	}
+}
+
+func TestRunNoRuntime(t *testing.T) {
+	e := newTestExec(t)
+	e.lookPath = func(string) (string, error) { return "", errors.New("not found") }
+	_, err := e.Run(context.Background(), Request{Language: CSharp, Code: `x`})
+	if !errors.Is(err, ErrNoRuntime) || err.Error() != missing[CSharp] {
+		t.Fatalf("csharp: err = %v", err)
+	}
+	_, err = newTestExec(t).Run(context.Background(), Request{Language: Language("cobol"), Code: `x`})
+	if !errors.Is(err, ErrNoRuntime) || err.Error() != "Unsupported language: cobol" {
+		t.Fatalf("cobol: err = %v", err)
 	}
 }

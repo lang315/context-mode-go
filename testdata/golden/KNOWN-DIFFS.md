@@ -76,6 +76,12 @@ No golden case differs because of a §2.2 item, so none is skipped:
   match (`batch:changelog,oversized`, Incident Report > Raw notes), TS the best
   ranked (`batch:getting started,troubleshooting,unicode`). The Go output is
   pinned in `goldenToolKnown`.
+- `search:strict-schema` (`t18`): differs on purpose, upstream surface spec §2.1 (S3).
+  `ctx_search` has a strict schema, so the legacy `query` field is refused with v2's one-line
+  error (`ctx_search: queries: Invalid input: expected array, received undefined; Unknown field
+  "query". ...`); TS stripped it and answered `Error: provide query or queries.`. Both are
+  errors and neither counts against the flood guard, so `t19` still matches. The Go output is
+  pinned in `goldenToolKnown`.
 - Fetch transport, one-DB layout, no mmap, busy handling, dropped platforms:
   not observable in these outputs.
 

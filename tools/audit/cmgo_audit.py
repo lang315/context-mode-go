@@ -32,6 +32,8 @@ TEST_WINDOW = "5f9ecd0a"              # context-mode-06 test session (2.79 MB ca
 BIG = 5000
 FAMILY = {"mcp__cmgo__": "cmgo", "mcp__plugin_context-mode_context-mode__": "ts"}
 RAW_TOOLS = {"Bash", "Read", "Grep", "WebFetch"}
+# Pre-v2 tool names count as the v2 ones, so history still counts (upstream surface spec §2.7).
+TOOL_ALIASES = {"ctx_batch_execute": "ctx_batch", "ctx_fetch_and_index": "ctx_index", "ctx_execute_file": "ctx_execute"}
 CLASS_A = re.compile(r"^\s*(?:cd\s+\S+\s*&&\s*)?(cat|nl|tac|bat|head|tail)\b")
 
 
@@ -167,7 +169,8 @@ def scan(path, since):
                         r["big"].append((ts, n, z, spill))
                 f = fam(n)
                 if f:
-                    r["ctx_res"].append((ts, f, n.split("__")[-1], z, bool(x.get("is_error"))))
+                    t = n.split("__")[-1]
+                    r["ctx_res"].append((ts, f, TOOL_ALIASES.get(t, t), z, bool(x.get("is_error"))))
                 if f == "cmgo" and x.get("is_error"):
                     r["cmgo_err"].append((ts, n, txt[:200]))
     return r
@@ -217,7 +220,7 @@ def db_section(tmp):
         test = "scratchpad" in tp or "/e2e" in tp or tp.startswith("/private/tmp")
         test_win = win.startswith(TEST_WINDOW)
         period = ("pre-JS(<10-21)" if up < "2026-10-21 00:00:00" else "pre-Python(<10-22 05:36Z)" if up < PY_COUNTERS else "python-era")
-        d["rows"].append(dict(tool=tool, project=proj, window=win[:8], calls=calls, ret=ret, kept=kept, unm=unm, started=st, updated=up,
+        d["rows"].append(dict(tool=TOOL_ALIASES.get(tool, tool), project=proj, window=win[:8], calls=calls, ret=ret, kept=kept, unm=unm, started=st, updated=up,
                               test=test, test_window=test_win, period=period, unmeasured_known=up >= UNMEAS_COL,
                               straddles=st < UNMEAS_COL <= up))
     d["totals"] = q("SELECT project,calls,bytes_returned,bytes_kept FROM stats_totals")

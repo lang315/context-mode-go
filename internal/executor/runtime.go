@@ -1,4 +1,4 @@
-// Package executor runs ctx_execute / ctx_execute_file code in a sandboxed subprocess.
+// Package executor runs ctx_execute and ctx_batch code in a sandboxed subprocess.
 package executor
 
 import (
@@ -159,15 +159,25 @@ var missing = map[Language]string{
 	CSharp:     "C# not available. Install dotnet-script via `dotnet tool install -g dotnet-script`.",
 }
 
+// ErrNoRuntime matches (errors.Is) the error Run returns for an unsupported
+// language or a missing runtime.
+var ErrNoRuntime = errors.New("no runtime")
+
+// noRuntimeError keeps the old message text and matches ErrNoRuntime.
+type noRuntimeError string
+
+func (e noRuntimeError) Error() string        { return string(e) }
+func (e noRuntimeError) Is(target error) bool { return target == ErrNoRuntime }
+
 // command builds argv for running file. Port of runtime.ts:644-764 (POSIX).
 // For rust it returns [rustc, file]; Run compiles and then runs the binary.
 func (e *Executor) command(lang Language, file string) ([]string, error) {
 	if _, ok := missing[lang]; !ok && lang != Shell {
-		return nil, errors.New("Unsupported language: " + string(lang))
+		return nil, noRuntimeError("Unsupported language: " + string(lang))
 	}
 	bin := e.runtime(lang)
 	if bin == "" {
-		return nil, errors.New(missing[lang])
+		return nil, noRuntimeError(missing[lang])
 	}
 	switch lang {
 	case JavaScript, TypeScript:

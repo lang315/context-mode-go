@@ -29,7 +29,7 @@ type SearchResult struct {
 	Highlighted            string // content with \x02/\x03 markers, "" if none
 	Rank                   float64
 	IndexedAt              time.Time
-	id                     int64 // chunk rowid; breaks indexed_at ties in timeline mode
+	ChunkID                int64 // chunks rowid (a trigram hit is mapped to it); breaks indexed_at ties in timeline mode
 }
 
 // rrfK: standard RRF constant (ST:1304).
@@ -142,7 +142,7 @@ func scopeSQL(table string, o SearchOpts) (string, []any) {
 func (s *Store) ftsSearch(table, match string, limit int, o SearchOpts) ([]SearchResult, error) {
 	where, args := scopeSQL(table, o)
 	q := "SELECT " + table + ".title, " + table + ".content, " + table + ".content_type, sources.label, " +
-		"bm25(" + table + ", 5.0, 1.0) AS rank, highlight(" + table + ", 1, char(2), char(3)), sources.indexed_at, " + table + ".rowid " +
+		"bm25(" + table + ", 5.0, 1.0) AS rank, highlight(" + table + ", 1, char(2), char(3)), sources.indexed_at, " + table + ".rowid, " + table + ".source_id " +
 		"FROM " + table + " JOIN sources ON sources.id = " + table + ".source_id " +
 		"WHERE " + table + " MATCH ?" + where + " ORDER BY rank LIMIT ?"
 	args = append(append([]any{match}, args...), limit)
@@ -152,10 +152,12 @@ func (s *Store) ftsSearch(table, match string, limit int, o SearchOpts) ([]Searc
 	}
 	defer rows.Close()
 	var out []SearchResult
+	var ids []int64 // source_id of each row
 	for rows.Next() {
 		var r SearchResult
 		var ct, at string
-		if err := rows.Scan(&r.Title, &r.Content, &ct, &r.Source, &r.Rank, &r.Highlighted, &at, &r.id); err != nil {
+		var sourceID int64
+		if err := rows.Scan(&r.Title, &r.Content, &ct, &r.Source, &r.Rank, &r.Highlighted, &at, &r.ChunkID, &sourceID); err != nil {
 			return nil, err
 		}
 		r.ContentType = ContentType(ct)
@@ -164,8 +166,22 @@ func (s *Store) ftsSearch(table, match string, limit int, o SearchOpts) ([]Searc
 		}
 		r.IndexedAt, _ = time.Parse(sqliteTime, at)
 		out = append(out, r)
+		ids = append(ids, sourceID)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil || table != "chunks_trigram" {
+		return out, err
+	}
+	rows.Close()
+	// Both tables get a source's chunks in the same order, so a trigram row
+	// maps to the chunks row at the same position within its source.
+	for i := range out {
+		err := s.db.QueryRow("SELECT rowid FROM chunks WHERE source_id = ?1 ORDER BY rowid LIMIT 1 OFFSET "+
+			"(SELECT count(*) FROM chunks_trigram WHERE source_id = ?1 AND rowid < ?2)", ids[i], out[i].ChunkID).Scan(&out[i].ChunkID)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 // rrfSearch fuses porter and trigram hits by reciprocal rank, keyed by
@@ -338,4 +354,30 @@ func findMinSpan(lists [][]int) int {
 			return best
 		}
 	}
+}
+
+// RankChunks scores the chunks of one source against query with the porter
+// table: score = -bm25(chunks), higher is better. The terms are joined with
+// OR, as v2's rankTexts does. Chunks with no match are absent; a query that
+// sanitizes to nothing gives an empty map.
+func (s *Store) RankChunks(sourceID int64, query string) (map[int64]float64, error) {
+	scores := map[int64]float64{}
+	match := SanitizeQuery(query)
+	if match == `""` {
+		return scores, nil
+	}
+	rows, err := s.db.Query("SELECT rowid, -bm25(chunks, 5.0, 1.0) FROM chunks WHERE chunks MATCH ? AND source_id = ?", match, sourceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var score float64
+		if err := rows.Scan(&id, &score); err != nil {
+			return nil, err
+		}
+		scores[id] = score
+	}
+	return scores, rows.Err()
 }

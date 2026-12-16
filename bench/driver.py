@@ -100,7 +100,7 @@ def call_every_tool(s, url):
     """One call per tool; uses only shell and python so Node is never needed."""
     s.call("ctx_execute", {"language": "shell", "code": "echo hello"})
     s.call("ctx_execute", {"language": "python", "code": "print(sum(range(10)))"})
-    s.call("ctx_execute_file", {"path": "notes.txt", "language": "shell", "code": 'echo "$FILE_CONTENT" | wc -l'})
-    s.call("ctx_batch_execute", {"commands": [{"label": "ls", "command": "ls"}], "queries": ["notes"]})
-    s.call("ctx_fetch_and_index", {"url": url, "source": "bench"})
+    s.call("ctx_execute", {"file": "notes.txt", "language": "shell", "code": 'wc -l < "$CTX_FILE"'})
+    s.call("ctx_batch", {"commands": ["ls"], "queries": ["notes"]})
+    s.call("ctx_index", {"url": url, "source": "bench"})
     s.call("ctx_search", {"queries": ["context window"]})

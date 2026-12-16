@@ -63,15 +63,15 @@ func TestStatsExecuteKept(t *testing.T) {
 	row := h.recordStats()
 
 	small, _ := h.call("ctx_execute", args("language", "shell", "code", "printf abc; printf de >&2"))
-	// 5 raw bytes, more returned (the code echo): nothing kept.
-	if got, want := row("ctx_execute"), (store.ToolStat{Tool: "ctx_execute", Calls: 1, BytesReturned: int64(len(small)), Unmeasured: 1}); got != want {
+	// 5 raw bytes, the 3 stdout bytes returned: 2 kept.
+	if got, want := row("ctx_execute"), (store.ToolStat{Tool: "ctx_execute", Calls: 1, BytesReturned: int64(len(small)), BytesKept: 2, Unmeasured: 1}); got != want {
 		t.Fatalf("small run: %+v, want %+v", got, want)
 	}
 
 	// Over 5 KB with an intent: indexed, and only matching sections come back.
 	big, _ := h.call("ctx_execute", args("language", "shell", "code", `head -c 100000 /dev/zero | tr '\0' a`, "intent", "letters"))
 	got := row("ctx_execute")
-	want := store.ToolStat{Tool: "ctx_execute", Calls: 2, BytesReturned: int64(len(small) + len(big)), BytesKept: min(int64(100000-len(big)), MaxKeptPerCall), Unmeasured: 2}
+	want := store.ToolStat{Tool: "ctx_execute", Calls: 2, BytesReturned: int64(len(small) + len(big)), BytesKept: 2 + min(int64(100000-len(big)), MaxKeptPerCall), Unmeasured: 2}
 	if got != want || len(big) > 10000 {
 		t.Fatalf("indexed run: %+v, want %+v (returned %d bytes)", got, want, len(big))
 	}
@@ -95,8 +95,8 @@ func TestStatsExecuteKeptSandboxReads(t *testing.T) {
 	h.writeProjectFile("data.txt", strings.Repeat("x", 10240))
 	code := `console.log(require("fs").readFileSync("data.txt", "utf8").length)`
 	text, isErr := h.call("ctx_execute", args("language", "javascript", "code", code))
-	stdout, ok := strings.CutPrefix(text, buildExecuteEcho("javascript", code, ""))
-	if isErr || !ok || stdout != "10240\n" {
+	stdout := text
+	if isErr || stdout != "10240\n" {
 		t.Fatalf("run: %v %q", isErr, text)
 	}
 	want := store.ToolStat{Tool: "ctx_execute", Calls: 1, BytesReturned: int64(len(text)), BytesKept: int64(10240 + len(stdout) - len(text))}
@@ -105,44 +105,72 @@ func TestStatsExecuteKeptSandboxReads(t *testing.T) {
 	}
 }
 
-// ctx_execute_file: raw is the file size + stdout + stderr bytes.
+// ctx_execute with file: raw is the file size + stdout + stderr bytes.
 func TestStatsExecuteFileKept(t *testing.T) {
 	h := newHarness(t, nil)
 	row := h.recordStats()
 	h.writeProjectFile("data.txt", strings.Repeat("x", 3000))
-	code := `printf %s "${#FILE_CONTENT}"`
-	text, isErr := h.call("ctx_execute_file", args("path", "data.txt", "language", "shell", "code", code))
-	stdout, ok := strings.CutPrefix(text, buildExecuteEcho("shell", code, "data.txt"))
-	if isErr || !ok || stdout != "3000" {
+	code := `printf %s "$(wc -c < "$CTX_FILE" | tr -d ' ')"`
+	text, isErr := h.call("ctx_execute", args("file", "data.txt", "language", "shell", "code", code))
+	if isErr || text != "3000" {
 		t.Fatalf("run: %v %q", isErr, text)
 	}
-	want := store.ToolStat{Tool: "ctx_execute_file", Calls: 1, BytesReturned: int64(len(text)), BytesKept: int64(3000 + len(stdout) - len(text))}
-	if got := row("ctx_execute_file"); got != want {
+	want := store.ToolStat{Tool: "ctx_execute", Calls: 1, BytesReturned: 4, BytesKept: 3000, Unmeasured: 1}
+	if got := row("ctx_execute"); got != want {
 		t.Fatalf("%+v, want %+v", got, want)
 	}
 }
 
-// ctx_batch_execute: raw is the sum of every command's stdout + stderr
-// bytes, in serial and in parallel mode.
-func TestStatsBatchKept(t *testing.T) {
-	for _, concurrency := range []int{1, 2} {
-		h := newHarness(t, nil)
-		row := h.recordStats()
-		text, isErr := h.call("ctx_batch_execute", args(
-			"commands", []map[string]string{
-				{"label": "letters", "command": `head -c 50000 /dev/zero | tr '\0' b`},
-				{"label": "errs", "command": "printf xy >&2"},
-			},
-			"queries", []string{"letters"}, "concurrency", concurrency))
-		want := store.ToolStat{Tool: "ctx_batch_execute", Calls: 1, BytesReturned: int64(len(text)), BytesKept: min(int64(50000+2-len(text)), MaxKeptPerCall)}
-		if got := row("ctx_batch_execute"); isErr || got != want || len(text) > 20000 {
-			t.Fatalf("concurrency %d: %+v, want %+v (isErr %v, returned %d)", concurrency, got, want, isErr, len(text))
-		}
+// ctx_execute with file in Python: the counters already count what the code
+// read from $CTX_FILE, so the file size is not added again.
+func TestStatsExecuteFileMeasured(t *testing.T) {
+	h := newHarness(t, nil)
+	if !slices.Contains(h.Deps.Exec.Available(), executor.Python) {
+		t.Skip("no Python runtime")
+	}
+	row := h.recordStats()
+	h.writeProjectFile("data.txt", strings.Repeat("x", 3000))
+	text, isErr := h.call("ctx_execute", args("file", "data.txt", "language", "python", "code", `import os; print(len(open(os.environ["CTX_FILE"]).read()))`))
+	if isErr || text != "3000\n" {
+		t.Fatalf("run: %v %q", isErr, text)
+	}
+	want := store.ToolStat{Tool: "ctx_execute", Calls: 1, BytesReturned: 5, BytesKept: 3000}
+	if got := row("ctx_execute"); got != want {
+		t.Fatalf("%+v, want %+v", got, want)
 	}
 }
 
-// ctx_fetch_and_index: raw is the fetched body bytes, or on a cache hit the
-// cached source's content bytes.
+// A blank file is no file: no CTX_FILE, and no directory size in the stats.
+func TestExecuteBlankFile(t *testing.T) {
+	h := newHarness(t, nil)
+	row := h.recordStats()
+	h.writeProjectFile("big.txt", strings.Repeat("x", 3000))
+	for _, f := range []string{"", "  "} {
+		text, isErr := h.call("ctx_execute", args("file", f, "language", "shell", "code", `printf '%s' "${CTX_FILE-unset}"`))
+		if isErr || text != "unset" {
+			t.Fatalf("file %q: %v %q", f, isErr, text)
+		}
+	}
+	if got := row("ctx_execute"); got.BytesKept != 0 || got.BytesReturned != 10 {
+		t.Fatalf("%+v, want 10 returned and nothing kept", got)
+	}
+}
+
+// ctx_batch: raw is the sum of every command's stdout, plus its stderr when
+// it exited non-zero (U:batch.ts).
+func TestStatsBatchKept(t *testing.T) {
+	h := newHarness(t, nil)
+	row := h.recordStats()
+	text, isErr := h.call("ctx_batch", args(
+		"commands", []string{`head -c 50000 /dev/zero | tr '\0' b`, "printf zw >&2; exit 1"},
+		"queries", []string{"letters"}))
+	want := store.ToolStat{Tool: "ctx_batch", Calls: 1, BytesReturned: int64(len(text)), BytesKept: min(int64(50000+2-len(text)), MaxKeptPerCall)}
+	if got := row("ctx_batch"); isErr || got != want || len(text) > 20000 {
+		t.Fatalf("%+v, want %+v (isErr %v, returned %d)", got, want, isErr, len(text))
+	}
+}
+
+// ctx_index: raw is the fetched body bytes.
 func TestStatsFetchKept(t *testing.T) {
 	body := strings.Repeat("zebrafish line of text\n", 2000)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -153,26 +181,11 @@ func TestStatsFetchKept(t *testing.T) {
 	h := newHarness(t, nil)
 	row := h.recordStats()
 
-	first, isErr := h.call("ctx_fetch_and_index", args("url", srv.URL+"/a", "source", "big"))
+	first, isErr := h.call("ctx_index", args("url", srv.URL+"/a", "source", "big"))
 	raw := int64(len(strings.TrimSpace(body)))
-	want := store.ToolStat{Tool: "ctx_fetch_and_index", Calls: 1, BytesReturned: int64(len(first)), BytesKept: min(raw-int64(len(first)), MaxKeptPerCall)}
-	if got := row("ctx_fetch_and_index"); isErr || got != want {
+	want := store.ToolStat{Tool: "ctx_index", Calls: 1, BytesReturned: int64(len(first)), BytesKept: min(raw-int64(len(first)), MaxKeptPerCall)}
+	if got := row("ctx_index"); isErr || got != want {
 		t.Fatalf("fetch: %+v, want %+v (isErr %v)", got, want, isErr)
-	}
-
-	cached, isErr := h.call("ctx_fetch_and_index", args("url", srv.URL+"/a", "source", "big"))
-	src, err := h.Deps.Store.SourceByLabel(h.Deps.Cfg.ProjectKey, fetchCacheKey("big", true, srv.URL+"/a"))
-	if err != nil || src == nil {
-		t.Fatal(src, err)
-	}
-	content, err := h.Deps.Store.SourceBytes(src.ID)
-	if err != nil || content < 40000 {
-		t.Fatalf("SourceBytes = %d, %v", content, err)
-	}
-	want.Calls, want.BytesReturned = 2, want.BytesReturned+int64(len(cached))
-	want.BytesKept += min(content-int64(len(cached)), MaxKeptPerCall)
-	if got := row("ctx_fetch_and_index"); isErr || !strings.Contains(cached, "cached") || got != want {
-		t.Fatalf("cache hit: %+v, want %+v\n%s", got, want, cached)
 	}
 }
 

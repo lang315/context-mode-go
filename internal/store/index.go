@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -55,7 +56,23 @@ func vocabWords(text string) []string {
 // (ST:1085-1143). Vocabulary comes from the chunk contents because the raw
 // text is not passed in.
 func (s *Store) Index(project, label string, chunks []Chunk) (IndexResult, error) {
-	res := IndexResult{Label: label, TotalChunks: len(chunks)}
+	return s.index(project, func(*sql.Tx) (string, error) { return label, nil }, chunks)
+}
+
+// IndexSerial is Index under the label prefix+n, n being 1 + the largest
+// integer of a prefix label in project. n is picked inside the write
+// transaction (immediate, see Open), so concurrent calls, from this or
+// another process, never share a label. IndexResult.Label is the label.
+func (s *Store) IndexSerial(project, prefix string, chunks []Chunk) (IndexResult, error) {
+	return s.index(project, func(tx *sql.Tx) (string, error) {
+		n, err := nextLabelSerial(tx, project, prefix)
+		return prefix + strconv.Itoa(n), err
+	}, chunks)
+}
+
+// index is Index with the label computed by labelOf inside the transaction.
+func (s *Store) index(project string, labelOf func(*sql.Tx) (string, error), chunks []Chunk) (IndexResult, error) {
+	res := IndexResult{TotalChunks: len(chunks)}
 	for _, c := range chunks {
 		if c.HasCode {
 			res.CodeChunks++
@@ -68,6 +85,11 @@ func (s *Store) Index(project, label string, chunks []Chunk) (IndexResult, error
 		return res, err
 	}
 	defer tx.Rollback()
+	label, err := labelOf(tx)
+	if err != nil {
+		return res, err
+	}
+	res.Label = label
 	for _, q := range []string{
 		"DELETE FROM chunks WHERE source_id IN (SELECT id FROM sources WHERE project = ? AND label = ?)",
 		"DELETE FROM chunks_trigram WHERE source_id IN (SELECT id FROM sources WHERE project = ? AND label = ?)",
@@ -183,4 +205,49 @@ func (s *Store) ChunkCount(project string) (int, error) {
 	var n int
 	err := s.db.QueryRow("SELECT COALESCE(SUM(chunk_count), 0) FROM sources WHERE project = ?", project).Scan(&n)
 	return n, err
+}
+
+// StoredChunk is one chunks row of a source.
+type StoredChunk struct {
+	ID             int64 // chunks rowid
+	Title, Content string
+}
+
+// SourceChunks returns the chunks of a source in rowid order.
+func (s *Store) SourceChunks(sourceID int64) ([]StoredChunk, error) {
+	rows, err := s.db.Query("SELECT rowid, title, content FROM chunks WHERE source_id = ? ORDER BY rowid", sourceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []StoredChunk
+	for rows.Next() {
+		var c StoredChunk
+		if err := rows.Scan(&c.ID, &c.Title, &c.Content); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// nextLabelSerial is 1 + the largest integer n of a label prefix+n in
+// project, or 1 when there is none.
+func nextLabelSerial(tx *sql.Tx, project, prefix string) (int, error) {
+	rows, err := tx.Query(`SELECT label FROM sources WHERE project = ? AND label LIKE ? ESCAPE '\'`, project, strings.TrimSuffix(likeParam(prefix), "%")[1:]+"%")
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	next := 1
+	for rows.Next() {
+		var label string
+		if err := rows.Scan(&label); err != nil {
+			return 0, err
+		}
+		if n, err := strconv.Atoi(strings.TrimPrefix(label, prefix)); err == nil && n >= next {
+			next = n + 1
+		}
+	}
+	return next, rows.Err()
 }
