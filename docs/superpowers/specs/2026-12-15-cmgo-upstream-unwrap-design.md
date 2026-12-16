@@ -18,7 +18,7 @@ One seam in `internal/security`: `elementsFor(els []string) []string` returns ea
 
 `collectCommandElements` itself does not change (its exact lists are pinned by `TestCollectCommandElementsBaseOrder` and the count test). The Bash route keeps no line fallback (TS parity). Non-rule checks (curl/wget redirect, build tools, Bash read guidance) do not use unwrap (Q219).
 
-The element itself always comes first, so every rule that matches today still matches and reports the same pattern: `Bash(sudo *)` still blocks `sudo ls` (goldens `pretooluse:13`, `:14` unchanged). An unwrapped form can only add a hit after the element's own.
+The element itself always comes first, so every rule that matches today still matches: the decision (deny, ask, allow) never changes, and `Bash(sudo *)` still blocks `sudo ls` (goldens `pretooluse:13`, `:14` unchanged). Within one element an unwrapped form can only add a hit after the element's own. Across elements the named pattern can change: the forms of an earlier element come before a later element, so `sudo rm -rf /x; curl y` with deny `Bash(rm -rf *)` and `Bash(curl *)` now names `Bash(rm -rf *)` (before, `Bash(curl *)`), pinned in `TestUnwrapNamesEarlierElementFirst`.
 
 ## §2 Unwrapping one element (Q213, Q214, Q215, Q218, Q220)
 
