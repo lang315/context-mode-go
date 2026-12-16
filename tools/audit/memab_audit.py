@@ -78,7 +78,8 @@ def scan(lines):
         if t == "assistant" and not o.get("isSidechain"):
             for x in (o.get("message") or {}).get("content") or []:
                 if isinstance(x, dict) and x.get("type") == "tool_use" and x.get("name") == "Read" and (cur is None or cur["done"]):
-                    seen_files.add((x.get("input") or {}).get("file_path"))
+                    inp = x.get("input")
+                    seen_files.add(inp.get("file_path") if isinstance(inp, dict) else None)
         if cur is None or cur["done"]:
             h = human(o)
             if h:
@@ -88,7 +89,7 @@ def scan(lines):
         if isinstance(a, dict) and a.get("type") == "hook_success" and a.get("hookName") == "SessionStart:compact" and "cmgo-hook" in (a.get("command") or ""):
             try:
                 out = json.loads(a.get("stdout") or "{}")
-            except ValueError:
+            except (ValueError, TypeError):
                 out = None
             hso = out.get("hookSpecificOutput") if isinstance(out, dict) else None
             ctx = hso.get("additionalContext", "") if isinstance(hso, dict) else ""
@@ -110,7 +111,9 @@ def scan(lines):
         for x in uses:
             cur["continued"] = True
             n = x.get("name", "")
-            inp = x.get("input") or {}
+            inp = x.get("input")
+            if not isinstance(inp, dict):
+                inp = {}
             cmd = inp.get("command")
             cmd = cmd if isinstance(cmd, str) else ""
             if n.endswith("ctx_search") and (inp.get("source") == "session-events" or inp.get("sort") == "timeline"):
@@ -255,14 +258,16 @@ def self_test():
         {"type": "attachment", "attachment": {"type": "hook_success", "hookName": "SessionStart:compact", "command": "cmgo-hook sessionstart", "stdout": "[1]"}},
         {"type": "attachment", "attachment": {"type": "hook_success", "hookName": "SessionStart:compact", "command": "cmgo-hook sessionstart", "stdout": "null"}},
         {"type": "attachment", "attachment": {"type": "hook_success", "hookName": "SessionStart:compact", "command": "cmgo-hook sessionstart", "stdout": '{"hookSpecificOutput": null}'}},
+        {"type": "attachment", "attachment": {"type": "hook_success", "hookName": "SessionStart:compact", "command": "cmgo-hook sessionstart", "stdout": 5}},
         {"type": "attachment", "attachment": {"type": "hook_success", "hookName": "SessionStart:compact", "command": "cmgo-hook sessionstart", "stdout": '{"hookSpecificOutput": [1]}'}},
         {"type": "attachment", "attachment": {"type": "hook_success", "hookName": "SessionStart:compact", "command": "cmgo-hook sessionstart", "stdout": '{"hookSpecificOutput": {"additionalContext": null}}'}},
         hook(9981),
         {"type": "assistant", "requestId": "n1", "message": {"content": [{"type": "tool_use", "name": "Bash", "input": {"command": None}}]}},
+        {"type": "assistant", "requestId": "n1b", "message": {"content": [{"type": "tool_use", "name": "Read", "input": ["x"]}, {"type": "tool_use", "name": "Bash", "input": "ls"}]}},
         use("n2", "Edit"),
     ]
     (r,) = scan(ev(*N))
-    assert r["group"] == "with, after" and r["before_edit"] == 1 and r["orient"] == 0, r
+    assert r["group"] == "with, after" and r["before_edit"] == 3 and r["orient"] == 0, r  # 3 tool calls before the Edit
     print("self-test ok")
 
 
