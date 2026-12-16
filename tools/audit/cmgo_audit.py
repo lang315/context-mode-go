@@ -254,6 +254,7 @@ def main():
     now = datetime.datetime.now(datetime.timezone.utc)
     J, L = {}, []
     P = L.append
+    PRE = args.since < ERA_CMGO  # false: the window starts inside the cmgo era, there is no pre-cmgo era to show
 
     P("# cmgo effectiveness baseline\n")
     P("Generated %s UTC by cmgo_audit.py (since %s). Definitions: METHOD.md. Every number below is printed by this script.\n" % (now.strftime("%Y-%m-%d %H:%M"), args.since))
@@ -329,9 +330,11 @@ def main():
         return (t["last"] or "") >= lo and any(ts >= lo for ts, _, _ in t["seq"])
 
     P("Eras are by activity, not by session start: hooks are live in every open session, so a session that started before %s counts in the cmgo era if it has tool calls after it.\n" % ERA_CMGO[:10])
+    if not PRE:
+        P("The window (since %s) starts inside the cmgo era (%s): no pre-cmgo rows or columns below.\n" % (args.since, ERA_CMGO[:10]))
     P("| scope | sessions with tool calls | any ctx_* | TS plugin ctx | cmgo ctx |\n|---|---:|---:|---:|---:|")
     J["q2_sessions"] = {}
-    for nm, lo, hi in (("pre-cmgo era (%s to %s)" % (args.since, ERA_CMGO[:10]), args.since, ERA_CMGO), ("cmgo era (>= %s)" % ERA_CMGO[:10], ERA_CMGO, "9")):
+    for nm, lo, hi in (("pre-cmgo era (%s to %s)" % (args.since, ERA_CMGO[:10]), args.since, ERA_CMGO), ("cmgo era (>= %s)" % ERA_CMGO[:10], ERA_CMGO, "9"))[0 if PRE else 1:]:
         ss = [t for t in main_s if any(lo <= ts < hi for ts, _, _ in t["seq"])]
         cnt = lambda f: sum(1 for t in ss if any(lo <= ts < hi and fam(n) and (f is None or fam(n) == f) for ts, n, _ in t["seq"]))
         a, b, c_ = cnt(None), cnt("ts"), cnt("cmgo")
@@ -357,12 +360,20 @@ def main():
         um = sum(v for k, v in l.items() if k not in ("javascript", "typescript", "python"))
         P("- %s: %s; not measurable by cmgo: %d of %d (%.0f%%)" % (f, ", ".join("%s %d (%.0f%%)" % (k, v, 100.0 * v / tot) for k, v in sorted(l.items(), key=lambda x: -x[1])) or "none", um, tot, 100.0 * um / max(1, tot)))
     sc = collections.Counter((fam(n), ts >= ERA_CMGO) for t in sub_s for ts, n, _ in t["seq"] if fam(n))
-    P("ctx_* calls made inside subagents: TS plugin %d (before %s) / %d (after); cmgo %d / %d. Subagent transcripts with any tool call: %d." % (
-        sc[("ts", False)], ERA_CMGO[:10], sc[("ts", True)], sc[("cmgo", False)], sc[("cmgo", True)], sum(1 for t in sub_s if t["seq"])))
+    if PRE:
+        P("ctx_* calls made inside subagents: TS plugin %d (before %s) / %d (after); cmgo %d / %d. Subagent transcripts with any tool call: %d." % (
+            sc[("ts", False)], ERA_CMGO[:10], sc[("ts", True)], sc[("cmgo", False)], sc[("cmgo", True)], sum(1 for t in sub_s if t["seq"])))
+    else:
+        P("ctx_* calls made inside subagents: TS plugin %d; cmgo %d. Subagent transcripts with any tool call: %d." % (
+            sc[("ts", True)], sc[("cmgo", True)], sum(1 for t in sub_s if t["seq"])))
     se = [t for t in sub_s if any(ts >= ERA_CMGO for ts, _, _ in t["seq"])]
     sp = [t for t in sub_s if any(ts < ERA_CMGO for ts, _, _ in t["seq"])]
-    P("Subagent transcripts with tool calls: %d before the cmgo era (%d Bash/Read/Grep/WebFetch calls), %d in the cmgo era (%d such calls)." % (
-        len(sp), sum(1 for t in sp for ts, n, _ in t["seq"] if ts < ERA_CMGO and n in RAW_TOOLS), len(se), sum(1 for t in se for ts, n, _ in t["seq"] if ts >= ERA_CMGO and n in RAW_TOOLS)))
+    if PRE:
+        P("Subagent transcripts with tool calls: %d before the cmgo era (%d Bash/Read/Grep/WebFetch calls), %d in the cmgo era (%d such calls)." % (
+            len(sp), sum(1 for t in sp for ts, n, _ in t["seq"] if ts < ERA_CMGO and n in RAW_TOOLS), len(se), sum(1 for t in se for ts, n, _ in t["seq"] if ts >= ERA_CMGO and n in RAW_TOOLS)))
+    else:
+        P("Subagent transcripts with tool calls: %d (%d Bash/Read/Grep/WebFetch calls)." % (
+            len(se), sum(1 for t in se for ts, n, _ in t["seq"] if ts >= ERA_CMGO and n in RAW_TOOLS)))
     P("")
     J["q2_calls"] = {"%s/%s" % k: v for k, v in calls.items()}
     J["q2_langs"] = {"%s/%s" % k: v for k, v in langs.items()}
@@ -400,10 +411,15 @@ def main():
     J["q2_big"] = dict(crosscheck=[n1, b1], main=[n2, b2], subagent=[n3, b3], by_day={k: v for k, v in byday.items()})
     cn, cb = bigs(main_s + sub_s, ERA_CMGO)
     pn, pb = bigs(main_s + sub_s, args.since, ERA_CMGO)
-    cd = max(1.0, (now - datetime.datetime.fromisoformat(ERA_CMGO).replace(tzinfo=datetime.timezone.utc)).total_seconds() / 86400)
-    pd = (datetime.datetime.fromisoformat(ERA_CMGO) - datetime.datetime.fromisoformat(args.since)).days
-    P("Per day, main + subagents, non-test: pre-cmgo %.0f results / %.2f MB per day (%d days); cmgo era %.0f results / %.2f MB per day (%.1f days). Descriptive only; day-to-day variation is large (see table).\n" % (
-        pn / max(1, pd), pb / max(1, pd) / 1048576, pd, cn / cd, cb / cd / 1048576, cd))
+    cstart = max(ERA_CMGO, args.since)  # first instant of the cmgo era inside the window
+    cd = max(1.0, (now - datetime.datetime.fromisoformat(cstart).replace(tzinfo=datetime.timezone.utc)).total_seconds() / 86400)
+    pd = max(0, (datetime.datetime.fromisoformat(ERA_CMGO) - datetime.datetime.fromisoformat(args.since)).days)
+    if PRE:
+        P("Per day, main + subagents, non-test: pre-cmgo %.0f results / %.2f MB per day (%d days); cmgo era %.0f results / %.2f MB per day (%.1f days). Descriptive only; day-to-day variation is large (see table).\n" % (
+            pn / max(1, pd), pb / max(1, pd) / 1048576, pd, cn / cd, cb / cd / 1048576, cd))
+    else:
+        P("Per day, main + subagents, non-test, cmgo era (window starts %s): %.0f results / %.2f MB per day (%.1f days). Descriptive only; day-to-day variation is large (see table).\n" % (
+            args.since, cn / cd, cb / cd / 1048576, cd))
     J["q2_big_rate"] = dict(pre=[pn, pb, pd], cmgo=[cn, cb, cd])
 
     # ---- subagent funnel (spec 2026-10-22-cmgo-subagent-routing-design.md, option O0)
@@ -412,7 +428,7 @@ def main():
     P("| period | agent type | subagents | block | listed | block+listed | ToolSearch | ctx called | raw>5KB MB |\n|---|---|---:|---:|---:|---:|---:|---:|---:|")
     J["funnel"] = {}
     gate_funnel = 0
-    for per, test_ in (("TS plugin (< %s)" % ERA_CMGO[:10], lambda f: f < ERA_CMGO), ("cmgo (>= %s)" % ERA_CMGO[:10], lambda f: f >= ERA_CMGO)):
+    for per, test_ in (("TS plugin (< %s)" % ERA_CMGO[:10], lambda f: f < ERA_CMGO), ("cmgo (>= %s)" % ERA_CMGO[:10], lambda f: f >= ERA_CMGO))[0 if PRE else 1:]:
         S = [r_ for r_ in rows_ if test_(r_["first"])]
         bl = lambda r_: r_["block_ts"] or r_["block_cmgo"]
         li = lambda r_: r_["listed_ts"] or r_["listed_cmgo"]
@@ -535,7 +551,7 @@ def main():
 
     J["q3_groups"] = {}
     for label, lo, hi in (("TS-plugin period %s to %s (n is larger; ctx_* here = TS plugin)" % (args.since, ERA_CMGO[:10]), args.since, ERA_CMGO),
-                          ("cmgo period on/after %s (about 1 day so far)" % ERA_CMGO[:10], ERA_CMGO, "9")):
+                          ("cmgo period on/after %s (about 1 day so far)" % ERA_CMGO[:10], ERA_CMGO, "9"))[0 if PRE else 1:]:
         grp = collections.defaultdict(list)
         for t in main_s:
             m_ = era_metrics(t, lo, hi)
