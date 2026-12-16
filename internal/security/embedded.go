@@ -11,7 +11,7 @@ import (
 // The s flag lets a quoted command span lines (spec §2, C3).
 const (
 	q2 = `(?s:'(.*?)'|"(.*?)")`
-	q3 = `(?s:'(.*?)'|"(.*?)"|` + "`(.*?)`" + `)`
+	q3 = `(?s:'(.*?)'|"(.*?)"|` + "(?s)`(.*?)`" + `)`
 )
 
 // shellEscapePatterns ports SHELL_ESCAPE_PATTERNS (security.ts:795-825).
@@ -29,7 +29,7 @@ var shellEscapePatterns = sync.OnceValue(func() map[string][]*regexp.Regexp {
 		"typescript": jsShellEscapes,
 		"ruby": {
 			regexp.MustCompile(`system\(\s*` + q2),
-			regexp.MustCompile("`(.*?)`"),
+			regexp.MustCompile("(?s)`(.*?)`"),
 		},
 		"go": {
 			regexp.MustCompile(`exec\.Command\(\s*` + q3),

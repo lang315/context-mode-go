@@ -91,3 +91,13 @@ func TestEmbeddedMultiline(t *testing.T) {
 		t.Errorf("CheckCodeMatch = %v, %q; want true, %q", blocked, cmd, "rm -rf x\n y")
 	}
 }
+
+func TestEmbeddedRubyBacktickMultiline(t *testing.T) {
+	p, _, home, _ := newTestPolicy(t)
+	writeFile(t, homeSettings(home), `{"permissions":{"deny":["Bash(rm *)"]}}`)
+	for _, code := range []string{"x = `rm -rf /tmp/a\necho b`", "x = `rm -rf /tmp/a`"} {
+		if blocked, _, _ := p.CheckCodeMatch("ruby", code); !blocked {
+			t.Errorf("CheckCodeMatch(ruby, %q) not blocked", code)
+		}
+	}
+}

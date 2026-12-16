@@ -214,7 +214,8 @@ func TestGlobToRegexCC(t *testing.T) {
 		{"echo ?", "echo a", false}, {"echo ?", "echo ?", true}, // ? stays literal
 		{"* --help *", "npm --help", false}, // bare match only when the head has no other *
 		{"* --help *", "npm --help x", true},
-		{"ls *", "ls\n-la", false},   // " *" needs a literal space
+		{"ls *", "ls\n-la", false}, // " *" needs a literal space or tab
+		{"rm *", "rm\t-rf /", true}, {"rm *", "rm", true}, {"rm *", "rm -rf /", true}, {"rm *", "rmdir x", false},
 		{"tree:*", "tree\n-a", true}, // ":*" keeps \s
 	} {
 		if got := globToRegex(c.glob, false).MatchString(c.cmd); got != c.want {
