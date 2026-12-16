@@ -12,9 +12,10 @@ import "strings"
 // that starts a word drops the rest of its line (a#b stays).
 // It tracks ' and " quotes within one line and resets the quote state at every
 // \n and \r. Known limits (spec 7b §2, Q207): a stray quote earlier on the same
-// line still hides a command after it (echo don't; git push); a quoted string
-// spanning lines has its later lines checked as commands (over-match,
-// accepted).
+// line still hides a command after it (echo don't; git push); the { of ${#x}
+// splits the line and the # then drops the rest of it (echo ${#x}; git push
+// is missed); a quoted string spanning lines has its later lines checked as
+// commands (over-match, accepted).
 func lineSegments(code string) []string {
 	var pieces []string
 	var cur strings.Builder

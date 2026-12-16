@@ -73,29 +73,31 @@ def scan(lines):
             meta = o.get("compactMetadata") or {}
             cur = dict(ts=o.get("timestamp", ""), trigger=meta.get("trigger"), group=None, last=last_prompt,
                        tools=0, reqs=set(), before_edit=None, asked=False, continued=False, lookup=False,
-                       repeat=False, next_prompt=False, done=False, reread=0, orient=0, first=0)
+                       repeat=False, done=False, reread=0, orient=0, first=0)
             continue
         if t == "assistant" and not o.get("isSidechain"):
             for x in (o.get("message") or {}).get("content") or []:
                 if isinstance(x, dict) and x.get("type") == "tool_use" and x.get("name") == "Read" and (cur is None or cur["done"]):
-                    seen_files.add((x.get("input") or {}).get("file_path"))
+                    inp = x.get("input")
+                    seen_files.add(inp.get("file_path") if isinstance(inp, dict) else None)
         if cur is None or cur["done"]:
             h = human(o)
             if h:
                 last_prompt = h
             continue
         a = o.get("attachment")
-        if isinstance(a, dict) and a.get("type") == "hook_success" and a.get("hookName") == "SessionStart:compact" and "cmgo-hook" in a.get("command", ""):
+        if isinstance(a, dict) and a.get("type") == "hook_success" and a.get("hookName") == "SessionStart:compact" and isinstance(a.get("command"), str) and "cmgo-hook" in a["command"]:
             try:
-                ctx = json.loads(a.get("stdout") or "{}").get("hookSpecificOutput", {}).get("additionalContext", "")
-            except ValueError:
-                ctx = ""
-            if "<session_knowledge" in ctx:
+                out = json.loads(a.get("stdout") or "{}")
+            except (ValueError, TypeError):
+                out = None
+            hso = out.get("hookSpecificOutput") if isinstance(out, dict) else None
+            ctx = hso.get("additionalContext", "") if isinstance(hso, dict) else ""
+            if isinstance(ctx, str) and "<session_knowledge" in ctx:
                 cur["group"] = GROUPS[0] if jslen(ctx) > SPILL else (GROUPS[1] if cur["ts"] < CUT else GROUPS[2])
             continue
         h = human(o)
         if h:  # the segment ends at the user's next prompt
-            cur["next_prompt"] = True
             cur["repeat"] = bool(cur["last"]) and similar(h, cur["last"])
             cur["done"] = True
             last_prompt = h
@@ -108,17 +110,23 @@ def scan(lines):
         uses = [x for x in c if isinstance(x, dict) and x.get("type") == "tool_use"]
         for x in uses:
             cur["continued"] = True
-            n = x.get("name", "")
-            inp = x.get("input") or {}
+            n = x.get("name")
+            if not isinstance(n, str):
+                n = ""
+            inp = x.get("input")
+            if not isinstance(inp, dict):
+                inp = {}
+            cmd = inp.get("command")
+            cmd = cmd if isinstance(cmd, str) else ""
             if n.endswith("ctx_search") and (inp.get("source") == "session-events" or inp.get("sort") == "timeline"):
                 cur["lookup"] = True
-            if cur["before_edit"] is None and (n in EDIT or (n == "Bash" and "git commit" in inp.get("command", ""))):
+            if cur["before_edit"] is None and (n in EDIT or (n == "Bash" and "git commit" in cmd)):
                 cur["before_edit"] = cur["tools"]
             if cur["tools"] < 30:
                 cur["first"] += 1
                 if n == "Read" and inp.get("file_path") in seen_files:
                     cur["reread"] += 1
-                if n == "Bash" and ORIENT.match(inp.get("command", "")):
+                if n == "Bash" and ORIENT.match(cmd):
                     cur["orient"] += 1
             if n == "Read":
                 seen_files.add(inp.get("file_path"))
@@ -244,6 +252,26 @@ def self_test():
     lo, hi = wilson(0, 10)
     assert abs(lo) < 1e-9 and 25 < hi < 30, (lo, hi)
     assert compare(recs, ("2026-11-03", "2026-11-04"), ("2026-11-05", "2026-11-06"))[0].startswith("| proxy")
+
+    # a hook with no command, a stdout that is not an object, a Bash call with no command: skipped, no crash
+    N = [
+        {"type": "assistant", "requestId": "n0", "message": {"content": [{"type": "tool_use", "name": "Read", "input": ["x"]}]}},  # before the segment
+        boundary("2026-11-05T10:00"), summary,
+        {"type": "attachment", "attachment": {"type": "hook_success", "hookName": "SessionStart:compact", "command": None, "stdout": "{}"}},
+        {"type": "attachment", "attachment": {"type": "hook_success", "hookName": "SessionStart:compact", "command": 7, "stdout": "{}"}},
+        {"type": "attachment", "attachment": {"type": "hook_success", "hookName": "SessionStart:compact", "command": "cmgo-hook sessionstart", "stdout": "[1]"}},
+        {"type": "attachment", "attachment": {"type": "hook_success", "hookName": "SessionStart:compact", "command": "cmgo-hook sessionstart", "stdout": "null"}},
+        {"type": "attachment", "attachment": {"type": "hook_success", "hookName": "SessionStart:compact", "command": "cmgo-hook sessionstart", "stdout": '{"hookSpecificOutput": null}'}},
+        {"type": "attachment", "attachment": {"type": "hook_success", "hookName": "SessionStart:compact", "command": "cmgo-hook sessionstart", "stdout": 5}},
+        {"type": "attachment", "attachment": {"type": "hook_success", "hookName": "SessionStart:compact", "command": "cmgo-hook sessionstart", "stdout": '{"hookSpecificOutput": [1]}'}},
+        {"type": "attachment", "attachment": {"type": "hook_success", "hookName": "SessionStart:compact", "command": "cmgo-hook sessionstart", "stdout": '{"hookSpecificOutput": {"additionalContext": null}}'}},
+        hook(9981),
+        {"type": "assistant", "requestId": "n1", "message": {"content": [{"type": "tool_use", "name": "Bash", "input": {"command": None}}]}},
+        {"type": "assistant", "requestId": "n1b", "message": {"content": [{"type": "tool_use", "name": "Read", "input": ["x"]}, {"type": "tool_use", "name": "Bash", "input": "ls"}, {"type": "tool_use", "name": 5, "input": {}}]}},
+        use("n2", "Edit"),
+    ]
+    (r,) = scan(ev(*N))
+    assert r["group"] == "with, after" and r["before_edit"] == 4 and r["orient"] == 0, r  # 4 tool calls before the Edit
     print("self-test ok")
 
 
@@ -260,6 +288,8 @@ def main():
         return self_test()
     if bool(a.a) != bool(a.b):
         ap.error("--a and --b go together")
+    if a.a and (a.since or a.until):
+        ap.error("--since/--until do not combine with --a/--b")
     recs = []
     for f in glob.glob(os.path.join(ROOT, "*", "*.jsonl")):
         if "scratchpad" in f or "mem-observer" in f:

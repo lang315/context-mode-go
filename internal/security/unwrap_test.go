@@ -121,3 +121,25 @@ func TestElementsFor(t *testing.T) {
 		t.Errorf("elementsFor = %q, want %q", got, want)
 	}
 }
+
+// Unwrap spec §1: the decision never changes, but across elements the named
+// pattern can: the forms of an earlier element come before a later element.
+func TestUnwrapNamesEarlierElementFirst(t *testing.T) {
+	p, _, home, _ := newTestPolicy(t)
+	writeFile(t, homeSettings(home), `{"permissions":{"deny":["Bash(rm -rf *)","Bash(curl *)"]}}`)
+	if got, pat := p.EvaluateCommand("sudo rm -rf /x; curl y"); got != "deny" || pat != "Bash(rm -rf *)" {
+		t.Errorf("EvaluateCommand = %q, %q; want deny, Bash(rm -rf *)", got, pat)
+	}
+	if got, pat := p.EvaluateCommand("rm -rf /x; curl y"); got != "deny" || pat != "Bash(rm -rf *)" {
+		t.Errorf("unwrapped: EvaluateCommand = %q, %q; want deny, Bash(rm -rf *)", got, pat)
+	}
+}
+
+// Unwrap spec §1: a decision never gets weaker, but it can get stricter.
+func TestUnwrapCanStrengthen(t *testing.T) {
+	p, _, home, _ := newTestPolicy(t)
+	writeFile(t, homeSettings(home), `{"permissions":{"allow":["Bash(sudo *)"],"deny":["Bash(rm -rf *)"]}}`)
+	if got, pat := p.EvaluateCommand("sudo rm -rf /x"); got != "deny" || pat != "Bash(rm -rf *)" {
+		t.Errorf("EvaluateCommand = %q, %q; want deny, Bash(rm -rf *)", got, pat)
+	}
+}

@@ -111,7 +111,7 @@ The head, the matching middle lines and the tail stay as `compact.Text` makes th
   - the persisted path in a subagent payload.
 - `store`: migration 11; `StateInput` skips `agent_type <> ''` rows and still returns 85 main rows when subagent rows are newer.
 - `serve` sweep: removes an old `cmgo-*.txt`, keeps a new one, keeps Claude Code's own `*.txt`, does not follow a link.
-- Bench: `bench/hook-latency.py` p95 stays at most 10 ms (one file write of at most 30 KB per compaction).
+- Bench: `bench/hook-latency.py` gains `posttooluse bash compact + file (20 KB)`, gated at `COMPACT_LIMIT_MS` (25 ms, bash-compact spec §6) like the case without the file; the general hook limit of 10 ms applies to the other cases (one file write of at most 30 KB per compaction).
 
 ## 8. Docs and parity rows to update
 

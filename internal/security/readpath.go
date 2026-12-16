@@ -18,7 +18,7 @@ var ErrOutside = errors.New("outside the allowed roots")
 // inside when insideRoot holds for one of roots, tried in order; root is the
 // first that holds. Otherwise a Read() allow rule admits it with root "".
 // Otherwise the error is ErrOutside. Then the Read() deny rules apply
-// (checkFilePathDenyPolicy, server.ts:1215-1241). An empty projectDir
+// (checkFilePathDenyPolicy, S:1215-1241). An empty projectDir
 // disables the boundary, as TS does for an unknown root.
 func (p *Policy) CheckReadPath(path string, roots []string) (root string, err error) {
 	rules := p.rules()

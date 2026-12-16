@@ -91,3 +91,40 @@ func TestEmbeddedMultiline(t *testing.T) {
 		t.Errorf("CheckCodeMatch = %v, %q; want true, %q", blocked, cmd, "rm -rf x\n y")
 	}
 }
+
+func TestEmbeddedRubyBacktickMultiline(t *testing.T) {
+	p, _, home, _ := newTestPolicy(t)
+	writeFile(t, homeSettings(home), `{"permissions":{"deny":["Bash(rm *)"]}}`)
+	for _, code := range []string{
+		"x = `rm -rf /tmp/a\necho b`",
+		"x = `rm -rf /tmp/a`",
+		"# don`t do this\nx = `rm -rf /tmp/a`",          // a stray backtick on an earlier line
+		"puts \"use ` for shell\"\nx = `rm -rf /tmp/a`", // same, inside a string
+		"a = `ls`\nb = `rm -rf\n /x`",                   // a one-line pair before a multi-line command
+	} {
+		if blocked, _, _ := p.CheckCodeMatch("ruby", code); !blocked {
+			t.Errorf("CheckCodeMatch(ruby, %q) not blocked", code)
+		}
+	}
+}
+
+// Code between two one-line pairs is Ruby, not a command: it must not be paired
+// into a span and checked.
+func TestEmbeddedRubyBetweenPairs(t *testing.T) {
+	p, _, home, _ := newTestPolicy(t)
+	writeFile(t, homeSettings(home), `{"permissions":{"deny":["Bash(rm *)"]}}`)
+	if blocked, cmd, _ := p.CheckCodeMatch("ruby", "x = `ls`\nrm = 1\ny = `pwd`"); blocked {
+		t.Errorf("blocked on %q", cmd)
+	}
+}
+
+// Documents a limit (see the shortcut: comment in embedded.go): a stray unpaired
+// backtick makes the multi-line branch capture Ruby code, which is then checked
+// as a command. It fails closed, so this is a false positive, not a bypass.
+func TestEmbeddedRubyStrayBacktickFalsePositive(t *testing.T) {
+	p, _, home, _ := newTestPolicy(t)
+	writeFile(t, homeSettings(home), `{"permissions":{"deny":["Bash(rm *)"]}}`)
+	if blocked, _, _ := p.CheckCodeMatch("ruby", "# it`s\nrm = 1\nx = `ls`"); !blocked {
+		t.Error("the known false positive no longer happens: update the shortcut: comment and drop this test")
+	}
+}

@@ -68,15 +68,13 @@ func NewPolicy(projectDir, home string) *Policy {
 	if home != "" {
 		claudeDir = filepath.Join(home, ".claude")
 	}
-	p := NewPolicyDir(projectDir, claudeDir)
-	p.home = home
-	return p
+	return NewPolicyDir(projectDir, claudeDir, home)
 }
 
 // NewPolicyDir is NewPolicy with the Claude config dir given directly, for
 // when $CLAUDE_CONFIG_DIR moves the global settings.json away from ~/.claude.
-func NewPolicyDir(projectDir, claudeDir string) *Policy {
-	home, _ := os.UserHomeDir()
+// home only expands "~/" in Read rules.
+func NewPolicyDir(projectDir, claudeDir, home string) *Policy {
 	return &Policy{projectDir: projectDir, claudeDir: claudeDir, home: home, warn: os.Stderr, cache: map[string]cacheEntry{}}
 }
 
@@ -206,8 +204,9 @@ func stringsOf(v any) []string {
 
 // globToRegex follows Claude Code's Bash rule semantics (spec §2), not
 // security.ts:69-90: only a trailing ":*" is a prefix rule, ^head(\s.*)?$.
-// A trailing " *" also matches the bare head, ^head( .*)?$, when the head has
-// no other *. Any other ":" is literal. * becomes .* and crosses newlines; ?
+// A trailing " *" also matches the bare head, ^head([ \t].*)?$, when the head
+// has no other *; the separator is a space or a tab, not \s, because a newline
+// ends a command. Any other ":" is literal. * becomes .* and crosses newlines; ?
 // and the rest are literal.
 func globToRegex(glob string, fold bool) *regexp.Regexp {
 	var expr string
@@ -215,7 +214,7 @@ func globToRegex(glob string, fold bool) *regexp.Regexp {
 	if strings.HasSuffix(glob, ":*") {
 		expr = `^` + convertGlobPart(head) + `(\s.*)?$`
 	} else if strings.HasSuffix(glob, " *") && !strings.Contains(head, "*") {
-		expr = `^` + convertGlobPart(head) + `( .*)?$`
+		expr = `^` + convertGlobPart(head) + `([ \t].*)?$`
 	} else {
 		expr = `^` + convertGlobPart(glob) + `$`
 	}

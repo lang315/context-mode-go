@@ -30,6 +30,16 @@ var shellEscapePatterns = sync.OnceValue(func() map[string][]*regexp.Regexp {
 		"ruby": {
 			regexp.MustCompile(`system\(\s*` + q2),
 			regexp.MustCompile("`(.*?)`"),
+			// Also a backtick command that spans lines. The one-line regex above stays, so a stray
+			// backtick on an earlier line cannot hide a later one-line command. Branch 1 (no capture)
+			// eats a one-line pair so the next pair is not matched against its closing backtick;
+			// branch 2 captures a span that holds a newline. shortcut: a stray unpaired backtick
+			// before a multi-line command pairs with its opening backtick and hides it. The same
+			// stray backtick also makes branch 2 capture the Ruby code up to the next backtick, so a
+			// line like rm = 1 after "# it`s" is checked as a command and can be denied or asked
+			// (fail closed; pinned in TestEmbeddedRubyStrayBacktickFalsePositive). Upgrade with a
+			// real Ruby lexer.
+			regexp.MustCompile("`[^`\n]*`|`([^`]*\n[^`]*)`"),
 		},
 		"go": {
 			regexp.MustCompile(`exec\.Command\(\s*` + q3),

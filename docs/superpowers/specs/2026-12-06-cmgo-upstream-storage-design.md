@@ -63,6 +63,8 @@ A `cmgo serve` of PR 5 or older keeps running until its session restarts. It ope
 
 The new `serve`, at start, fills NULL `first_chunk` the same way as the migration (contiguous sources only). It runs in the same place as the cleanup, every start, and is cheap when nothing is NULL. Readers use the slow path until then (§2.3, §2.4).
 
+Recorded after the build: `BackfillFirstChunk` keeps a watermark in the `meta` key `first_chunk_backfill_id`, the highest source id it has examined, and looks only at sources above it, so a source that can never be filled (not contiguous, no chunks) is not re-examined at every start. It is safe because `sources.id` is `AUTOINCREMENT`: an id is never reused, so a later source from an older `serve` always has a higher id than the watermark.
+
 Install text and the PR say: restart every Claude Code session after `cmgo install`.
 
 ## 3. Daily FTS optimize (Q117)
@@ -94,6 +96,8 @@ On the live copy, after deleting 70% of the chunks, both took 0.09 s together, a
 - A `ctx_batch` query's share is `(16384 - fixed) / n`. From 4 queries up it is under 4096, so the batch's own chunks are skipped and the section says `No new section.` (facts-cmgo §5).
 
 The output of `ctx_execute` (execute.go:186) and of each `ctx_batch` command block (batch.go:78) is chunked with `ChunkSpans(text, 1024)`. A new constant `store.OutputChunkBytes = 1024` names it (Q121). Chunks fill close to their size, so the preview budget (about 3,800-4,000 B) holds up to 3 chunks, and a batch shows its own chunks up to 15 queries (share `(16384 - fixed)/n` >= 1024). With 2048 it would be 1 chunk and 7 queries. `ctx_index` `path`/`content`, Markdown, plain text and JSON chunking keep 4096. The in-order read is unchanged: spans still concatenate to the text.
+
+Recorded after the build: a line longer than a chunk is cut across chunks. `ctx_batch` tracks, per chunk, how many bytes belong to its block's head and whether it is the last chunk of its block (`blockEnd`); a chunk that does not end in a newline and is not a block's last chunk is a cut span. `joinSpans` (`internal/mcpserver/spans.go`) glues a cut span to the span with the next rowid when both are shown, so the line comes back whole; all other spans are joined with a newline. The reply text changes only for lines longer than a chunk (1024 B); shorter lines come out as before.
 
 ## 6. Closed without a change: batch share overflow (Q110)
 

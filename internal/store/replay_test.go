@@ -139,9 +139,8 @@ func runReplay(dir, dbPath, inPath string) (*replaySummary, error) {
 						sum.Queries++
 						var top [][2]any
 						if err != nil {
-							sum.Errors++
-						}
-						if len(res) == 0 {
+							sum.Errors++ // an error is not also a zero-hit query
+						} else if len(res) == 0 {
 							sum.ZeroHits++
 						}
 						hits += len(res)

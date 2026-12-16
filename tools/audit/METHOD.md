@@ -52,7 +52,7 @@ For each non-test subagent transcript (`.../subagents/agent-*.jsonl`, type from 
 
 ## Session memory resume proxies (`memab_audit.py`, added 2026-12-16)
 
-Recovered from the scratch script `memab.py` (written 2026-11-08, patched the same day; rewritten 2026-11-18 without `asked` and `repeat`, which give the same numbers on the shared proxies). Reads transcripts only, no DB. Question: after an auto compaction, does the model resume better with cmgo's session memory (the `<session_knowledge>` block of the `SessionStart:compact` hook) than without? Observational: long sessions, task type and project differ between groups; at most "consistent with".
+Recovered from the scratch script `memab.py` (written 2026-11-08, patched the same day; the 2026-11-18 rewrite dropped `asked` and `repeat`; this recovery keeps them). Reads transcripts only, no DB. Question: after an auto compaction, does the model resume better with cmgo's session memory (the `<session_knowledge>` block of the `SessionStart:compact` hook) than without? Observational: long sessions, task type and project differ between groups; at most "consistent with".
 
 **Record.** One per `compact_boundary` system line of a main transcript (sidechain lines ignored; paths containing `scratchpad` or `mem-observer` skipped) followed, before the next human prompt, by a `hook_success` attachment with hookName `SessionStart:compact`, a command containing `cmgo-hook` and an `additionalContext` containing `<session_knowledge`. A compaction without that attachment is not a record. Only `compactMetadata.trigger = auto` records are in the tables.
 

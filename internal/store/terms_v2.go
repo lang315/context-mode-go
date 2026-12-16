@@ -29,7 +29,7 @@ var v2Stopwords = func() map[string]bool {
 // "" for a query with no words.
 type matchSet struct{ Porter, All, Trigram string }
 
-// blankTokens splits q on NUL and JS whitespace (U:store/words.ts blankTokens).
+// blankTokens splits q on NUL and JS whitespace (U:store/words.ts:188-190).
 func blankTokens(q string) []string {
 	return strings.FieldsFunc(q, func(r rune) bool { return r == 0 || hookio.IsJSSpace(r) })
 }
