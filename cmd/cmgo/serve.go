@@ -84,7 +84,7 @@ func serve(ctx context.Context, sio serveIO) int {
 		Cfg:    cfg,
 		Store:  st,
 		Exec:   ex,
-		Policy: security.NewPolicyDir(cfg.ProjectDir, cfg.ClaudeDir),
+		Policy: security.NewPolicyDir(cfg.ProjectDir, cfg.ClaudeDir, cfg.Home),
 		Fetch:  fetch.New(cfg.FetchStrict),
 		Stats:  newStatsRecorder(os.Getpid(), time.Now(), procinfo.System()),
 	}

@@ -188,7 +188,7 @@ func TestRulesCacheInvalidation(t *testing.T) {
 func TestNewPolicyDirReadsGlobalFromClaudeDir(t *testing.T) {
 	project, claudeDir := t.TempDir(), filepath.Join(t.TempDir(), "elsewhere")
 	writeFile(t, filepath.Join(claudeDir, "settings.json"), `{"permissions":{"deny":["Bash(rm -rf *)"]}}`)
-	p := NewPolicyDir(project, claudeDir)
+	p := NewPolicyDir(project, claudeDir, t.TempDir())
 	p.warn = &bytes.Buffer{}
 	got, _ := p.EvaluateCommand("rm -rf /x")
 	if got != "deny" {

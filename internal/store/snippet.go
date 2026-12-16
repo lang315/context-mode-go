@@ -164,7 +164,7 @@ func lastIndexU16(s u16, c uint16, from int) int {
 	return -1
 }
 
-// buildSnippet is v2's buildSnippet (U:store/snippet.ts).
+// buildSnippet is v2's buildSnippet (U:store/snippet.ts:76-280).
 func buildSnippet(rowStr string, given []snippetTerm, maxBytes, codeMaxBytes int) string {
 	if rowStr == "" {
 		return ""

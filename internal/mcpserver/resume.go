@@ -5,9 +5,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/modelcontextprotocol/go-sdk/mcp"
-
 	"github.com/lang315/context-mode-go/internal/state"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // resumeSpec is ctx_resume (PR 4 spec §5): the state block on demand, or one

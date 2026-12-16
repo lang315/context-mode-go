@@ -68,15 +68,13 @@ func NewPolicy(projectDir, home string) *Policy {
 	if home != "" {
 		claudeDir = filepath.Join(home, ".claude")
 	}
-	p := NewPolicyDir(projectDir, claudeDir)
-	p.home = home
-	return p
+	return NewPolicyDir(projectDir, claudeDir, home)
 }
 
 // NewPolicyDir is NewPolicy with the Claude config dir given directly, for
 // when $CLAUDE_CONFIG_DIR moves the global settings.json away from ~/.claude.
-func NewPolicyDir(projectDir, claudeDir string) *Policy {
-	home, _ := os.UserHomeDir()
+// home only expands "~/" in Read rules.
+func NewPolicyDir(projectDir, claudeDir, home string) *Policy {
 	return &Policy{projectDir: projectDir, claudeDir: claudeDir, home: home, warn: os.Stderr, cache: map[string]cacheEntry{}}
 }
 

@@ -7,10 +7,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lang315/context-mode-go/internal/store"
 	"github.com/ncruces/go-sqlite3/driver"
 	"github.com/ncruces/go-sqlite3/ext/fts5"
-
-	"github.com/lang315/context-mode-go/internal/store"
 )
 
 // rawExec runs statements on path with the raw driver (no migrations).

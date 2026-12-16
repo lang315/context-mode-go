@@ -224,7 +224,7 @@ func preToolUse(h *hookCtx) error {
 		ProjectDir: h.cfg.ProjectDir,
 		SessionID:  h.sid,
 		RunDir:     h.runDir,
-		Policy:     security.NewPolicyDir(h.cfg.ProjectDir, h.cfg.ClaudeDir),
+		Policy:     security.NewPolicyDir(h.cfg.ProjectDir, h.cfg.ClaudeDir, h.cfg.Home),
 		Getenv:     h.getenv,
 		MCPReady:   func() bool { return routing.MCPReady(h.runDir) },
 	})

@@ -56,7 +56,7 @@ JOIN sources ON sources.id = chunks.source_id
 WHERE chunks_trigram MATCH ?%s
 ORDER BY bm25(chunks_trigram, 1.0, 1.0) ASC, chunks.source_id DESC, chunks.rowid ASC`
 
-// SearchWithFallback is v2's ftsQuery (U:store/fts.ts): the porter list and the
+// SearchWithFallback is v2's ftsQuery (U:store/fts.ts:364-417): the porter list and the
 // trigram list, each with every match and no LIMIT, fused by reciprocal rank,
 // sorted by tier, `full` and score, then cut to the page; bodies are read for
 // the page only.
