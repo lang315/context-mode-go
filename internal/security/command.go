@@ -18,7 +18,7 @@ func (p *Policy) CheckCommand(cmd string) (blocked bool, pattern string) {
 // matchCommand matches the elements of cmd (security.ts) against the Bash
 // deny rules. The Bash route's EvaluateCommand uses it as is.
 func matchCommand(rules []*fileRules, cmd string) (blocked bool, pattern string) {
-	return matchDeny(rules, collectCommandElements(cmd))
+	return matchDeny(rules, elementsFor(collectCommandElements(cmd)))
 }
 
 // matchCommandLines is matchCommand plus the line fallback (lineSegments)
@@ -28,7 +28,7 @@ func matchCommandLines(rules []*fileRules, cmd string) (blocked bool, pattern st
 	if blocked, pattern = matchCommand(rules, cmd); blocked {
 		return true, pattern
 	}
-	return matchDeny(rules, lineSegments(cmd))
+	return matchDeny(rules, elementsFor(lineSegments(cmd)))
 }
 
 func matchDeny(rules []*fileRules, els []string) (blocked bool, pattern string) {

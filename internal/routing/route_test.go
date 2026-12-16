@@ -275,3 +275,12 @@ func TestRouteCtxAsk(t *testing.T) {
 	d.Policy = nil
 	check(t, "no policy", Route(ex, input(t, cases[0].in), false, d), "", "")
 }
+
+// Both rows match a rule only through unwrap: testDeps holds no rule for
+// `timeout` or an assignment.
+func TestRouteUnwrap(t *testing.T) {
+	d := testDeps(t)
+	check(t, "ctx_execute", Route("mcp__cmgo__ctx_execute", input(t, `{"language":"shell","code":"timeout 5 git push x"}`), false, d),
+		"ask", "cmgo: this call matches your ask rule Bash(git push:*)")
+	check(t, "bash deny", Route("Bash", bash("FOO=1 sudo ls"), false, d), "deny", "Blocked by security policy: matches deny pattern Bash(sudo *)")
+}

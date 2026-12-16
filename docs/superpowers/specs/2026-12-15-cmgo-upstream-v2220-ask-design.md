@@ -32,7 +32,7 @@ A subagent's call is treated the same as the main session's (Q200; upstream pari
 - Other languages: each command `extractShellCommands(code, language)` finds (the embedded-command extractor deny uses) goes through the same lookup. Text that only mentions a command (`print('git push')`) is not asked about; upstream asks there (#1470 word-start match). This keeps ask consistent with deny (decision Q29 of the security spec dropped whole-code matching).
 - `ctx_batch`: each string of `commands` goes through the Bash-matcher lookup; the first command with a hit decides.
 - `ctx_execute` `file`: no ask check (Q196). `Read(...)` ask entries stay unparsed.
-- Known limit (correction to the Q194 wording, recorded 2026-12-15): cmgo's matcher does not unwrap `sudo`, `env`, `bash -c '...'` and the like, so `sudo git push` does not match `Bash(git push *)`. Deny and the Bash route have the same limit today; upstream unwraps (A2). Out of scope here.
+- Known limit (correction to the Q194 wording, recorded 2026-12-15): cmgo's matcher does not unwrap `sudo`, `env`, `bash -c '...'` and the like, so `sudo git push` does not match `Bash(git push *)`. Deny and the Bash route have the same limit today; upstream unwraps (A2). Out of scope here. Lifted by PR 8 (spec `2026-12-15-cmgo-upstream-unwrap-design.md`).
 
 - Line fallback (Q204, Q205, Q207, recorded 2026-12-15): `collectCommandElements` treats a bare `'` as an open quote to the end of the code, so `# don't` on one line hid a command on the next, and `if…then`, `for…do`, `( )`, `{ }`, `!` and runs of spaces or tabs hid one too. When no element matches, `lineSegments` (`internal/security/lines.go`) splits the code on newlines and `; & | ( ) { }` and backticks, tracking `'`/`"` within one line only (the quote state resets at every newline), joins a backslash-newline, drops a `#` comment that starts a word, drops leading `if`/`while`/`until`/`then`/`do`/`else`/`elif`/`!`, collapses whitespace, and looks the pieces up again. It backs the ask lookup and the server-side deny (`CheckCommand`, `CheckCodeMatch`), so ctx_execute and ctx_batch get it; the Bash route (`EvaluateCommand`) is unchanged (TS parity). Known limits, pinned in `lines_test.go`: a stray quote earlier on the same line still hides a command after it (`echo don't; git push`); the later lines of a quoted string that spans lines are checked as commands (`echo 'x⏎sudo ls'` is blocked); `${#x}; git push` is missed by the fallback (the `{` split makes `#` look like a comment).
 - Nested `$(` (Q206, Q208): the base matcher recursed into every nested body from every level (2^depth; depth 26 passed the 60 s hook timeout). `collectCommandElements` now recurses into each body once (a seen set); the extractor is unchanged, so every decision and pattern equals the base. Cost is quadratic in nesting depth (depth 2,000 = 0.6 s; about 75,000 levels, a 150 KB command, would pass the hook timeout). Known limit, accepted (Q209), in the backlog.
@@ -72,7 +72,7 @@ Hooks paragraph: "`pretooluse` routes or blocks tools" gains "and asks before a 
 
 ## Not in scope
 
-- Unwrapping `sudo`/`env`/`bash -c` (§2 known limit).
+- Unwrapping `sudo`/`env`/`bash -c` (§2 known limit; lifted by PR 8).
 - Word-start text match on non-shell code (upstream #1470).
 - `Read(...)` ask rules; managed settings.
 - T6/I1 (code-text deny), D10 (doctor rule count), H1, H2 (delta.md).

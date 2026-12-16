@@ -10,12 +10,15 @@ func (p *Policy) EvaluateCommand(cmd string) (decision, pattern string) {
 		return "deny", pat
 	}
 	els := collectCommandElements(cmd)
+	ext := elementsFor(els) // ask sees through wrappers; allow does not (spec 8 Q216)
 	for _, r := range rules {
-		allAllowed, allowPat := len(els) > 0, ""
-		for _, el := range els {
+		for _, el := range ext {
 			if pat := firstMatch(r.bashAsk, el); pat != "" {
 				return "ask", pat
 			}
+		}
+		allAllowed, allowPat := len(els) > 0, ""
+		for _, el := range els {
 			if pat := firstMatch(r.bashAllow, el); pat != "" {
 				allowPat = pat // TS reports the last element's allow rule
 			} else {

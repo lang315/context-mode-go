@@ -51,3 +51,36 @@ func TestEvaluateCommandFilePrecedence(t *testing.T) {
 		{"git status && rm x", "deny", "Bash(rm *)"},       // deny in any file wins first
 	})
 }
+
+func TestEvaluateCommandUnwrap(t *testing.T) {
+	p, _, home, _ := newTestPolicy(t)
+	writeFile(t, homeSettings(home), `{"permissions":{
+"deny":["Bash(rm -rf *)"],
+"ask":["Bash(git push *)","Bash(env *)"],
+"allow":["Bash(git status)"]}}`)
+	checkEval(t, p, []evalCase{
+		{"sudo rm -rf /tmp/x", "deny", "Bash(rm -rf *)"},
+		{"sudo git push x", "ask", "Bash(git push *)"},
+		{"sudo env FOO=1 ls", "ask", "Bash(env *)"},
+		{"git status", "allow", "Bash(git status)"},
+		{"sudo git status", "ask", ""}, // allow is not unwrapped
+	})
+}
+
+// Compound prefixes (Q226): the Bash route has no line fallback, so the
+// element itself must peel `(`, `{`, `!` and the if/then/do keywords.
+func TestEvaluateCommandUnwrapCompound(t *testing.T) {
+	p, _, home, _ := newTestPolicy(t)
+	writeFile(t, homeSettings(home), `{"permissions":{"deny":["Bash(rm -rf *)"]}}`)
+	checkEval(t, p, []evalCase{
+		{"(sudo rm -rf /x)", "deny", "Bash(rm -rf *)"},
+		{"{ sudo rm -rf /x; }", "deny", "Bash(rm -rf *)"},
+		{"! sudo rm -rf /x", "deny", "Bash(rm -rf *)"},
+		{"if sudo rm -rf /x; then :; fi", "deny", "Bash(rm -rf *)"},
+		{"sudo \\\nrm -rf /x", "deny", "Bash(rm -rf *)"},
+		{"timeout .5 rm -rf /x", "deny", "Bash(rm -rf *)"},
+		{"! (sudo rm -rf /x)", "deny", "Bash(rm -rf *)"},
+		{"if (sudo rm -rf /x); then :; fi", "deny", "Bash(rm -rf *)"},
+		{"sudo ls", "ask", ""},
+	})
+}

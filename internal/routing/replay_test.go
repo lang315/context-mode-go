@@ -113,3 +113,17 @@ func TestKnownDiffsRowExists(t *testing.T) {
 		t.Fatal("the listed difference is gone: the switch changes nothing")
 	}
 }
+
+// The unwrap extension is listed in HOOKS-KNOWN-DIFFS.md; the TS fork matches
+// only the written text, so it lets this command through.
+func TestWrapperUnwrapRowExists(t *testing.T) {
+	b, err := os.ReadFile("../../testdata/golden/HOOKS-KNOWN-DIFFS.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "`routing:wrapper-unwrap`") {
+		t.Fatal("HOOKS-KNOWN-DIFFS.md has no routing:wrapper-unwrap row")
+	}
+	dec := Route("Bash", bash("timeout 5 sudo ls"), false, testDeps(t))
+	check(t, "wrapped sudo", dec, "deny", "Blocked by security policy: matches deny pattern Bash(sudo *)")
+}
