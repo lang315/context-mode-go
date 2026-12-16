@@ -8,13 +8,18 @@ import (
 // SessionEventsForSearch returns the rows of project whose data or category
 // contains every whitespace-separated term of query (SQLite LIKE: ASCII
 // case folding, % and _ literal). category must equal source when source is
-// not "". Newest first (id DESC), at most limit rows. A query with no terms
+// not "", and session_id must equal session when session is not "" (PR 4
+// spec §8). Newest first (id DESC), at most limit rows. A query with no terms
 // matches every row, as TS's LIKE '%%' did.
 // TS searchEvents (db.ts:1387-1421) matched the whole query as one substring
 // and kept the oldest rows; spec §3.2 splits terms and keeps the newest.
-func (s *Store) SessionEventsForSearch(project, query, source string, limit int) ([]StoredEvent, error) {
+func (s *Store) SessionEventsForSearch(project, session, query, source string, limit int) ([]StoredEvent, error) {
 	where := "project = ?"
 	args := []any{project}
+	if session != "" {
+		where += " AND session_id = ?"
+		args = append(args, session)
+	}
 	for _, t := range jsFields(query) {
 		where += ` AND (data LIKE ? ESCAPE '\' OR category LIKE ? ESCAPE '\')`
 		args = append(args, likeParam(t), likeParam(t))

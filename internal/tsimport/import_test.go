@@ -172,7 +172,7 @@ func TestRunImportsFixture(t *testing.T) {
 	if err != nil || len(res) != 1 || res[0].Source != "fresh" {
 		t.Fatalf("search = %+v, %v", res, err)
 	}
-	hits, err := st.SessionEventsForSearch(projA, "quokkaline", "", 5)
+	hits, err := st.SessionEventsForSearch(projA, "", "quokkaline", "", 5)
 	if err != nil || len(hits) != 1 || hits[0].SessionID != "s1" {
 		t.Fatalf("timeline = %+v, %v", hits, err)
 	}

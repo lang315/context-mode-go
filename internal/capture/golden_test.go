@@ -35,6 +35,9 @@ var fixed = map[string][]store.Event{
 		ev("rule_content", "rule", 1, "# rules\n"),
 		ev("file_read", "file", 1, "/p/CLAUDE.md"),
 	},
+	// PR 4 spec §6: no event without an answer.
+	"AskUserQuestion non-JSON":     {},
+	"AskUserQuestion no questions": {},
 }
 
 type tsEvent struct {

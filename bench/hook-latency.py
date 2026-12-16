@@ -180,7 +180,7 @@ def main(binary, runs):
              lambda i: {"session_id": MEM_SID, "trigger": "auto"}, lambda out: out == b"{}\n"),
             (f"sessionstart compact ({MEM_EVENTS} events)", "sessionstart",
              lambda i: {"source": "compact", "session_id": MEM_SID},
-             lambda out: b'<session_knowledge source=\\"compact\\">' in out),
+             lambda out: b"<context_mode_state" in out),
         ]
         ok = True
         for name, event, payload, check in cases:

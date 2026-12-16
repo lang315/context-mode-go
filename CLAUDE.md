@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-`cmgo` is a Go rewrite of the TypeScript `context-mode` Claude Code plugin, for one user, on Claude Code only, on macOS. The main goals are low memory, low disk writes and fast hook start-up. The tool surface (`ctx_execute`, `ctx_batch`, `ctx_search`, `ctx_index`, `ctx_purge`: names, parameters, descriptions, reply formats) follows upstream context-mode v2.2.7. Everything else (hooks, thresholds, stats, other text) matches the TS fork at `/Users/lang/GolandProjects/github.com/lang315/context-mode`, commit `a5e6dd31`, byte for byte.
+`cmgo` is a Go rewrite of the TypeScript `context-mode` Claude Code plugin, for one user, on Claude Code only, on macOS. The main goals are low memory, low disk writes and fast hook start-up. The tool surface (`ctx_execute`, `ctx_batch`, `ctx_search`, `ctx_index`, `ctx_resume`, `ctx_purge`: names, parameters, descriptions, reply formats) follows upstream context-mode v2.2.7. Everything else (hooks, thresholds, stats, other text) matches the TS fork at `/Users/lang/GolandProjects/github.com/lang315/context-mode`, commit `a5e6dd31`, byte for byte.
 
 The design record is in `docs/superpowers/specs/` (one spec per sub-project: core, hooks, session memory, stats, doctor/import) and `docs/superpowers/plans/`. Code comments cite these as `spec §N` and cite TS code as `S:` (`src/server.ts`), `E:` (`src/executor.ts`), `ST:` (`src/store.ts`) with line numbers. Read the matching spec section before changing behavior.
 
@@ -12,7 +12,7 @@ The design record is in `docs/superpowers/specs/` (one spec per sub-project: cor
 
 ```sh
 go build ./...
-go test ./... -count=1                         # about 20 s, all 21 packages
+go test ./... -count=1                         # about 20 s, all 23 packages
 go test -race ./... -count=1
 go test ./internal/store -run TestGolden -count=1   # one package / one test
 go vet ./...
@@ -32,7 +32,7 @@ python3 -I bench/hook-latency.py bin/cmgo-hook [runs]   # p95 <= 10 ms; noisy wh
 Golden files in `testdata/golden/` are TS output. Regenerate them by hand only, never from `go test`:
 
 ```sh
-TS_REPO=/Users/lang/GolandProjects/github.com/lang315/context-mode node tools/golden-gen/gen.mjs   # also gen-hooks.mjs, gen-memory.mjs
+TS_REPO=/Users/lang/GolandProjects/github.com/lang315/context-mode node tools/golden-gen/gen.mjs   # also gen-hooks.mjs
 ```
 
 ## Architecture
@@ -44,8 +44,8 @@ Two binaries share one SQLite file, `$CMGO_DIR/cmgo.db` (`CMGO_DIR` defaults to 
 
 Data flow:
 
-- **MCP tools** (`internal/mcpserver`): `ctx_execute` (with `file`), `ctx_batch`, `ctx_search`, `ctx_index`, plus `ctx_stats`, `ctx_doctor`, `ctx_upgrade`, `ctx_purge`. `ctx_index` takes `path` (a file or a folder, walked with nested `.gitignore` files), `content` or `url`. `ctx_index` `path` and `ctx_execute` `file` accept the worktree, the repo's other worktrees, the session scratchpad and the host's roots (asked through an input-request round trip only for a path outside the others). `ctx_search` searches the current worktree by default; `scope: "project"` widens it to every worktree and `scope: "session"` narrows it to this session. Sources have handles `s<base36 id>`. Large output is chunked and indexed into FTS5 (`internal/store`) instead of returned. `internal/executor` runs code in process groups with an output cap. `internal/fetch` guards SSRF at dial time and converts HTML to Markdown. `internal/security` applies the `Bash(...)`/`Read(...)` deny rules from Claude settings files.
-- **Hooks** (`internal/hookcmd`, `hookHandlers` map): `pretooluse` routes or blocks tools (`internal/routing`, `internal/security`). `posttooluse` compacts a large main-session Bash result (`internal/compact`, indexed as `bash:<tool_use_id>`); it, `posttoolusefailure`, `userpromptsubmit` and `stop` capture session events into `session_events` (`internal/capture`). `precompact` records a compaction in the store (`CompactSession`). `sessionstart` with source `compact` or `resume` builds the resume directive from the session's events (`internal/memory`); `compact` also adds the auto-memory injection. The whole context is kept within Claude Code's 10,000-character hook limit by cutting the directive's list sections. `statusline` prints the status line (`internal/stats`). A hook always exits 0. Errors go to `$CMGO_DIR/hook-errors.log`. On a DB busy timeout the hook drops its events instead of blocking Claude Code.
+- **MCP tools** (`internal/mcpserver`): `ctx_execute` (with `file`), `ctx_batch`, `ctx_search`, `ctx_index`, `ctx_resume`, plus `ctx_stats`, `ctx_doctor`, `ctx_upgrade`, `ctx_purge`. `ctx_resume` returns this session's state block on demand, or one event in full by `seq`. `ctx_index` takes `path` (a file or a folder, walked with nested `.gitignore` files), `content` or `url`. `ctx_index` `path` and `ctx_execute` `file` accept the worktree, the repo's other worktrees, the session scratchpad and the host's roots (asked through an input-request round trip only for a path outside the others). `ctx_search` searches the current worktree by default; `scope: "project"` widens it to every worktree and `scope: "session"` narrows it to this session. Sources have handles `s<base36 id>`. Large output is chunked and indexed into FTS5 (`internal/store`) instead of returned. `internal/executor` runs code in process groups with an output cap. `internal/fetch` guards SSRF at dial time and converts HTML to Markdown. `internal/security` applies the `Bash(...)`/`Read(...)` deny rules from Claude settings files.
+- **Hooks** (`internal/hookcmd`, `hookHandlers` map): `pretooluse` routes or blocks tools (`internal/routing`, `internal/security`). `posttooluse` compacts a large main-session Bash result, or reads whole one that Claude Code persisted to a file (at most 1 MiB, in this session's `tool-results` dir) (`internal/compact`, indexed as `bash:<intent>#<tool_use_id>`); it, `posttoolusefailure`, `userpromptsubmit` and `stop` capture session events into `session_events` (`internal/capture`). `precompact` records a compaction in the store (`CompactSession`). `sessionstart` with source `compact` prints the SessionStart line and the v2 state block (`internal/state`, at most 2,048 B) built from the session's events and sources; with source `resume` it prints the line only. `statusline` prints the status line (`internal/stats`). A hook always exits 0. Errors go to `$CMGO_DIR/hook-errors.log`. On a DB busy timeout the hook drops its events instead of blocking Claude Code.
 - **Store** (`internal/store`): ncruces `go-sqlite3` (no cgo) with FTS5. Tables: `sources` (with `worktree`), `source_text` (each source's raw text, for the in-order read), `chunks` + `chunks_trigram` (FTS5), `vocabulary`, `session_meta`, `session_events`, `tool_stats`, `stats_totals`. Schema changes are appended to the `migrations` slice in `store.go`; each entry moves `user_version` up by one. Never edit an existing entry.
 - **Config** (`internal/config`): project dir is `CMGO_PROJECT_DIR`, then `CLAUDE_PROJECT_DIR`, then cwd, normalized to absolute and lowercased (as the TS hash input is). `ProjectKey` comes from that dir's git common dir (`config.Resolve`, reads files only, never runs git), so every worktree of a repo shares one key; outside a repo it is the dir itself. `Worktree` is the dir holding `.git` (else the project dir); `sources` rows carry it. `cmgo install` remaps keys that older versions wrote, after a backup. `CLAUDE_CONFIG_DIR` overrides `~/.claude`. Functions take injected `getenv`/`getwd`/`Now` so tests never touch the real home. Other switches: `CMGO_FETCH_STRICT=1` (fetch blocks private IP ranges), `CMGO_BASH_NUDGE_MIN_COMMAND_BYTES` (routing nudge threshold, 1-100000, else off), `CMGO_BASH_READ_MIN_BYTES` (Bash read guidance threshold, 1-100000000; unset or anything else = off, `16384` = the old default), `CMGO_BASH_COMPACT_MIN_BYTES` (posttooluse Bash compaction threshold, 1-30000, default 5120, `0` = off), `CMGO_PY_COUNTERS` (Python read counters in `ctx_execute`, `0` = off), `CMGO_SOURCE` (source checkout for `upgrade`), `CONTEXT_MODE_DIR` (TS data dir for `import`).
 
@@ -53,13 +53,15 @@ Hook stdin JSON is parsed with `internal/hookio`, which keeps key order and JS s
 
 ## Parity tests
 
-Golden tests (`golden_test.go` in `store`, `mcpserver`, `fetch`, `routing`, `capture`, `memory`) compare Go output with the TS goldens. The only allowed differences are listed with IDs in `testdata/golden/KNOWN-DIFFS.md`, `HOOKS-KNOWN-DIFFS.md` and `MEMORY-KNOWN-DIFFS.md`. A test fails if a listed difference goes away, so update the list in the same change that fixes or adds a difference.
+Golden tests (`golden_test.go` in `store`, `mcpserver`, `fetch`, `routing`, `capture`) compare Go output with the TS goldens. The only allowed differences are listed with IDs in `testdata/golden/KNOWN-DIFFS.md` and `HOOKS-KNOWN-DIFFS.md`. A test fails if a listed difference goes away, so update the list in the same change that fixes or adds a difference.
 
 `mcpserver` `TestGoldenV2` compares the v2 tool handlers with `testdata/golden/v2-tools.json` (v2.2.7 output); allowed differences are in `V2-KNOWN-DIFFS.md`. Regenerate it by hand in a scratch copy of the v2 clone, with `HOME`, `CLAUDE_CONFIG_DIR`, `CONTEXT_MODE_DATA_DIR` and `CLAUDE_PROJECT_DIR` in scratch:
 
 ```sh
 node tools/golden-gen/gen-v2.mjs <scratch v2 copy> testdata/golden/v2-tools.json
 ```
+
+`state` `TestGoldenV2State` compares the state block renderer with `testdata/golden/v2-state.json` (v2.2.7 `renderState` output on journal rows), generated the same way with `node tools/golden-gen/gen-v2.mjs <scratch v2 copy> testdata/golden/v2-state.json state`. Its allowed differences are the `state:` rows of `V2-KNOWN-DIFFS.md`.
 
 ## Rules for this repo
 

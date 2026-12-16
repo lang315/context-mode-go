@@ -62,6 +62,31 @@ func Pointer(intent, handle string, bytes int) string {
 	return HandleLine(intent, handle, bytes) + ` Verbatim: re-run the command with "` + FullMarker + `" at the end.`
 }
 
+// labelIntentMax is the most bytes of intent a Bash source label keeps.
+const labelIntentMax = 80
+
+// Label is a Bash source's label, bash:<intent>#<tool_use_id> (PR 4 spec
+// §7.1): the intent's first line, \r as a space, cut to labelIntentMax bytes
+// at a UTF-8 boundary. The id keeps it unique.
+func Label(intent, toolUseID string) string {
+	intent, _, _ = strings.Cut(intent, "\n")
+	intent = strings.ReplaceAll(intent, "\r", " ")
+	if len(intent) > labelIntentMax {
+		n := labelIntentMax
+		for n > 0 && !utf8.RuneStart(intent[n]) {
+			n--
+		}
+		intent = intent[:n]
+	}
+	return "bash:" + intent + "#" + toolUseID
+}
+
+// PersistedLine follows the handle line of a persisted output: Claude Code's
+// file is the verbatim output (U:constants.ts:77-79, PR 4 spec §7 step 5).
+func PersistedLine(path string) string {
+	return " The whole output is also in " + string(hookio.QuoteString(path)) + "; Read it with offset and limit."
+}
+
 // Text returns what the model sees instead of output: the first and last
 // edgeBytes cut at line boundaries, up to maxMatches lines of the middle that
 // match error|fail|panic|warn, and the pointer line to the rest.

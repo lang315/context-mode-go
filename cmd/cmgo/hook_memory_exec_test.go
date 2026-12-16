@@ -6,15 +6,15 @@ import (
 	"testing"
 
 	"github.com/lang315/context-mode-go/internal/hookio"
-	"github.com/lang315/context-mode-go/internal/memory"
 	"github.com/lang315/context-mode-go/internal/routing"
+	"github.com/lang315/context-mode-go/internal/state"
 	"github.com/lang315/context-mode-go/internal/store"
 )
 
 // Session memory spec §2.1-2.2 on the built binary: precompact records the
-// compaction, then SessionStart(compact) returns the directive built from the
-// session's events.
-func TestBinaryPreCompactAndCompactDirective(t *testing.T) {
+// compaction, then SessionStart(compact) returns the state block built from
+// the session's events (PR 4 spec §4).
+func TestBinaryPreCompactAndCompactStateBlock(t *testing.T) {
 	env := hookEnv(t)
 	for _, c := range []struct{ event, stdin string }{
 		{"userpromptsubmit", `{"prompt":"fix the login bug","session_id":"s1"}`},
@@ -37,14 +37,19 @@ func TestBinaryPreCompactAndCompactDirective(t *testing.T) {
 		t.Fatal(err)
 	}
 	evs, err := st.SessionEvents("s1")
+	if err != nil {
+		st.Close()
+		t.Fatal(err)
+	}
+	in, err := st.StateInput(evs[0].Project, "s1")
 	st.Close()
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx := routing.SessionStartLine + memory.Directive("compact", evs, 10) + "\n\n" + memory.AutoInjection(evs)
+	ctx := routing.SessionStartLine + "\n" + state.Render(in, routing.ToolPrefix, state.CmgoMoreTail)
 	want := `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":` + string(hookio.QuoteString(ctx)) + "}}\n"
 	out, code := runHookBinary(t, env, `{"session_id":"s1","source":"compact"}`, "sessionstart")
-	if code != 0 || out != want || !strings.Contains(out, `<session_knowledge source=\"compact\">`) {
+	if code != 0 || out != want || !strings.Contains(out, `<context_mode_state session=`) {
 		t.Fatalf("sessionstart compact: exit %d\ngot  %q\nwant %q", code, out, want)
 	}
 	if s := hookErrors(env); s != "" {

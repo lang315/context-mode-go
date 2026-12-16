@@ -1,3 +1,5 @@
+// Package memory finds Claude Code's auto-memory files of a project, which
+// ctx_search timeline lists.
 package memory
 
 import (
