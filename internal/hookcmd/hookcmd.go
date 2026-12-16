@@ -337,7 +337,8 @@ func compactBash(h *hookCtx, tool string, input *hookio.Object) (rerr error) {
 	}
 	// The size check and the stats use the longest handle, so the stats write
 	// stays in the index transaction; the printed text names the real one.
-	worst := compact.Text(output, pointer(intent, "s"+strings.Repeat("z", 10), len(output)))
+	body := compact.Body(output)
+	worst := compact.WithPointer(body, pointer(intent, "s"+strings.Repeat("z", 10), len(output)))
 	if len(worst) >= len(output) {
 		return nil
 	}
@@ -373,7 +374,7 @@ func compactBash(h *hookCtx, tool string, input *hookio.Object) (rerr error) {
 		}
 		return err
 	}
-	text := compact.Text(output, pointer(intent, store.SourceHandle(sid), len(output)))
+	text := compact.WithPointer(body, pointer(intent, store.SourceHandle(sid), len(output)))
 	interrupted, _ := resp.Bool("interrupted")
 	_, err = io.WriteString(h.out, `{"hookSpecificOutput":{"hookEventName":"PostToolUse","updatedToolOutput":{"stdout":`+
 		string(hookio.QuoteString(text))+`,"stderr":"","interrupted":`+strconv.FormatBool(interrupted)+`,"isImage":false}}}`+"\n")
