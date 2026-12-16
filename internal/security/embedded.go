@@ -11,7 +11,7 @@ import (
 // The s flag lets a quoted command span lines (spec §2, C3).
 const (
 	q2 = `(?s:'(.*?)'|"(.*?)")`
-	q3 = `(?s:'(.*?)'|"(.*?)"|` + "(?s)`(.*?)`" + `)`
+	q3 = `(?s:'(.*?)'|"(.*?)"|` + "`(.*?)`" + `)`
 )
 
 // shellEscapePatterns ports SHELL_ESCAPE_PATTERNS (security.ts:795-825).
@@ -29,7 +29,12 @@ var shellEscapePatterns = sync.OnceValue(func() map[string][]*regexp.Regexp {
 		"typescript": jsShellEscapes,
 		"ruby": {
 			regexp.MustCompile(`system\(\s*` + q2),
-			regexp.MustCompile("(?s)`(.*?)`"),
+			regexp.MustCompile("`(.*?)`"),
+			// Also a backtick command that spans lines. The one-line regex above stays, so a stray
+			// backtick on an earlier line cannot hide a later one-line command; this one only adds
+			// matches that hold a newline. shortcut: a stray backtick before a multi-line command
+			// pairs with its opening backtick and hides it, upgrade with a real Ruby lexer.
+			regexp.MustCompile("(?s)`([^`]*\n[^`]*)`"),
 		},
 		"go": {
 			regexp.MustCompile(`exec\.Command\(\s*` + q3),

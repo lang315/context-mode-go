@@ -95,7 +95,12 @@ func TestEmbeddedMultiline(t *testing.T) {
 func TestEmbeddedRubyBacktickMultiline(t *testing.T) {
 	p, _, home, _ := newTestPolicy(t)
 	writeFile(t, homeSettings(home), `{"permissions":{"deny":["Bash(rm *)"]}}`)
-	for _, code := range []string{"x = `rm -rf /tmp/a\necho b`", "x = `rm -rf /tmp/a`"} {
+	for _, code := range []string{
+		"x = `rm -rf /tmp/a\necho b`",
+		"x = `rm -rf /tmp/a`",
+		"# don`t do this\nx = `rm -rf /tmp/a`",          // a stray backtick on an earlier line
+		"puts \"use ` for shell\"\nx = `rm -rf /tmp/a`", // same, inside a string
+	} {
 		if blocked, _, _ := p.CheckCodeMatch("ruby", code); !blocked {
 			t.Errorf("CheckCodeMatch(ruby, %q) not blocked", code)
 		}
