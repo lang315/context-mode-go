@@ -178,7 +178,7 @@ Label display (handles, long labels) is unchanged from 2b.
 
 - **Harness:** `internal/store/replay_test.go`, a test skipped unless `REPLAY_DB` (a DB copy) and `REPLAY_IN` (JSONL of `ctx_search` inputs) are set.
   - It copies the DB into `t.TempDir()` and opens it, which migrates it.
-  - Each query runs through the call `ctx_search` uses. Identity comes from `config.Resolve(cwd)`; scope is `worktree` when that key exists in the DB, else `project`; limit 6.
+  - Each query runs through the call `ctx_search` uses. Identity comes from `config.Resolve(cwd)`; scope is the recorded `Input.Scope` when it is `session`, `worktree` or `project`, else `worktree` when that key exists in the DB, else `project`; limit 6.
   - Output: zero-hit count, error count (a query whose FTS call fails, kept apart from zero hits), mean hits, p50 and p95 time, and the top-1 and top-5 chunk lists, written to a file given by `REPLAY_OUT`.
   - No query or result text is committed.
 - **Runs:** the reviewer runs it on the same live-DB copy with the base build (6a tip, using the method in `pr6b-facts-cmgo.md`) and with this branch. Base on 6a: 1,073 queries, 57% with zero hits, p50 21 ms, p95 76 ms.

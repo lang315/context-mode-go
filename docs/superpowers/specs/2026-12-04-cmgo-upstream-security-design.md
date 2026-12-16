@@ -44,7 +44,7 @@ Semantics the new `globToRegex` follows. They apply to every rule list cmgo read
 - A pattern ending in ` *` (a space and a sole trailing wildcard) also matches the bare head: `Bash(ls *)` matches `ls` and `ls -la`. It does not match `lsof`.
 - Matching stays case-folded wherever cmgo folds today.
 
-Implementation: compile with `(?s)` (`(?is)` when folding). Take the prefix-rule branch only when `strings.HasSuffix(glob, ":*")`. Compile both `head:*` and `head *` to `^head(\s.*)?$`. Apply the same `(?s)` to the extractor regexes in `embedded.go`, so `os.system("rm -rf x\n y")` against `Bash(rm *)` is blocked.
+Implementation: compile with `(?s)` (`(?is)` when folding). Take the prefix-rule branch only when `strings.HasSuffix(glob, ":*")`. Compile `head:*` to `^head(\s.*)?$`, and `head *` (when the head has no other `*`) to `^head([ \t].*)?$`. Erratum, 2026-12-16: the text above first said `\s` for both; ` *` compiles to `([ \t].*)?`, not `\s`. A tab after the head is a separator in a shell, but a newline ends a command, so `rm\n-la` does not match `Bash(rm *)`; `:*` keeps `\s`. Apply the same `(?s)` to the extractor regexes in `embedded.go`, so `os.system("rm -rf x\n y")` against `Bash(rm *)` is blocked.
 
 The existing hand-ported cases in `settings_test.go` (`TestGlobToRegex`, including `tree:*`) must still pass unchanged.
 
