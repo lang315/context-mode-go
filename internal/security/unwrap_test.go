@@ -134,3 +134,12 @@ func TestUnwrapNamesEarlierElementFirst(t *testing.T) {
 		t.Errorf("unwrapped: EvaluateCommand = %q, %q; want deny, Bash(rm -rf *)", got, pat)
 	}
 }
+
+// Unwrap spec §1: a decision never gets weaker, but it can get stricter.
+func TestUnwrapCanStrengthen(t *testing.T) {
+	p, _, home, _ := newTestPolicy(t)
+	writeFile(t, homeSettings(home), `{"permissions":{"allow":["Bash(sudo *)"],"deny":["Bash(rm -rf *)"]}}`)
+	if got, pat := p.EvaluateCommand("sudo rm -rf /x"); got != "deny" || pat != "Bash(rm -rf *)" {
+		t.Errorf("EvaluateCommand = %q, %q; want deny, Bash(rm -rf *)", got, pat)
+	}
+}
