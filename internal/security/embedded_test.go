@@ -117,3 +117,14 @@ func TestEmbeddedRubyBetweenPairs(t *testing.T) {
 		t.Errorf("blocked on %q", cmd)
 	}
 }
+
+// Documents a limit (see the shortcut: comment in embedded.go): a stray unpaired
+// backtick makes the multi-line branch capture Ruby code, which is then checked
+// as a command. It fails closed, so this is a false positive, not a bypass.
+func TestEmbeddedRubyStrayBacktickFalsePositive(t *testing.T) {
+	p, _, home, _ := newTestPolicy(t)
+	writeFile(t, homeSettings(home), `{"permissions":{"deny":["Bash(rm *)"]}}`)
+	if blocked, _, _ := p.CheckCodeMatch("ruby", "# it`s\nrm = 1\nx = `ls`"); !blocked {
+		t.Error("the known false positive no longer happens: update the shortcut: comment and drop this test")
+	}
+}
