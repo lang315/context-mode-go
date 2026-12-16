@@ -156,3 +156,16 @@ func TestPurgeProject(t *testing.T) {
 		t.Fatalf("second purge: %q", out)
 	}
 }
+
+// A handle purges that one source; the same label in another worktree stays
+// (spec 7a §2).
+func TestPurgeHandleKeepsOther(t *testing.T) {
+	h := searchHarness(t)
+	a, _ := snapPair(h)
+	if out, isErr := h.call("ctx_purge", `{"source":"`+a+`","confirm":true}`); isErr || out != purgeSummary(2, "source") {
+		t.Fatalf("isErr=%v %q", isErr, out)
+	}
+	if out, _ := h.call("ctx_search", `{"queries":["SNAPSHOT"],"scope":"project"}`); !strings.Contains(out, "phase=NEW") || strings.Contains(out, "phase=OLD") {
+		t.Fatalf("after purge:\n%s", out)
+	}
+}

@@ -14,6 +14,7 @@ type SearchOpts struct {
 	Scope                      string // "session" | "worktree" | "project"; "" = "project"
 	Source                     string // "" = all
 	SourceExact                bool   // true: label = ?, false: label LIKE %x% ESCAPE '\'
+	SourceID                   int64  // non-zero: that source only, set for a handle (spec 7a §2)
 	Limit                      int
 	Offset                     int // skip this many hits of the tier-sorted pool
 }
@@ -72,6 +73,10 @@ func scopeSQL(o SearchOpts) (string, []any) {
 			where += ` AND sources.label LIKE ? ESCAPE '\'`
 			args = append(args, likeParam(o.Source))
 		}
+	}
+	if o.SourceID != 0 {
+		where += " AND sources.id = ?"
+		args = append(args, o.SourceID)
 	}
 	return where, args
 }

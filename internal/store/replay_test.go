@@ -128,6 +128,9 @@ func runReplay(dir, dbPath, inPath string) (*replaySummary, error) {
 						if p.ID != 0 {
 							o.Source = p.Label
 						}
+						if p.Via == "handle" {
+							o.SourceID = p.ID
+						}
 					}
 					for _, q := range qs {
 						t0 := time.Now()

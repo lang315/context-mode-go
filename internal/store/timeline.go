@@ -29,10 +29,11 @@ func msOf(col string) string {
 // Timeline is the oldest-first page after afterMs (0 = from the start):
 // events (the current session's for scope session, else the project's),
 // sources in scope (text: first chunk), and mem. source "session-events"
-// keeps events only; another source keeps that exact label's sources only.
+// keeps events only; another source keeps that exact label's sources only,
+// and a non-zero sourceID (a handle, spec 7a §2) that one source of them.
 // The page is limit rows run to the end of the last timestamp group; more
 // reports rows past it.
-func (s *Store) Timeline(k Key, scope, source string, afterMs int64, limit int, mem []TimelineRow) ([]TimelineRow, bool, error) {
+func (s *Store) Timeline(k Key, scope, source string, sourceID, afterMs int64, limit int, mem []TimelineRow) ([]TimelineRow, bool, error) {
 	fetch := limit + timelineFetch
 	var rows []TimelineRow
 	cut := false
@@ -57,6 +58,10 @@ func (s *Store) Timeline(k Key, scope, source string, afterMs int64, limit int, 
 		if source != "" {
 			q += " AND label = ?"
 			args = append(args, source)
+		}
+		if sourceID != 0 {
+			q += " AND id = ?"
+			args = append(args, sourceID)
 		}
 		got, err := s.timelineRows(q+" ORDER BY indexed_at, id LIMIT ?", append(args, fetch), 1)
 		if err != nil {

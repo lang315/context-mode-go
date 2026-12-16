@@ -159,6 +159,9 @@ func (f *Fetcher) follow(ctx context.Context, rt http.RoundTripper, u *url.URL) 
 		if next.Scheme != "http" && next.Scheme != "https" {
 			return nil, hop, errors.New("SSRF blocked: redirect to non-http(s) scheme " + next.Scheme + ":")
 		}
+		if u.Scheme == "https" && next.Scheme == "http" { // no downgrade: U:src/core/sandbox/fetch.ts:318-319, spec 7a §3
+			return nil, hop, errors.New("redirect from https to http refused (downgrade)")
+		}
 		u = next
 	}
 }

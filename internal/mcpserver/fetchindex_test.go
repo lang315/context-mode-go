@@ -1,6 +1,7 @@
 package mcpserver
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -159,5 +160,14 @@ func TestIndexStrict(t *testing.T) {
 		if got, isErr := h.call("ctx_index", raw); got != want || !isErr {
 			t.Errorf("%s: got %q (isError %v)", raw, got, isErr)
 		}
+	}
+}
+
+// The downgrade refusal reaches the ctx_index reply in cmgo's fetch error
+// wording (spec 7a §3).
+func TestFetchErrorTextDowngrade(t *testing.T) {
+	got := fetchErrorText("https://a.test/x", errors.New("redirect from https to http refused (downgrade)"))
+	if want := "Failed to fetch https://a.test/x: redirect from https to http refused (downgrade)"; got != want {
+		t.Fatalf("%q, want %q", got, want)
 	}
 }
