@@ -86,7 +86,7 @@ def scan(lines):
                 last_prompt = h
             continue
         a = o.get("attachment")
-        if isinstance(a, dict) and a.get("type") == "hook_success" and a.get("hookName") == "SessionStart:compact" and "cmgo-hook" in (a.get("command") or ""):
+        if isinstance(a, dict) and a.get("type") == "hook_success" and a.get("hookName") == "SessionStart:compact" and isinstance(a.get("command"), str) and "cmgo-hook" in a["command"]:
             try:
                 out = json.loads(a.get("stdout") or "{}")
             except (ValueError, TypeError):
@@ -110,7 +110,9 @@ def scan(lines):
         uses = [x for x in c if isinstance(x, dict) and x.get("type") == "tool_use"]
         for x in uses:
             cur["continued"] = True
-            n = x.get("name", "")
+            n = x.get("name")
+            if not isinstance(n, str):
+                n = ""
             inp = x.get("input")
             if not isinstance(inp, dict):
                 inp = {}
@@ -256,6 +258,7 @@ def self_test():
         {"type": "assistant", "requestId": "n0", "message": {"content": [{"type": "tool_use", "name": "Read", "input": ["x"]}]}},  # before the segment
         boundary("2026-11-05T10:00"), summary,
         {"type": "attachment", "attachment": {"type": "hook_success", "hookName": "SessionStart:compact", "command": None, "stdout": "{}"}},
+        {"type": "attachment", "attachment": {"type": "hook_success", "hookName": "SessionStart:compact", "command": 7, "stdout": "{}"}},
         {"type": "attachment", "attachment": {"type": "hook_success", "hookName": "SessionStart:compact", "command": "cmgo-hook sessionstart", "stdout": "[1]"}},
         {"type": "attachment", "attachment": {"type": "hook_success", "hookName": "SessionStart:compact", "command": "cmgo-hook sessionstart", "stdout": "null"}},
         {"type": "attachment", "attachment": {"type": "hook_success", "hookName": "SessionStart:compact", "command": "cmgo-hook sessionstart", "stdout": '{"hookSpecificOutput": null}'}},
@@ -264,11 +267,11 @@ def self_test():
         {"type": "attachment", "attachment": {"type": "hook_success", "hookName": "SessionStart:compact", "command": "cmgo-hook sessionstart", "stdout": '{"hookSpecificOutput": {"additionalContext": null}}'}},
         hook(9981),
         {"type": "assistant", "requestId": "n1", "message": {"content": [{"type": "tool_use", "name": "Bash", "input": {"command": None}}]}},
-        {"type": "assistant", "requestId": "n1b", "message": {"content": [{"type": "tool_use", "name": "Read", "input": ["x"]}, {"type": "tool_use", "name": "Bash", "input": "ls"}]}},
+        {"type": "assistant", "requestId": "n1b", "message": {"content": [{"type": "tool_use", "name": "Read", "input": ["x"]}, {"type": "tool_use", "name": "Bash", "input": "ls"}, {"type": "tool_use", "name": 5, "input": {}}]}},
         use("n2", "Edit"),
     ]
     (r,) = scan(ev(*N))
-    assert r["group"] == "with, after" and r["before_edit"] == 3 and r["orient"] == 0, r  # 3 tool calls before the Edit
+    assert r["group"] == "with, after" and r["before_edit"] == 4 and r["orient"] == 0, r  # 4 tool calls before the Edit
     print("self-test ok")
 
 
