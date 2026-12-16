@@ -16,17 +16,12 @@ type Key struct{ Project, Worktree, Session string }
 // replaceSource deletes the source with k's (project, worktree) and label,
 // with its chunks; its source_text row goes with it (trigger).
 func replaceSource(tx *sql.Tx, k Key, label string) error {
-	ids := "SELECT id FROM sources WHERE project = ? AND worktree = ? AND label = ?"
-	for _, q := range []string{
-		"DELETE FROM chunks WHERE source_id IN (" + ids + ")",
-		"DELETE FROM chunks_trigram WHERE source_id IN (" + ids + ")",
-		"DELETE FROM sources WHERE project = ? AND worktree = ? AND label = ?",
-	} {
-		if _, err := tx.Exec(q, k.Project, k.Worktree, label); err != nil {
-			return err
-		}
+	where := "project = ? AND worktree = ? AND label = ?"
+	if _, err := deleteSourceChunks(tx, where, k.Project, k.Worktree, label); err != nil {
+		return err
 	}
-	return nil
+	_, err := tx.Exec("DELETE FROM sources WHERE "+where, k.Project, k.Worktree, label)
+	return err
 }
 
 // IndexResult reports one Index call.
@@ -49,6 +44,7 @@ type Source struct {
 	Label                      string
 	ChunkCount, CodeChunkCount int
 	IndexedAt                  time.Time
+	FirstChunk                 sql.NullInt64 // rowid of the first chunk; NULL when unknown
 }
 
 // optimizeEvery: ContentStore.OPTIMIZE_EVERY (ST:463).
@@ -170,22 +166,43 @@ func insertSource(tx *sql.Tx, k Key, label, indexedAt string, chunks []Chunk, vo
 	if err != nil {
 		return 0, 0, err
 	}
+	ids := make([]int64, len(chunks))
 	for _, table := range []string{"chunks", "chunks_trigram"} {
-		stmt, err := tx.Prepare("INSERT INTO " + table + " (title, content, source_id, content_type) VALUES (?, ?, ?, ?)")
+		q := "INSERT INTO " + table + " (title, content, source_id, content_type) VALUES (?, ?, ?, ?)"
+		if table == "chunks_trigram" {
+			q = "INSERT INTO chunks_trigram (rowid, title, content, source_id, content_type) VALUES (?, ?, ?, ?, ?)"
+		}
+		stmt, err := tx.Prepare(q)
 		if err != nil {
 			return 0, 0, err
 		}
-		for _, c := range chunks {
+		for i, c := range chunks {
 			ct := Prose
 			if c.HasCode {
 				ct = Code
 			}
-			if _, err := stmt.Exec(c.Title, c.Content, id, string(ct)); err != nil {
+			args := []any{c.Title, c.Content, id, string(ct)}
+			if table == "chunks_trigram" {
+				args = append([]any{ids[i]}, args...)
+			}
+			r, err := stmt.Exec(args...)
+			if err != nil {
 				stmt.Close()
 				return 0, 0, err
 			}
+			if table == "chunks" {
+				if ids[i], err = r.LastInsertId(); err != nil {
+					stmt.Close()
+					return 0, 0, err
+				}
+			}
 		}
 		stmt.Close()
+	}
+	if len(chunks) > 0 {
+		if _, err := tx.Exec("UPDATE sources SET first_chunk = ? WHERE id = ?", ids[0], id); err != nil {
+			return 0, 0, err
+		}
 	}
 	var added int64
 	if !vocab {
@@ -214,8 +231,8 @@ func insertSource(tx *sql.Tx, k Key, label, indexedAt string, chunks []Chunk, vo
 func (s *Store) SourceByLabel(project, label string) (*Source, error) {
 	var src Source
 	var at string
-	err := s.db.QueryRow("SELECT id, label, chunk_count, code_chunk_count, indexed_at FROM sources WHERE project = ? AND label = ?",
-		project, label).Scan(&src.ID, &src.Label, &src.ChunkCount, &src.CodeChunkCount, &at)
+	err := s.db.QueryRow("SELECT id, label, chunk_count, code_chunk_count, indexed_at, first_chunk FROM sources WHERE project = ? AND label = ?",
+		project, label).Scan(&src.ID, &src.Label, &src.ChunkCount, &src.CodeChunkCount, &at, &src.FirstChunk)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -241,7 +258,11 @@ type StoredChunk struct {
 
 // SourceChunks returns the chunks of a source in rowid order.
 func (s *Store) SourceChunks(sourceID int64) ([]StoredChunk, error) {
-	rows, err := s.db.Query("SELECT rowid, title, content FROM chunks WHERE source_id = ? ORDER BY rowid", sourceID)
+	where, args, err := s.sourceChunkWhere(sourceID)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.Query("SELECT rowid, title, content FROM chunks WHERE "+where+" ORDER BY rowid", args...)
 	if err != nil {
 		return nil, err
 	}

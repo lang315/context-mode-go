@@ -154,12 +154,11 @@ func isBatchSerial(label string) bool {
 // deleteSource deletes one source with its chunks in both FTS tables; the
 // sources_text_ad trigger drops its raw text.
 func deleteSource(tx *sql.Tx, id int64) error {
-	for _, q := range []string{"DELETE FROM chunks WHERE source_id = ?", "DELETE FROM chunks_trigram WHERE source_id = ?", "DELETE FROM sources WHERE id = ?"} {
-		if _, err := tx.Exec(q, id); err != nil {
-			return err
-		}
+	if _, err := deleteSourceChunks(tx, "id = ?", id); err != nil {
+		return err
 	}
-	return nil
+	_, err := tx.Exec("DELETE FROM sources WHERE id = ?", id)
+	return err
 }
 
 // Backup writes a consistent copy of the open DB to path (decision 6). It

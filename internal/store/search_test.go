@@ -197,10 +197,6 @@ func TestSearchWithNULInQuery(t *testing.T) {
 
 func TestSearchResultChunkID(t *testing.T) {
 	s := openTest(t)
-	// A stray trigram row shifts trigram rowids away from chunks rowids.
-	if _, err := s.db.Exec("INSERT INTO chunks_trigram (title, content, source_id, content_type) VALUES ('x', 'x', 0, 'prose')"); err != nil {
-		t.Fatal(err)
-	}
 	// A second source first, so chunk rowids and per-source positions differ.
 	if _, err := s.Index(tk("p"), "other", []Chunk{{Content: "filler one"}, {Content: "filler two"}}); err != nil {
 		t.Fatal(err)

@@ -2,15 +2,21 @@ package main
 
 import (
 	"bytes"
+	"fmt"
+	"math/rand"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/lang315/context-mode-go/internal/config"
 	"github.com/lang315/context-mode-go/internal/store"
+	"github.com/ncruces/go-sqlite3/driver"
+	"github.com/ncruces/go-sqlite3/ext/fts5"
 )
 
 // installEnv points HOME at a temp dir and PATH at a dir holding only a fake
@@ -334,5 +340,174 @@ func TestInstallRemapReportsDropped(t *testing.T) {
 	want := "cmgo: remapped 1 project key(s); 1 older duplicate source(s) deleted; 1 key(s) left as they are (path gone)\n"
 	if code != 0 || !strings.Contains(out, want) {
 		t.Fatalf("exit %d\nstdout %q\nstderr %q", code, out, errs)
+	}
+}
+
+var (
+	sparseOnce sync.Once
+	sparseDir  string // holds the template, removed by TestMain
+	sparseErr  error
+)
+
+// buildSparse writes a DB where most pages are free: 30 sources of about
+// 4 KB, 24 purged, both FTS indexes optimized.
+func buildSparse(db string) error {
+	st, err := store.Open(db)
+	if err != nil {
+		return err
+	}
+	rnd := rand.New(rand.NewSource(1))
+	for i := 0; i < 30; i++ {
+		var words []string
+		for len(words) < 600 {
+			b := make([]byte, 6)
+			for j := range b {
+				b[j] = byte('a' + rnd.Intn(26))
+			}
+			words = append(words, string(b))
+		}
+		if _, err := st.Index(store.Key{Project: "/p", Worktree: "/p"}, fmt.Sprintf("src%03d", i), []store.Chunk{{Title: "t", Content: strings.Join(words, " ")}}); err != nil {
+			return err
+		}
+	}
+	for i := 0; i < 24; i++ {
+		if _, err := st.PurgeSource("/p", fmt.Sprintf("src%03d", i)); err != nil {
+			return err
+		}
+	}
+	st.Close()
+	raw, err := driver.Open("file:"+db, fts5.Register)
+	if err != nil {
+		return err
+	}
+	defer raw.Close()
+	for _, q := range []string{
+		"INSERT INTO chunks (chunks) VALUES ('optimize')",
+		"INSERT INTO chunks_trigram (chunks_trigram) VALUES ('optimize')",
+		"PRAGMA wal_checkpoint(TRUNCATE)",
+	} {
+		if _, err := raw.Exec(q); err != nil {
+			return err
+		}
+	}
+	var free, pages int
+	raw.QueryRow("PRAGMA freelist_count").Scan(&free)
+	raw.QueryRow("PRAGMA page_count").Scan(&pages)
+	if free*4 < pages {
+		return fmt.Errorf("not sparse: %d free of %d pages", free, pages)
+	}
+	return nil
+}
+
+// sparseInstallDB puts a copy of the sparse template under the scratch
+// CMGO_DIR; the template is built once per test run.
+func sparseInstallDB(t *testing.T) (db string) {
+	t.Helper()
+	installEnv(t)
+	sparseOnce.Do(func() {
+		if sparseDir, sparseErr = os.MkdirTemp("", "cmgo-sparse-"); sparseErr == nil {
+			sparseErr = buildSparse(filepath.Join(sparseDir, "cmgo.db"))
+		}
+	})
+	if sparseErr != nil {
+		t.Fatal(sparseErr)
+	}
+	b, err := os.ReadFile(filepath.Join(sparseDir, "cmgo.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(t.TempDir(), "cmgo")
+	t.Setenv("CMGO_DIR", dir)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	db = filepath.Join(dir, "cmgo.db")
+	if err := os.WriteFile(db, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return db
+}
+
+var compactedLine = regexp.MustCompile(`(?m)^cmgo: compacted \S+: [0-9.]+ MB -> [0-9.]+ MB$`)
+
+func TestInstallCompacts(t *testing.T) {
+	db := sparseInstallDB(t)
+	before := fileSize(t, db)
+	code, out, errs := runCmd(t, "install", "--binary", fakeBinaries(t))
+	if code != 0 || !compactedLine.MatchString(out) || strings.Contains(out, "compaction skipped") {
+		t.Fatalf("exit %d\nstdout %q\nstderr %q", code, out, errs)
+	}
+	if after := fileSize(t, db); after >= before {
+		t.Errorf("cmgo.db %d -> %d bytes, want smaller", before, after)
+	}
+	// Dense now: a second install prints nothing about compaction.
+	if code, out, errs := runCmd(t, "install", "--binary", fakeBinaries(t)); code != 0 || strings.Contains(out, "compact") {
+		t.Fatalf("second install: exit %d\nstdout %q\nstderr %q", code, out, errs)
+	}
+}
+
+func TestInstallCompactSkippedWhenBusy(t *testing.T) {
+	db := sparseInstallDB(t)
+	raw, err := driver.Open("file:"+db, fts5.Register)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	tx, err := raw.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec("INSERT INTO meta (key, value) VALUES ('held', '1')"); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	code, out, errs := runCmd(t, "install", "--binary", fakeBinaries(t))
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("install took %v", d)
+	}
+	if code != 0 || !strings.Contains(out, "cmgo: compaction skipped (") || !strings.Contains(out, "); run cmgo install again after closing Claude Code sessions\n") || compactedLine.MatchString(out) {
+		t.Fatalf("exit %d\nstdout %q\nstderr %q", code, out, errs)
+	}
+}
+
+func fileSize(t *testing.T, path string) int64 {
+	t.Helper()
+	fi, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fi.Size()
+}
+
+var walBusyLine = regexp.MustCompile(`(?m)^cmgo: compacted \S+: ([0-9.]+) MB -> ([0-9.]+) MB \(WAL shrinks at the next checkpoint\)$`)
+
+// A read transaction does not stop VACUUM but keeps the WAL from truncating:
+// the line says so, and its after-size is the DB file alone.
+func TestInstallCompactReaderKeepsWAL(t *testing.T) {
+	db := sparseInstallDB(t)
+	raw, err := driver.Open("file:"+db, fts5.Register)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	tx, err := raw.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	var n int
+	if err := tx.QueryRow("SELECT count(*) FROM sources").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errs := runCmd(t, "install", "--binary", fakeBinaries(t))
+	m := walBusyLine.FindStringSubmatch(out)
+	if code != 0 || m == nil {
+		t.Fatalf("exit %d\nstdout %q\nstderr %q", code, out, errs)
+	}
+	before, _ := strconv.ParseFloat(m[1], 64)
+	after, _ := strconv.ParseFloat(m[2], 64)
+	if after > before {
+		t.Errorf("after %.1f MB is larger than before %.1f MB", after, before)
 	}
 }

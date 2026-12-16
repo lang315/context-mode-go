@@ -7,6 +7,11 @@ import (
 	"github.com/lang315/context-mode-go/internal/hookio"
 )
 
+// OutputChunkBytes is the chunk size of ctx_execute and ctx_batch output. A
+// preview or a batch query's share is a little under ChunkMaxBytes, so a full
+// 4096 B chunk would never fit it (PR 6a spec §5).
+const OutputChunkBytes = 1024
+
 // ChunkSpans splits text at line ends into pieces of at most maxBytes whose
 // concatenation is text, so a preview built from them never repeats lines
 // (upstream surface spec §2.2). A longer line is cut at UTF-8 boundaries. The

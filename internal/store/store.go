@@ -179,6 +179,20 @@ CREATE TABLE call_agents (
   agent_type TEXT NOT NULL,
   at TEXT NOT NULL DEFAULT (datetime('now'))
 );`,
+	// 9: a source's chunks are a contiguous rowid range, and a chunk has one
+	// rowid in both FTS tables (PR 6a spec §2.2).
+	`ALTER TABLE sources ADD COLUMN first_chunk INTEGER;
+UPDATE sources SET first_chunk = r.a
+FROM (SELECT source_id, min(rowid) AS a, max(rowid) AS b, count(*) AS n FROM chunks GROUP BY source_id) AS r
+WHERE r.source_id = sources.id AND r.b - r.a + 1 = r.n AND r.n = sources.chunk_count;
+CREATE VIRTUAL TABLE chunks_trigram_v9 USING fts5(
+  title, content, source_id UNINDEXED, content_type UNINDEXED,
+  tokenize = 'trigram');
+INSERT INTO chunks_trigram_v9 (rowid, title, content, source_id, content_type)
+  SELECT rowid, title, content, source_id, content_type FROM chunks;
+DROP TABLE chunks_trigram;
+ALTER TABLE chunks_trigram_v9 RENAME TO chunks_trigram;
+INSERT INTO chunks (chunks) VALUES ('optimize');`,
 }
 
 // LatestSchema is the user_version this binary migrates a DB to.
@@ -360,11 +374,7 @@ func (s *Store) CleanupIfDue(now time.Time, retention, every time.Duration) (int
 	bashCutoff := now.Add(-BashSourceRetention).UTC().Format(sqliteTime)
 	// bash: sources (compacted Bash results) only serve their session.
 	stale := "datetime(indexed_at) < datetime(?1) OR (label LIKE 'bash:%' AND datetime(indexed_at) < datetime(?2))"
-	old := "SELECT id FROM sources WHERE " + stale
-	if _, err := tx.Exec("DELETE FROM chunks WHERE source_id IN ("+old+")", cutoff, bashCutoff); err != nil {
-		return 0, err
-	}
-	if _, err := tx.Exec("DELETE FROM chunks_trigram WHERE source_id IN ("+old+")", cutoff, bashCutoff); err != nil {
+	if _, err := deleteSourceChunks(tx, stale, cutoff, bashCutoff); err != nil {
 		return 0, err
 	}
 	res, err := tx.Exec("DELETE FROM sources WHERE "+stale, cutoff, bashCutoff)
@@ -399,5 +409,12 @@ func (s *Store) CleanupIfDue(now time.Time, retention, every time.Duration) (int
 		now.UTC().Format(time.RFC3339)); err != nil {
 		return 0, err
 	}
-	return int(n), tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	// FTS5 deletes free almost no pages until an optimize (PR 6a spec §3);
+	// best effort, like the every-50-calls one in Index.
+	s.db.Exec("INSERT INTO chunks (chunks) VALUES ('optimize')")
+	s.db.Exec("INSERT INTO chunks_trigram (chunks_trigram) VALUES ('optimize')")
+	return int(n), nil
 }

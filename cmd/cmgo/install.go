@@ -95,7 +95,56 @@ func runInstall(name, binary, hookBinary string, disableTS, dryRun bool, stdout,
 	if err := install.Install(o); err != nil || dryRun {
 		return err
 	}
-	return remapKeys(stdout)
+	if err := remapKeys(stdout); err != nil {
+		return err
+	}
+	return compactDB(stdout)
+}
+
+// compactDB runs one VACUUM when a quarter of the DB file is free pages (PR 6a
+// spec §4). The store opens with a 2 s busy timeout: VACUUM fails while a
+// session holds a transaction, and a longer wait would stall install. Any
+// error prints a skipped line; install still succeeds.
+func compactDB(stdout io.Writer) error {
+	cfg, err := config.Load(os.Getenv, os.Getwd)
+	if err != nil {
+		return err
+	}
+	if _, err := os.Stat(cfg.DBPath); err != nil {
+		return nil
+	}
+	fileSize := func(p string) int64 {
+		if fi, err := os.Stat(p); err == nil {
+			return fi.Size()
+		}
+		return 0
+	}
+	dbSize := func() int64 { return fileSize(cfg.DBPath) + fileSize(cfg.DBPath+"-wal") }
+	skipped := func(err error) error {
+		_, werr := fmt.Fprintf(stdout, "cmgo: compaction skipped (%v); run cmgo install again after closing Claude Code sessions\n", err)
+		return werr
+	}
+	st, err := store.OpenWith(cfg.DBPath, store.Options{BusyTimeout: 2 * time.Second})
+	if err != nil {
+		return skipped(err)
+	}
+	defer st.Close()
+	before := dbSize()
+	ok, truncated, err := st.Compact(0.25)
+	if err != nil {
+		return skipped(err)
+	}
+	if !ok {
+		return nil
+	}
+	// A reader kept the WAL: it still holds the new image, so the size to show
+	// is the DB file alone, and the WAL shrinks at the next checkpoint.
+	after, note := dbSize(), ""
+	if !truncated {
+		after, note = fileSize(cfg.DBPath), " (WAL shrinks at the next checkpoint)"
+	}
+	_, err = fmt.Fprintf(stdout, "cmgo: compacted %s: %.1f MB -> %.1f MB%s\n", cfg.DBPath, float64(before)/1e6, float64(after)/1e6, note)
+	return err
 }
 
 // remapKeys moves rows keyed by an older version's project key to the key

@@ -52,7 +52,7 @@ func (s *Store) Timeline(k Key, scope, source string, afterMs int64, limit int, 
 	}
 	if source != "session-events" {
 		where, sargs := scopeWhere("", scope, k)
-		q := "SELECT " + msOf("indexed_at") + ", label, id, COALESCE((SELECT content FROM chunks WHERE source_id = sources.id ORDER BY rowid LIMIT 1), '') FROM sources WHERE project = ?" + where + " AND " + msOf("indexed_at") + " > ?"
+		q := "SELECT " + msOf("indexed_at") + ", label, id, COALESCE(CASE WHEN first_chunk IS NOT NULL THEN (SELECT content FROM chunks WHERE rowid = sources.first_chunk AND source_id = sources.id) WHEN chunk_count > 0 THEN (SELECT content FROM chunks WHERE source_id = sources.id ORDER BY rowid LIMIT 1) END, '') FROM sources WHERE project = ?" + where + " AND " + msOf("indexed_at") + " > ?"
 		args := append(append([]any{k.Project}, sargs...), afterMs)
 		if source != "" {
 			q += " AND label = ?"

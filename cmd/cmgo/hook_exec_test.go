@@ -30,6 +30,9 @@ func TestMain(m *testing.M) {
 	if binDir != "" {
 		os.RemoveAll(binDir)
 	}
+	if sparseDir != "" {
+		os.RemoveAll(sparseDir)
+	}
 	os.Exit(code)
 }
 

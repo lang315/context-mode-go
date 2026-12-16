@@ -72,6 +72,9 @@ func serve(ctx context.Context, sio serveIO) int {
 	if _, err := st.CleanupIfDue(time.Now(), sourceRetention, cleanupEvery); err != nil {
 		fmt.Fprintf(sio.stderr, "cmgo: cleanup skipped: %v\n", err) // never fatal
 	}
+	if _, err := st.BackfillFirstChunk(); err != nil {
+		fmt.Fprintf(sio.stderr, "cmgo: first_chunk backfill skipped: %v\n", err) // never fatal
+	}
 	ex := executor.New(cfg.ProjectDir)
 	defer ex.Shutdown()
 

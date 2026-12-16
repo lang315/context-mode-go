@@ -2,6 +2,7 @@ package store
 
 import (
 	"cmp"
+	"database/sql"
 	"regexp"
 	"slices"
 	"strconv"
@@ -30,10 +31,12 @@ type SearchResult struct {
 	Highlighted            string // content with \x02/\x03 markers, "" if none
 	Rank                   float64
 	IndexedAt              time.Time
-	ChunkID                int64 // chunks rowid (a trigram hit is mapped to it)
+	ChunkID                int64 // chunks rowid (a trigram hit has the same rowid)
 	SourceID               int64
 	Ord                    int // 0-based chunk position in its source, by rowid
 	worktree, session      string
+	firstChunk             sql.NullInt64 // sources.first_chunk of the hit's source
+	chunkCount             int           // sources.chunk_count of the hit's source
 }
 
 // scopeWhere is the sources filter of a scope (upstream surface plan Task 3):
@@ -156,10 +159,7 @@ func scopeSQL(o SearchOpts) (string, []any) {
 // ftsSearch runs one FTS table query (ST:638-831 plus the project filter).
 func (s *Store) ftsSearch(table, match string, limit int, o SearchOpts) ([]SearchResult, error) {
 	where, args := scopeSQL(o)
-	q := "SELECT " + table + ".title, " + table + ".content, " + table + ".content_type, sources.label, " +
-		"bm25(" + table + ", 5.0, 1.0) AS rank, highlight(" + table + ", 1, char(2), char(3)), sources.indexed_at, " + table + ".rowid, " + table + ".source_id, sources.worktree, sources.session_id " +
-		"FROM " + table + " JOIN sources ON sources.id = " + table + ".source_id " +
-		"WHERE " + table + " MATCH ?" + where + " ORDER BY rank LIMIT ?"
+	q := ftsSQL(table, where)
 	args = append(append([]any{match}, args...), limit)
 	rows, err := s.db.Query(q, args...)
 	if err != nil {
@@ -167,12 +167,11 @@ func (s *Store) ftsSearch(table, match string, limit int, o SearchOpts) ([]Searc
 	}
 	defer rows.Close()
 	var out []SearchResult
-	var ids []int64 // source_id of each row
 	for rows.Next() {
 		var r SearchResult
 		var ct, at string
 		var sourceID int64
-		if err := rows.Scan(&r.Title, &r.Content, &ct, &r.Source, &r.Rank, &r.Highlighted, &at, &r.ChunkID, &sourceID, &r.worktree, &r.session); err != nil {
+		if err := rows.Scan(&r.Title, &r.Content, &ct, &r.Source, &r.Rank, &r.Highlighted, &at, &r.ChunkID, &sourceID, &r.worktree, &r.session, &r.firstChunk, &r.chunkCount); err != nil {
 			return nil, err
 		}
 		r.ContentType = ContentType(ct)
@@ -182,22 +181,22 @@ func (s *Store) ftsSearch(table, match string, limit int, o SearchOpts) ([]Searc
 		r.IndexedAt, _ = time.Parse(sqliteTime, at)
 		r.SourceID = sourceID
 		out = append(out, r)
-		ids = append(ids, sourceID)
 	}
-	if err := rows.Err(); err != nil || table != "chunks_trigram" {
-		return out, err
+	return out, rows.Err()
+}
+
+// ftsSQL is the query of one FTS table. A trigram hit joins chunks on its own
+// rowid and source_id, so it is that chunk, or dropped when the pair does not
+// match (PR 6a spec §2.4).
+func ftsSQL(table, where string) string {
+	join := ""
+	if table == "chunks_trigram" {
+		join = " JOIN chunks ON chunks.rowid = chunks_trigram.rowid AND chunks.source_id = chunks_trigram.source_id"
 	}
-	rows.Close()
-	// Both tables get a source's chunks in the same order, so a trigram row
-	// maps to the chunks row at the same position within its source.
-	for i := range out {
-		err := s.db.QueryRow("SELECT rowid FROM chunks WHERE source_id = ?1 ORDER BY rowid LIMIT 1 OFFSET "+
-			"(SELECT count(*) FROM chunks_trigram WHERE source_id = ?1 AND rowid < ?2)", ids[i], out[i].ChunkID).Scan(&out[i].ChunkID)
-		if err != nil {
-			return nil, err
-		}
-	}
-	return out, nil
+	return "SELECT " + table + ".title, " + table + ".content, " + table + ".content_type, sources.label, " +
+		"bm25(" + table + ", 5.0, 1.0) AS rank, highlight(" + table + ", 1, char(2), char(3)), sources.indexed_at, " + table + ".rowid, " + table + ".source_id, sources.worktree, sources.session_id, sources.first_chunk, sources.chunk_count " +
+		"FROM " + table + " JOIN sources ON sources.id = " + table + ".source_id" + join +
+		" WHERE " + table + " MATCH ?" + where + " ORDER BY rank LIMIT ?"
 }
 
 // rrfSearch fuses porter and trigram hits by reciprocal rank, keyed by
