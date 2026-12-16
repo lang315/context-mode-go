@@ -115,7 +115,6 @@ func TestHookPostToolUseBashCompactSkips(t *testing.T) {
 		env         map[string]string
 		mcpDown     bool
 	}{
-		{name: "subagent", stdin: compactInput("go test ./...", big, false, `,"agent_id":"a1","agent_type":"general-purpose"`)},
 		{name: "at threshold", stdin: compactInput("go test ./...", strings.Repeat("x\n", 2560), false, "")},
 		{name: "over 30000", stdin: compactInput("go test ./...", strings.Repeat("y", 30001), false, "")},
 		{name: "reading command", stdin: compactInput("cat big.log", big, false, "")},

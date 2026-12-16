@@ -13,6 +13,7 @@ import (
 	"github.com/lang315/context-mode-go/internal/config"
 	"github.com/lang315/context-mode-go/internal/executor"
 	"github.com/lang315/context-mode-go/internal/fetch"
+	"github.com/lang315/context-mode-go/internal/hookcmd"
 	"github.com/lang315/context-mode-go/internal/mcpserver"
 	"github.com/lang315/context-mode-go/internal/procinfo"
 	"github.com/lang315/context-mode-go/internal/routing"
@@ -72,6 +73,7 @@ func serve(ctx context.Context, sio serveIO) int {
 	if _, err := st.CleanupIfDue(time.Now(), sourceRetention, cleanupEvery); err != nil {
 		fmt.Fprintf(sio.stderr, "cmgo: cleanup skipped: %v\n", err) // never fatal
 	}
+	go hookcmd.SweepFullFiles(cfg.ClaudeDir, time.Now()) // subagent-compact spec §2.3
 	if _, err := st.BackfillFirstChunk(); err != nil {
 		fmt.Fprintf(sio.stderr, "cmgo: first_chunk backfill skipped: %v\n", err) // never fatal
 	}

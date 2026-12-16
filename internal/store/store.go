@@ -213,6 +213,9 @@ ALTER TABLE chunks_v10 RENAME TO chunks;
 INSERT INTO chunks (chunks) VALUES ('optimize');
 CREATE VIRTUAL TABLE chunks_vocab USING fts5vocab(chunks, 'row');
 DELETE FROM vocabulary;`,
+	// Migration 11 (subagent-compact spec §4): the subagent type of a Bash
+	// compaction made in a subagent; '' for every other source.
+	`ALTER TABLE sources ADD COLUMN agent_type TEXT NOT NULL DEFAULT ''`,
 }
 
 // LatestSchema is the user_version this binary migrates a DB to.

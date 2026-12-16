@@ -137,9 +137,25 @@ func TestLabel(t *testing.T) {
 	}
 }
 
-func TestPersistedLine(t *testing.T) {
-	want := ` The whole output is also in "/c/projects/-p/s1/tool-results/a \"b\".txt"; Read it with offset and limit.`
-	if got := PersistedLine(`/c/projects/-p/s1/tool-results/a "b".txt`); got != want {
-		t.Fatalf("got %q", got)
+func TestFileLine(t *testing.T) {
+	const ok = ` (Read it with offset and limit; they count lines.)`
+	const long = ` (a line is too long for Read; use ctx_search.)`
+	for _, c := range []struct {
+		path       string
+		stdoutOnly bool
+		content    string
+		want       string
+	}{
+		{"/a/b.txt", false, "x\n", `Full output: "/a/b.txt"` + ok},
+		{"/a/b.txt", true, "x\n", `Full stdout: "/a/b.txt"` + ok},
+		{"/a/b.txt", false, strings.Repeat("a", 25000) + "\n", `Full output: "/a/b.txt"` + ok},
+		{"/a/b.txt", false, strings.Repeat("a", 25000), `Full output: "/a/b.txt"` + ok},
+		{"/a/b.txt", false, "x\n" + strings.Repeat("a", 25001), `Full output: "/a/b.txt"` + long},
+		{"/a/b.txt", false, strings.Repeat("a", 25001) + "\nx", `Full output: "/a/b.txt"` + long},
+		{`/a/"q".txt`, false, "x", `Full output: "/a/\"q\".txt"` + ok},
+	} {
+		if got := FileLine(c.path, c.stdoutOnly, c.content); got != c.want {
+			t.Errorf("FileLine(%q, %v, %d B) = %q, want %q", c.path, c.stdoutOnly, len(c.content), got, c.want)
+		}
 	}
 }

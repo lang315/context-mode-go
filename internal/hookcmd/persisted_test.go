@@ -96,8 +96,9 @@ func TestPersistedReplaced(t *testing.T) {
 	}
 	output := compact.Output(string(content), stderr)
 	id := persistedSource(t, env)
-	want := compact.HandleLine(persistedIntent, store.SourceHandle(id), len(output)) + compact.PersistedLine(path)
-	if !strings.HasSuffix(stdout, "\n\n"+want) || strings.Contains(stdout, " Verbatim:") {
+	// stderr is not in Claude Code's file, so the line names stdout.
+	want := compact.FileLine(path, true, string(content)) + "\n" + compact.HandleLine(persistedIntent, store.SourceHandle(id), len(output))
+	if !strings.HasPrefix(want, `Full stdout: `) || !strings.HasSuffix(stdout, "\n\n"+want) || strings.Contains(stdout, " Verbatim:") {
 		t.Fatalf("stdout ends %q", stdout[max(0, len(stdout)-400):])
 	}
 	var body string
@@ -116,6 +117,38 @@ func TestPersistedReplaced(t *testing.T) {
 	var kept, ret int64
 	if err := metaDB(t, env).QueryRow("SELECT bytes_kept, bytes_returned FROM tool_stats WHERE server_id = 'hook' AND tool = 'bash-compact' AND window = 's1'").Scan(&kept, &ret); err != nil || kept != 0 || ret == 0 {
 		t.Fatalf("tool_stats kept %d returned %d, %v", kept, ret, err)
+	}
+	if s := hookErrors(env); s != "" {
+		t.Fatalf("errors logged: %s", s)
+	}
+}
+
+// A subagent's persisted output points to Claude Code's file and writes no
+// cmgo-*.txt (subagent-compact spec §2.2).
+func TestPersistedSubagent(t *testing.T) {
+	env := persistedEnv(t)
+	content := seqOutput(200 << 10)
+	path := writePersisted(t, env, "s1", "f.txt", content)
+	tp := filepath.Join(env["CLAUDE_CONFIG_DIR"], "projects", "-p", "s1.jsonl")
+	extra := `,"agent_id":"a1","agent_type":"general-purpose","transcript_path":` + string(hookio.QuoteString(tp))
+	out := callHook(t, env, "posttooluse", persistedInput("s1", "go test ./internal/store", path, head30k(content), "", len(content), extra))
+	o, err := hookio.ParseObject([]byte(out))
+	if err != nil {
+		t.Fatalf("%v: %q", err, out)
+	}
+	hso, _ := o.Object("hookSpecificOutput")
+	u, _ := hso.Object("updatedToolOutput")
+	stdout, _ := u.String("stdout")
+	want := compact.FileLine(path, false, string(content)) + "\n" + compact.HandleLine(persistedIntent, store.SourceHandle(persistedSource(t, env)), len(content))
+	if !strings.HasSuffix(stdout, "\n\n"+want) {
+		t.Fatalf("stdout ends %q", stdout[max(0, len(stdout)-400):])
+	}
+	if m, _ := filepath.Glob(filepath.Join(filepath.Dir(path), "cmgo-*")); len(m) != 0 {
+		t.Fatalf("wrote %q", m)
+	}
+	var at string
+	if err := metaDB(t, env).QueryRow("SELECT agent_type FROM sources WHERE label = ?", persistedLabel).Scan(&at); err != nil || at != "general-purpose" {
+		t.Fatalf("agent_type %q, %v", at, err)
 	}
 	if s := hookErrors(env); s != "" {
 		t.Fatalf("errors logged: %s", s)
@@ -263,6 +296,10 @@ func TestPersistedSingleLine(t *testing.T) {
 	stdout, _ := u.String("stdout")
 	if stdout == "" || len(stdout) >= 4096 {
 		t.Fatalf("replacement is %d B", len(stdout))
+	}
+	want := compact.FileLine(path, false, string(content)) + "\n" + compact.HandleLine(persistedIntent, store.SourceHandle(persistedSource(t, env)), len(content))
+	if !strings.Contains(want, "(a line is too long for Read; use ctx_search.)") || !strings.HasSuffix(stdout, "\n\n"+want) {
+		t.Fatalf("stdout ends %q", stdout[max(0, len(stdout)-400):])
 	}
 	st, err := store.Open(filepath.Join(env["CMGO_DIR"], "cmgo.db"))
 	if err != nil {

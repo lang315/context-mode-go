@@ -1,5 +1,6 @@
 // Package compact builds the text cmgo-hook puts in place of a large Bash
-// result in the main session (bash-compact spec §1, §3). No I/O.
+// result in the main session or a subagent (bash-compact spec §1, §3,
+// subagent-compact spec §1). No I/O.
 package compact
 
 import (
@@ -81,10 +82,29 @@ func Label(intent, toolUseID string) string {
 	return "bash:" + intent + "#" + toolUseID
 }
 
-// PersistedLine follows the handle line of a persisted output: Claude Code's
-// file is the verbatim output (U:constants.ts:77-79, PR 4 spec §7 step 5).
-func PersistedLine(path string) string {
-	return " The whole output is also in " + string(hookio.QuoteString(path)) + "; Read it with offset and limit."
+// ReadLineMaxBytes is the longest line FileLine still sends to Read: Read
+// refuses a call over 25,000 tokens and a token is at least one byte
+// (subagent-compact spec §3, spike fact 5).
+const ReadLineMaxBytes = 25000
+
+// FileLine is the first pointer line, naming the file that holds the whole
+// output (subagent-compact spec §3). stdoutOnly: the file is Claude Code's
+// persisted stdout and stderr was not empty. content is the file's text.
+func FileLine(path string, stdoutOnly bool, content string) string {
+	head := "Full output: "
+	if stdoutOnly {
+		head = "Full stdout: "
+	}
+	how := " (Read it with offset and limit; they count lines.)"
+	for rest := content; rest != ""; {
+		line, after, _ := strings.Cut(rest, "\n")
+		if len(line) > ReadLineMaxBytes {
+			how = " (a line is too long for Read; use ctx_search.)"
+			break
+		}
+		rest = after
+	}
+	return head + string(hookio.QuoteString(path)) + how
 }
 
 // Text returns what the model sees instead of output: the first and last

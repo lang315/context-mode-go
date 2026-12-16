@@ -53,8 +53,8 @@ func TestMigration9(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if v, err := s.SchemaVersion(); err != nil || v != 10 || LatestSchema() != 10 {
-		t.Fatalf("user_version %d (LatestSchema %d), %v; want 10", v, LatestSchema(), err)
+	if v, err := s.SchemaVersion(); err != nil || v != 11 || LatestSchema() != 11 {
+		t.Fatalf("user_version %d (LatestSchema %d), %v; want 11", v, LatestSchema(), err)
 	}
 	for label, want := range map[string]sql.NullInt64{
 		"A": {Int64: 1, Valid: true}, "B": {Int64: 4, Valid: true}, "C": {},
@@ -87,7 +87,7 @@ func TestInsertSetsFirstChunk(t *testing.T) {
 	if _, err := s.Index(tk("/p"), "two", mk(2)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.IndexBashOutput(tk("/p"), "bash:x", "raw", mk(4), 1, 1); err != nil {
+	if _, err := s.IndexBashOutput(tk("/p"), "bash:x", "raw", mk(4), 1, 1, ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.Index(tk("/p"), "none", nil); err != nil {

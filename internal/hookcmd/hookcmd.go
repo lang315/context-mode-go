@@ -251,16 +251,28 @@ func postToolUse(h *hookCtx) error {
 	return errors.Join(h.insertEvents("PostToolUse", capture.PostToolUse(tool, input, resp, h.cfg.Home)), cerr)
 }
 
-// compactBash replaces a large main-session Bash result with compact.Text
-// after indexing the original as "bash:<intent>#<tool_use_id>" (bash-compact
-// spec §1-§2, PR 4 spec §7.1). A result Claude Code persisted to a file is
-// read whole from that file instead (PR 4 spec §7); if the file fails a
-// check, nothing is printed, so Claude Code's own preview and path reach the
-// model. It prints nothing whenever a condition fails or the store write
-// fails.
-func compactBash(h *hookCtx, tool string, input *hookio.Object) error {
-	if tool != "Bash" || input == nil || notNull(h.in, "agent_id") || notNull(h.in, "agent_type") {
+// compactBash replaces a large Bash result, in the main session or a
+// subagent, with compact.Text after indexing the original as
+// "bash:<intent>#<tool_use_id>" (bash-compact spec §1-§2, PR 4 spec §7.1,
+// subagent-compact spec §1). A result Claude Code persisted to a file is read
+// whole from that file instead (PR 4 spec §7); if the file fails a check,
+// nothing is printed, so Claude Code's own preview and path reach the model.
+// The pointer names a file with the whole output: Claude Code's, or one this
+// hook writes (subagent-compact spec §2-§3); without one it is
+// compact.Pointer. It prints nothing whenever a condition fails or the store
+// write fails.
+func compactBash(h *hookCtx, tool string, input *hookio.Object) (rerr error) {
+	if tool != "Bash" || input == nil {
 		return nil
+	}
+	agentType := ""
+	if agentID, _ := h.in.String("agent_id"); agentID != "" { // a subagent call, as recordCallAgent
+		if h.getenv("CMGO_SUBAGENT_COMPACT") == "0" {
+			return nil
+		}
+		if agentType, _ = h.in.String("agent_type"); agentType == "" {
+			agentType = "subagent"
+		}
 	}
 	threshold := compact.MinBytes(h.getenv)
 	resp, ok := h.in.Object("tool_response")
@@ -295,8 +307,28 @@ func compactBash(h *hookCtx, tool string, input *hookio.Object) error {
 		if output = compact.Output(text, stderr); len(output) <= threshold {
 			return nil
 		}
+		fileLine := compact.FileLine(persisted, stderr != "", text)
 		pointer = func(intent, handle string, n int) string {
-			return compact.HandleLine(intent, handle, n) + compact.PersistedLine(persisted)
+			return fileLine + "\n" + compact.HandleLine(intent, handle, n)
+		}
+	}
+	// Not persisted: this hook writes the whole output to full, after the
+	// store opens. A refused path is returned (logged) on every exit after the
+	// size check, so a call that is not compacted logs nothing.
+	full := ""
+	var pathErr error
+	if persisted == "" {
+		tp, _ := h.in.String("transcript_path")
+		p, err := fullPath(h.cfg.ClaudeDir, tp, h.sid, id)
+		switch {
+		case err == nil:
+			full = p
+			fileLine := compact.FileLine(full, false, output)
+			pointer = func(intent, handle string, n int) string {
+				return fileLine + "\n" + compact.HandleLine(intent, handle, n)
+			}
+		case tp != "":
+			pathErr = err
 		}
 	}
 	intent, _ := input.String("description")
@@ -309,18 +341,36 @@ func compactBash(h *hookCtx, tool string, input *hookio.Object) error {
 	if len(worst) >= len(output) {
 		return nil
 	}
+	if pathErr != nil {
+		defer func() { rerr = errors.Join(pathErr, rerr) }()
+	}
 	st, err := h.openStore()
 	if err != nil {
 		return err
 	}
 	defer st.Close()
+	var file *fullFile
+	if full != "" {
+		f, err := writeFull(full, output)
+		if err != nil {
+			// No file: the old pointer, which is shorter, so worst still holds.
+			defer func() { rerr = errors.Join(err, rerr) }()
+			pointer = compact.Pointer
+		} else {
+			file = &f
+			defer f.Close()
+		}
+	}
 	kept := min(int64(len(output)-len(worst)), compact.MaxBytes)
 	if persisted != "" {
 		kept = 0 // the model would otherwise see only Claude Code's 2 KB preview (PR 4 plan decision 7)
 	}
 	k := store.Key{Project: h.cfg.ProjectKey, Worktree: h.cfg.Worktree, Session: h.sid}
-	sid, err := st.IndexBashOutput(k, compact.Label(intent, id), output, store.ChunkPlainText(output, 20), int64(len(worst)), kept)
+	sid, err := st.IndexBashOutput(k, compact.Label(intent, id), output, store.ChunkPlainText(output, 20), int64(len(worst)), kept, agentType)
 	if err != nil {
+		if file != nil {
+			file.remove()
+		}
 		return err
 	}
 	text := compact.Text(output, pointer(intent, store.SourceHandle(sid), len(output)))

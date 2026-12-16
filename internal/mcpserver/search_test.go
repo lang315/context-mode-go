@@ -252,7 +252,7 @@ func TestOrderedReadBash(t *testing.T) {
 		fmt.Fprintf(&b, "row %d   \n\n\n", i) // trailing spaces and blank runs the chunker drops
 	}
 	raw := b.String()
-	if _, err := h.Deps.Store.IndexBashOutput(h.Deps.key(), "bash:t1", raw, store.ChunkPlainText(raw, 20), 1, 1); err != nil {
+	if _, err := h.Deps.Store.IndexBashOutput(h.Deps.key(), "bash:t1", raw, store.ChunkPlainText(raw, 20), 1, 1, ""); err != nil {
 		t.Fatal(err)
 	}
 	if got := readOrdered(t, h, "bash:t1", len(raw)); got != raw {

@@ -128,3 +128,30 @@ func TestSessionEventsForSearchSession(t *testing.T) {
 		t.Fatalf("all sessions: %q %v", eventData(evs), err)
 	}
 }
+
+// Subagent compactions share the parent's session id; the state block lists
+// the 85 newest main-session sources only (subagent-compact spec §4).
+func TestStateInputSkipsAgentSources(t *testing.T) {
+	s := openTest(t)
+	var ids []int64
+	for i := range 90 {
+		ids = append(ids, indexIn(t, s, "/p", "s1", fmt.Sprintf("src-%02d", i)))
+	}
+	for i := range 10 {
+		if _, err := s.IndexBashOutput(Key{Project: "/p", Worktree: "/p", Session: "s1"}, fmt.Sprintf("bash:x#%d", i), "raw", []Chunk{{Content: "raw"}}, 1, 1, "Explore"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	in, err := s.StateInput("/p", "s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(in.Sources) != 85 {
+		t.Fatalf("%d sources", len(in.Sources))
+	}
+	for i, r := range in.Sources {
+		if r.ID != ids[5+i] {
+			t.Fatalf("source %d is %+v, want id %d", i, r, ids[5+i])
+		}
+	}
+}
