@@ -253,6 +253,7 @@ def self_test():
 
     # a hook with no command, a stdout that is not an object, a Bash call with no command: skipped, no crash
     N = [
+        {"type": "assistant", "requestId": "n0", "message": {"content": [{"type": "tool_use", "name": "Read", "input": ["x"]}]}},  # before the segment
         boundary("2026-11-05T10:00"), summary,
         {"type": "attachment", "attachment": {"type": "hook_success", "hookName": "SessionStart:compact", "command": None, "stdout": "{}"}},
         {"type": "attachment", "attachment": {"type": "hook_success", "hookName": "SessionStart:compact", "command": "cmgo-hook sessionstart", "stdout": "[1]"}},
