@@ -93,7 +93,7 @@ def scan(lines):
                 out = None
             hso = out.get("hookSpecificOutput") if isinstance(out, dict) else None
             ctx = hso.get("additionalContext", "") if isinstance(hso, dict) else ""
-            if isinstance(ctx, str) and "<session_knowledge" in ctx:
+            if isinstance(ctx, str) and ("<session_knowledge" in ctx or "<context_mode_state" in ctx):  # TS-era block, v2 state block (#25)
                 cur["group"] = GROUPS[0] if jslen(ctx) > SPILL else (GROUPS[1] if cur["ts"] < CUT else GROUPS[2])
             continue
         h = human(o)
@@ -214,9 +214,9 @@ def self_test():
     def boundary(ts, trigger="auto"):
         return {"type": "system", "subtype": "compact_boundary", "timestamp": ts, "compactMetadata": {"trigger": trigger}}
 
-    def hook(n):
+    def hook(n, tag="<session_knowledge>"):
         return {"type": "attachment", "attachment": {"type": "hook_success", "hookName": "SessionStart:compact", "command": "cmgo-hook sessionstart",
-                                                     "stdout": json.dumps({"hookSpecificOutput": {"additionalContext": "<session_knowledge>" + "x" * n}})}}
+                                                     "stdout": json.dumps({"hookSpecificOutput": {"additionalContext": tag + "x" * n}})}}
 
     summary = {"type": "user", "isCompactSummary": True, "message": {"content": "This session is being continued"}}
     L = [
@@ -252,6 +252,13 @@ def self_test():
     lo, hi = wilson(0, 10)
     assert abs(lo) < 1e-9 and 25 < hi < 30, (lo, hi)
     assert compare(recs, ("2026-11-03", "2026-11-04"), ("2026-11-05", "2026-11-06"))[0].startswith("| proxy")
+
+    # the v2 state block counts like the TS-era one; a context with neither block is not a record
+    V = [
+        boundary("2026-12-16T10:00"), summary, hook(100, '<context_mode_state session="s" upto="1">'), use("v1", "Edit"),
+        boundary("2026-12-17T10:00"), summary, hook(100, "cmgo: no block"), use("v2", "Edit"),
+    ]
+    assert [(x["group"], x["ts"]) for x in scan(ev(*V))] == [("with, after", "2026-12-16T10:00")]
 
     # a hook with no command, a stdout that is not an object, a Bash call with no command: skipped, no crash
     N = [
