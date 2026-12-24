@@ -62,6 +62,14 @@ The new cases read the settings files (up to 3 stats + parses) only for a ctx_ex
 
 The Claude Code docs say a hook `ask` prompts in `auto` mode and is denied in `dontAsk`, and are silent for `bypassPermissions` (`--dangerously-skip-permissions`). If bypass skips the prompt, the call runs as it does today; nothing gets worse. After the owner installs, the reviewer checks once live in a `mygo` session (ask rule `Bash(git push)`, with a harmless command that matches only that rule, e.g. `git push --dry-run` in a scratch repo) and records the result here.
 
+**Result (2026-12-24, Claude Code v2.1.357, cmgo 5314191).**
+- **Setup:** an interactive session started with `--dangerously-skip-permissions`, in a scratch repo whose remote is a local bare repo. The project ask rule was `Bash(git push *)`.
+- **Call:** `ctx_execute` with `git push --dry-run origin main`.
+- **Outcome:** Claude Code stopped and showed "Hook PreToolUse:mcp__cmgo__ctx_execute requires confirmation for this tool: cmgo: this call matches your ask rule Bash(git push *) [settings]", with Yes / Yes, and don't ask again for this tool in this project / No. Choosing No interrupted the call.
+- **Conclusion:** bypass mode does not skip a hook `ask`. The call waits for the user, as in `auto` mode.
+
+`Bash(git push)` (no wildcard) matches only the bare `git push`, so the check used the wildcard form. mygo has both.
+
 ## §7 Parity tests
 
 No golden changes: TS hook goldens 25, 26, 28-30 (ctx_* tool names) stay known diffs with `""` output — case 26 (`sudo ls`, a deny) is a passthrough under §1 step 2, and no golden case has an ask rule. The `HOOKS-KNOWN-DIFFS.md` rows for those cases get one sentence each: cmgo now routes ctx_execute/ctx_batch for ask rules only; deny stays server-side.
