@@ -39,7 +39,7 @@ type Store struct {
 	mu         sync.Mutex
 	indexCalls int // Index calls in this process; FTS optimize every 50 (ST:1132)
 
-	stemMu sync.Mutex // guards stemDB, the in-memory table queryStems fills
+	stemMu sync.Mutex // guards stemDB, the in-memory tables of tokenizerDB
 	stemDB *sql.DB
 }
 

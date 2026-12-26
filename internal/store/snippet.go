@@ -164,8 +164,12 @@ func lastIndexU16(s u16, c uint16, from int) int {
 	return -1
 }
 
+// tokenMatch gives, for each term, the indexes of the words the store
+// tokenizer matches it to.
+type tokenMatch func(words, terms []string) [][]int
+
 // buildSnippet is v2's buildSnippet (U:store/snippet.ts:76-280).
-func buildSnippet(rowStr string, given []snippetTerm, maxBytes, codeMaxBytes int) string {
+func buildSnippet(rowStr string, given []snippetTerm, maxBytes, codeMaxBytes int, match tokenMatch) string {
 	if rowStr == "" {
 		return ""
 	}
@@ -295,6 +299,9 @@ func buildSnippet(rowStr string, given []snippetTerm, maxBytes, codeMaxBytes int
 	pos := make([][]int, len(terms))
 	for i, t := range terms {
 		pos[i] = find(t)
+	}
+	if match != nil {
+		matchPositions(row, hay, terms, pos, match)
 	}
 	allEmpty := true
 	for _, p := range pos {
@@ -598,6 +605,10 @@ func clipLine(row u16, s, e, hit, budget int) string {
 // reach 2048 B). Stopwords do not steer the window unless the query is only
 // stopwords.
 func Snippet(body, query string, maxBytes int) string {
+	return highlight(body, query, maxBytes, nil)
+}
+
+func highlight(body, query string, maxBytes int, match tokenMatch) string {
 	words := blankTokens(query)
 	var kept []string
 	for _, w := range words {
@@ -608,5 +619,5 @@ func Snippet(body, query string, maxBytes int) string {
 	if len(kept) == 0 {
 		kept = words
 	}
-	return buildSnippet(body, snippetTerms(kept), maxBytes, snippetCodeMaxBytes)
+	return buildSnippet(body, snippetTerms(kept), maxBytes, snippetCodeMaxBytes, match)
 }
