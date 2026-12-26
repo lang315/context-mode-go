@@ -268,3 +268,30 @@ func TestMainCheckoutLocalSettings(t *testing.T) {
 		t.Error("repo root that is home: settings.local.json applied")
 	}
 }
+
+// A bare tool name matches every call. A bare allow rule is still not read: it
+// would open every path.
+func TestBareToolRules(t *testing.T) {
+	p, project, home, _ := newTestPolicy(t)
+	writeFile(t, homeSettings(home), `{"permissions":{"deny":["Bash","Read"]}}`)
+	if ok, pat := p.CheckCommand("echo hi"); !ok || pat != "Bash" {
+		t.Errorf(`bare "Bash" deny: %v %q`, ok, pat)
+	}
+	if ok, _ := p.CheckCode("python", `print("hi")`); ok {
+		t.Error(`bare "Bash" deny blocked code with no command`)
+	}
+	if ok, _ := p.CheckCode("python", `os.system("ls")`); !ok {
+		t.Error(`bare "Bash" deny allowed an embedded command`)
+	}
+	if _, ok := p.ReadDenied(project + "/a.txt"); !ok {
+		t.Error(`bare "Read" deny: a.txt allowed`)
+	}
+
+	writeFile(t, homeSettings(home), `{"permissions":{"ask":["Bash"],"allow":["Read"]}}`)
+	if pat := p.AskCommand("echo hi"); pat != "Bash" {
+		t.Errorf(`bare "Bash" ask: %q`, pat)
+	}
+	if _, err := p.CheckReadPath("/etc/hosts", []string{project}); err != ErrOutside {
+		t.Errorf(`bare "Read" allow: %v, want ErrOutside`, err)
+	}
+}

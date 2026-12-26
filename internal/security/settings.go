@@ -169,6 +169,9 @@ func (p *Policy) rules() []*fileRules {
 // toolPattern ports parseToolPattern (security.ts:37-44).
 var toolPattern = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^(\w+)\((.+)\)$`) })
 
+// everyBash is the bare `Bash` rule.
+var everyBash = bashRule{pattern: "Bash", re: regexp.MustCompile(`(?s)`)}
+
 // parseSettingsFile ports readSingleSettings + readToolPermissionPatterns
 // extractGlobs (security.ts:321-351, 434-461): permissions.deny Bash()/Read(),
 // permissions.allow Bash()/Read() and permissions.ask Bash() entries are kept.
@@ -188,6 +191,14 @@ func parseSettingsFile(path, base, project, home string) (*fileRules, error) {
 	perms, _ := root["permissions"].(map[string]any)
 	r := &fileRules{}
 	for _, entry := range stringsOf(perms["deny"]) {
+		switch entry { // a bare tool name matches every call
+		case "Bash":
+			r.bashDeny = append(r.bashDeny, everyBash)
+			continue
+		case "Read":
+			r.readDeny = append(r.readDeny, fileRule{glob: "**", re: fileGlobToRegex("**", false)})
+			continue
+		}
 		m := toolPattern().FindStringSubmatch(entry)
 		if m == nil {
 			continue
@@ -219,6 +230,9 @@ func parseSettingsFile(path, base, project, home string) (*fileRules, error) {
 		}
 	}
 	for _, entry := range stringsOf(perms["ask"]) {
+		if entry == "Bash" {
+			r.bashAsk = append(r.bashAsk, everyBash)
+		}
 		if m := toolPattern().FindStringSubmatch(entry); m != nil && m[1] == "Bash" {
 			r.bashAsk = append(r.bashAsk, bashRule{pattern: entry, re: globToRegex(m[2], caseInsensitive)})
 		}
