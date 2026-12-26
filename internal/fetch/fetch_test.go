@@ -451,9 +451,20 @@ func TestFetchRejectsUndecodedContentEncoding(t *testing.T) {
 	for _, ce := range []string{"br", "deflate", "x-gzip", "zstd"} {
 		wantErr(t, testFetcher(false), enc(ce, "\x8b\x02\x80"), "Unsupported Content-Encoding: "+ce)
 	}
-	if got := mustFetch(t, testFetcher(false), enc("identity", "plain")).Body; got != "plain" {
-		t.Errorf("identity: body = %q", got)
+	for _, ce := range []string{"identity", "identity, Identity", " , identity"} {
+		if got := mustFetch(t, testFetcher(false), enc(ce, "plain")).Body; got != "plain" {
+			t.Errorf("%q: body = %q", ce, got)
+		}
 	}
+	wantErr(t, testFetcher(false), enc("identity, br", "x"), "Unsupported Content-Encoding: br")
+	// two header lines: Go then leaves gzip for the caller
+	two := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Add("Content-Encoding", "identity")
+		w.Header().Add("Content-Encoding", "gzip")
+		fmt.Fprint(w, "\x1f\x8b")
+	}))
+	t.Cleanup(two.Close)
+	wantErr(t, testFetcher(false), two.URL, "Unsupported Content-Encoding: gzip")
 	var b bytes.Buffer
 	z := gzip.NewWriter(&b)
 	z.Write([]byte("unzipped"))
