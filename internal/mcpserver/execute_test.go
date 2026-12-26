@@ -4,7 +4,9 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -60,6 +62,22 @@ func TestExecuteBackground(t *testing.T) {
 	}
 	if d := time.Since(start); d > 2*time.Second {
 		t.Fatalf("took %v", d)
+	}
+}
+
+// A background run ends, children included, at the timeoutMs the caller gave.
+func TestExecuteBackgroundTimeout(t *testing.T) {
+	h := newHarness(t, nil)
+	got, _ := h.call("ctx_execute", args("language", "shell", "code", "sleep 30 & sleep 30", "background", true, "timeoutMs", 300))
+	t.Cleanup(h.Deps.Exec.Shutdown)
+	pid, err := strconv.Atoi(strings.TrimPrefix(got, "started in background, pid "))
+	if err != nil {
+		t.Fatalf("got %q", got)
+	}
+	for deadline := time.Now().Add(5 * time.Second); syscall.Kill(-pid, 0) != syscall.ESRCH; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("group %d still running 5 s after a 300 ms timeoutMs", pid)
+		}
 	}
 }
 

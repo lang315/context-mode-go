@@ -20,7 +20,7 @@ import (
 type Request struct {
 	Language   Language
 	Code       string
-	Timeout    time.Duration // 0 = none
+	Timeout    time.Duration // 0 = none; also bounds a Background run
 	Background bool          // start the process, detach at once and return its pid; stdout/stderr go to /dev/null
 	CtxFile    string        // absolute path exported as env CTX_FILE; "" = not set
 }
@@ -90,7 +90,7 @@ func (e *Executor) Run(ctx context.Context, r Request) (Result, error) {
 	}
 
 	if r.Background {
-		res, err := e.detach(argv, cwd, env, dir)
+		res, err := e.detach(argv, cwd, env, dir, r.Timeout)
 		keep = err == nil
 		return res, err
 	}
@@ -176,8 +176,9 @@ func (e *Executor) spawn(ctx context.Context, argv []string, cwd string, env []s
 
 // detach starts argv in its own process group with no output and returns at
 // once. The group is recorded for Shutdown until the leader exits; then a
-// goroutine reaps it, forgets the pid (it may be reused) and removes dir.
-func (e *Executor) detach(argv []string, cwd string, env []string, dir string) (Result, error) {
+// goroutine reaps it, forgets the pid (it may be reused) and removes dir. A
+// leader still running after timeout is SIGKILLed with its group (0 = never).
+func (e *Executor) detach(argv []string, cwd string, env []string, dir string, timeout time.Duration) (Result, error) {
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir, cmd.Env = cwd, env
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -188,8 +189,15 @@ func (e *Executor) detach(argv []string, cwd string, env []string, dir string) (
 	e.mu.Lock()
 	e.bg[pid] = struct{}{}
 	e.mu.Unlock()
+	var bound *time.Timer
+	if timeout > 0 {
+		bound = time.AfterFunc(timeout, func() { syscall.Kill(-pid, syscall.SIGKILL) })
+	}
 	go func() {
 		cmd.Wait()
+		if bound != nil {
+			bound.Stop()
+		}
 		e.mu.Lock()
 		delete(e.bg, pid)
 		e.mu.Unlock()
