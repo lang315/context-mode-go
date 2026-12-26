@@ -24,8 +24,9 @@ func decodeCharset(body []byte, ct string) ([]byte, error) {
 		label = metaCharset(body[:min(len(body), metaPrescanBytes)])
 	}
 	var dec transform.Transformer = transform.Nop
-	// A page whose meta tag was readable as ASCII is not UTF-16.
-	if enc, name := charset.Lookup(label); enc != nil && name != "utf-8" && !(meta && strings.HasPrefix(name, "utf-16")) {
+	// "replacement" would turn the whole page into one U+FFFD: read it as
+	// unknown. A page whose meta tag was readable as ASCII is not UTF-16.
+	if enc, name := charset.Lookup(label); enc != nil && name != "utf-8" && name != "replacement" && !(meta && strings.HasPrefix(name, "utf-16")) {
 		dec = enc.NewDecoder()
 	}
 	out, _, err := transform.Bytes(unicode.BOMOverride(dec), body)

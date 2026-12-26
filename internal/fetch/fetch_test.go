@@ -425,6 +425,9 @@ func TestFetchDeclaredCharset(t *testing.T) {
 		{"single quotes", "text/plain; charset='iso-8859-1'", "caf\xe9", "café"},
 		{"meta content, comma", "text/html", `<meta http-equiv="content-type" content="text/html, charset=iso-8859-1"><p>caf` + "\xe9</p>", "café"},
 		{"meta content, bare", "text/html", `<meta http-equiv="content-type" content="charset=iso-8859-1"><p>caf` + "\xe9</p>", "café"},
+		{"replacement: hz-gb-2312", "text/plain; charset=hz-gb-2312", "café", "café"},
+		{"replacement: iso-2022-kr", "text/plain; charset=iso-2022-kr", "café", "café"},
+		{"replacement label", "text/html", `<meta charset="replacement"><p>café</p>`, "café"},
 		{"none declared", "text/plain", "caf\xe9", "caf\uFFFD"},
 	} {
 		if got := mustFetch(t, testFetcher(false), serve(t, 200, c.ct, c.body)).Body; got != c.want {
