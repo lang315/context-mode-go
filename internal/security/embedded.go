@@ -62,7 +62,40 @@ var (
 		return regexp.MustCompile(`subprocess\.(?:run|call|Popen|check_output|check_call)\(\s*\[([^\]]+)\]`)
 	})
 	quotedString = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(q2) })
+	anyQuoted    = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(q3) })
 )
+
+// argvCalls matches a call and its leading string arguments, the list bracket
+// of exec("git", ["push"]) included.
+var argvCalls = sync.OnceValue(func() map[string]*regexp.Regexp {
+	const str = `(?:'[^'\n]*'|"[^"\n]*"|` + "`[^`\n]*`" + `)`
+	const args = `\(\s*(` + str + `(?:\s*,\s*\[?\s*` + str + `)+)`
+	js := regexp.MustCompile(`(?:exec(?:Sync|File|FileSync)?|spawn(?:Sync)?)` + args)
+	return map[string]*regexp.Regexp{
+		"javascript": js,
+		"typescript": js,
+		"ruby":       regexp.MustCompile(`system` + args),
+		"go":         regexp.MustCompile(`exec\.Command` + args),
+	}
+})
+
+// embeddedCommands is every shell command found in code: the ported single
+// strings, then the argument lists joined with spaces.
+func embeddedCommands(code, language string) []string {
+	cmds := extractShellCommands(code, language)
+	re := argvCalls()[language]
+	if re == nil {
+		return cmds
+	}
+	for _, m := range re.FindAllStringSubmatch(code, -1) {
+		var args []string
+		for _, a := range anyQuoted().FindAllStringSubmatch(m[1], -1) {
+			args = append(args, firstGroup(a))
+		}
+		cmds = append(cmds, strings.Join(args, " "))
+	}
+	return cmds
+}
 
 // firstGroup returns the first non-empty capture group (the command body).
 func firstGroup(m []string) string {
@@ -122,7 +155,7 @@ func (p *Policy) CheckCodeMatch(language, code string) (blocked bool, cmd, patte
 		blocked, pattern = p.CheckCommand(code)
 		return blocked, "", pattern
 	}
-	cmds := extractShellCommands(code, language)
+	cmds := embeddedCommands(code, language)
 	if len(cmds) == 0 {
 		return false, "", ""
 	}
