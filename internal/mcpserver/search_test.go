@@ -598,3 +598,40 @@ func TestSearchHandleTimeline(t *testing.T) {
 		t.Errorf("timeline:\n%s", out)
 	}
 }
+
+// A Read deny added after a file was indexed hides its text from ctx_search and
+// ctx_batch; the page is filled with what is left.
+func TestSearchLeavesOutDeniedSources(t *testing.T) {
+	h := newHarness(t, nil)
+	for i := range 6 {
+		name := "secret" + strconv.Itoa(i) + ".txt"
+		os.WriteFile(filepath.Join(h.Project, name), []byte("zebrafish zebrafish password"), 0o644)
+		if out, isErr := h.call("ctx_index", args("path", name)); isErr {
+			t.Fatal(out)
+		}
+	}
+	os.WriteFile(filepath.Join(h.Project, "open.txt"), []byte("a zebrafish swims"), 0o644)
+	h.call("ctx_index", args("path", "open.txt"))
+	h.call("ctx_index", args("content", "zebrafish from a page", "source", "https://x.test/secret1.txt"))
+	h.writeSettings("Read(secret*)")
+
+	for _, a := range []string{`{"queries":["zebrafish"]}`, `{"queries":["zebrafish"],"sort":"timeline"}`} {
+		out, isErr := h.call("ctx_search", a)
+		if isErr || strings.Contains(out, "password") || !strings.Contains(out, "swims") || !strings.Contains(out, "from a page") || strings.Contains(out, "secret0") {
+			t.Errorf("ctx_search %s: %q", a, out)
+		}
+	}
+	out, _ := h.call("ctx_batch", `{"commands":["true"],"queries":["zebrafish"]}`)
+	if strings.Contains(out, "password") || !strings.Contains(out, "swims") {
+		t.Errorf("ctx_batch: %q", out)
+	}
+	for _, a := range []string{`{"queries":[""],"source":"secret0.txt"}`, `{"queries":["zebrafish"],"source":"secret0.txt","sort":"timeline"}`, `{"queries":[],"source":"s1"}`} {
+		out, isErr := h.call("ctx_search", a)
+		if !isErr || out != "File access blocked by security policy: path matches Read deny pattern secret*" {
+			t.Errorf("ctx_search %s: %q", a, out)
+		}
+	}
+	if out, _ := h.call("ctx_search", `{"queries":["zebrafish"],"source":"nope"}`); strings.Contains(out, `"secret`) || !strings.Contains(out, "open.txt") {
+		t.Errorf("stored sources list: %q", out)
+	}
+}

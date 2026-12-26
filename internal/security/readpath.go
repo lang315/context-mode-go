@@ -44,6 +44,11 @@ func (p *Policy) ReadDenied(path string, roots ...string) (glob string, denied b
 	return p.matchReadDeny(pathCandidates(path, p.projectDir), p.rules(), roots)
 }
 
+// HasReadDeny reports whether any settings file has a Read() deny rule.
+func (p *Policy) HasReadDeny() bool {
+	return slices.ContainsFunc(p.rules(), func(r *fileRules) bool { return len(r.readDeny) > 0 })
+}
+
 // matchReadDeny is matchFileRules on the deny rules. A bare glob is anchored
 // at the project, so a candidate under another root is also given to it as the
 // same path under the project.

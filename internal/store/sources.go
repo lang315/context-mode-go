@@ -107,9 +107,12 @@ func (s *Store) CountSources(k Key, scope, label string) (int, error) {
 	return n, err
 }
 
-// StoredSources is the newest row of each label in scope, newest first, up to limit.
-func (s *Store) StoredSources(k Key, scope string, limit int) ([]Source, error) {
+// StoredSources is the newest row of each label in scope, newest first, up to
+// limit, without the exclude ids.
+func (s *Store) StoredSources(k Key, scope string, limit int, exclude ...int64) ([]Source, error) {
 	where, args := scopeWhere("", scope, k)
+	not, nargs := notIn("id", exclude)
+	where, args = where+not, append(args, nargs...)
 	rows, err := s.db.Query(`SELECT id, label, chunk_count, code_chunk_count, indexed_at, first_chunk FROM sources
 WHERE id IN (SELECT max(id) FROM sources WHERE project = ?`+where+` GROUP BY label) ORDER BY id DESC LIMIT ?`,
 		append(append([]any{k.Project}, args...), limit)...)
