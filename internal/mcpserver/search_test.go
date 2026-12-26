@@ -702,3 +702,19 @@ func TestZeroHitsCountLeavesOutDenied(t *testing.T) {
 		t.Errorf("zero hits: %q", out)
 	}
 }
+
+// A query without accents shows the line it matched, in ctx_search and ctx_batch.
+func TestRepliesShowAccentlessMatch(t *testing.T) {
+	h := newHarness(t, nil)
+	line := "LỖI bước 41: không kết nối được máy chủ"
+	log := strings.Repeat("INFO step ok: compiled module in 10 ms\n", 40) + line + "\n"
+	h.call("ctx_index", args("content", log, "source", "log"))
+	got, isErr := h.call("ctx_search", args("queries", []string{"loi ket noi"}))
+	if !strings.Contains(got, line) || isErr {
+		t.Errorf("ctx_search: got %q (isError %v)", got, isErr)
+	}
+	got, isErr = h.call("ctx_batch", batchCall([]string{"true"}, []string{"loi ket noi"})) // a hit outside its own output
+	if !strings.Contains(got, line) || isErr {
+		t.Errorf("ctx_batch: got %q (isError %v)", got, isErr)
+	}
+}

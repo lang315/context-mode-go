@@ -1,6 +1,8 @@
 package fetch
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"errors"
 	"fmt"
@@ -403,5 +405,71 @@ func TestFollowRedirectDowngrade(t *testing.T) {
 			}
 			resp.Body.Close()
 		})
+	}
+}
+
+func TestFetchDeclaredCharset(t *testing.T) {
+	for _, c := range []struct{ name, ct, body, want string }{
+		{"header", "text/plain; charset=iso-8859-1", "caf\xe9 d\xe9ploiement", "café déploiement"},
+		{"shift_jis", "text/plain; charset=Shift_JIS", "\x93\x8c\x8b\x9e", "東京"},
+		{"meta", "text/html", `<html><head><meta charset="windows-1252"></head><body><p>caf` + "\xe9</p></body></html>", "café"},
+		{"meta http-equiv", "text/html", `<meta http-equiv="Content-Type" content="text/html; charset=windows-1258"><p>n` + "\xf4i</p>", "nôi"},
+		{"header beats meta", "text/html; charset=utf-8", `<meta charset="windows-1252"><p>café</p>`, "café"},
+		{"utf-16le", "text/plain; charset=utf-16le", "h\x00i\x00 \x00w\x00", "hi w"},
+		{"utf-16 big endian BOM", "text/plain; charset=utf-16", "\xfe\xff\x00h\x00i", "hi"},
+		{"utf-16 BOM, no charset", "text/plain", "\xff\xfeh\x00i\x00", "hi"},
+		{"meta utf-16 means utf-8", "text/html", `<meta charset="utf-16"><p>café</p>`, "café"},
+		{"unknown label", "text/plain; charset=x-nope", "café", "café"},
+		{"junk after charset", "text/plain; charset=iso-8859-1; foo", "caf\xe9", "café"},
+		{"comma for semicolon", "text/plain, charset=iso-8859-1", "caf\xe9", "café"},
+		{"single quotes", "text/plain; charset='iso-8859-1'", "caf\xe9", "café"},
+		{"meta content, comma", "text/html", `<meta http-equiv="content-type" content="text/html, charset=iso-8859-1"><p>caf` + "\xe9</p>", "café"},
+		{"meta content, bare", "text/html", `<meta http-equiv="content-type" content="charset=iso-8859-1"><p>caf` + "\xe9</p>", "café"},
+		{"replacement: hz-gb-2312", "text/plain; charset=hz-gb-2312", "café", "café"},
+		{"replacement: iso-2022-kr", "text/plain; charset=iso-2022-kr", "café", "café"},
+		{"replacement label", "text/html", `<meta charset="replacement"><p>café</p>`, "café"},
+		{"none declared", "text/plain", "caf\xe9", "caf\uFFFD"},
+	} {
+		if got := mustFetch(t, testFetcher(false), serve(t, 200, c.ct, c.body)).Body; got != c.want {
+			t.Errorf("%s: body = %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// Go decodes only the gzip it asked for; any other coding left on the body
+// must not be indexed as text.
+func TestFetchRejectsUndecodedContentEncoding(t *testing.T) {
+	enc := func(ce, body string) string {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/plain")
+			w.Header().Set("Content-Encoding", ce)
+			fmt.Fprint(w, body)
+		}))
+		t.Cleanup(srv.Close)
+		return srv.URL
+	}
+	for _, ce := range []string{"br", "deflate", "x-gzip", "zstd"} {
+		wantErr(t, testFetcher(false), enc(ce, "\x8b\x02\x80"), "Unsupported Content-Encoding: "+ce)
+	}
+	for _, ce := range []string{"identity", "identity, Identity", " , identity"} {
+		if got := mustFetch(t, testFetcher(false), enc(ce, "plain")).Body; got != "plain" {
+			t.Errorf("%q: body = %q", ce, got)
+		}
+	}
+	wantErr(t, testFetcher(false), enc("identity, br", "x"), "Unsupported Content-Encoding: br")
+	// two header lines: Go then leaves gzip for the caller
+	two := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Add("Content-Encoding", "identity")
+		w.Header().Add("Content-Encoding", "gzip")
+		fmt.Fprint(w, "\x1f\x8b")
+	}))
+	t.Cleanup(two.Close)
+	wantErr(t, testFetcher(false), two.URL, "Unsupported Content-Encoding: gzip")
+	var b bytes.Buffer
+	z := gzip.NewWriter(&b)
+	z.Write([]byte("unzipped"))
+	z.Close()
+	if got := mustFetch(t, testFetcher(false), enc("gzip", b.String())).Body; got != "unzipped" {
+		t.Errorf("gzip: body = %q", got)
 	}
 }

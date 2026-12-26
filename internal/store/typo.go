@@ -15,26 +15,39 @@ const (
 	typoMaxDist = 2
 )
 
+// tokenizerDB is the in-memory database of tables with the store's tokenizer:
+// q and v for queryStems, c and w for tokenMatches. It lives on its own
+// connection, so the store's connection and read-only opens are untouched.
+// The caller holds stemMu.
+func (s *Store) tokenizerDB() (*sql.DB, error) {
+	if s.stemDB != nil {
+		return s.stemDB, nil
+	}
+	db, err := driver.Open("file::memory:", fts5.Register)
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	db.SetConnMaxLifetime(0)
+	db.SetConnMaxIdleTime(0)
+	const tok = ", tokenize = '" + ftsTokenize + "')"
+	if _, err := db.Exec("CREATE VIRTUAL TABLE q USING fts5(body" + tok + "; CREATE VIRTUAL TABLE v USING fts5vocab(q, 'row'); " +
+		"CREATE TABLE c(body); CREATE VIRTUAL TABLE w USING fts5(body, content='c'" + tok); err != nil {
+		db.Close()
+		return nil, err
+	}
+	s.stemDB = db
+	return db, nil
+}
+
 // queryStems is the store tokenizer's terms for q (porter stems, ascending),
 // read from an in-memory FTS5 table with the same tokenizer, as v2's queryStems
-// does. The table lives on its own connection, so the store's connection and
-// read-only opens are untouched; it is built once and refilled per call.
+// does. The table is built once and refilled per call.
 func (s *Store) queryStems(q string) ([]string, error) {
 	s.stemMu.Lock()
 	defer s.stemMu.Unlock()
-	if s.stemDB == nil {
-		db, err := driver.Open("file::memory:", fts5.Register)
-		if err != nil {
-			return nil, err
-		}
-		db.SetMaxOpenConns(1)
-		db.SetConnMaxLifetime(0)
-		db.SetConnMaxIdleTime(0)
-		if _, err := db.Exec("CREATE VIRTUAL TABLE q USING fts5(body, tokenize = '" + ftsTokenize + "'); CREATE VIRTUAL TABLE v USING fts5vocab(q, 'row')"); err != nil {
-			db.Close()
-			return nil, err
-		}
-		s.stemDB = db
+	if _, err := s.tokenizerDB(); err != nil {
+		return nil, err
 	}
 	if _, err := s.stemDB.Exec("DELETE FROM q"); err != nil {
 		return nil, err
