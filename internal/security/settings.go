@@ -38,7 +38,6 @@ type fileRule struct {
 	re   *regexp.Regexp
 	dir  *regexp.Regexp
 	bare bool
-	lit  string // lastLiteral of a deny glob
 }
 
 // fileRules holds the rules parsed from one settings file.
@@ -224,7 +223,6 @@ func parseSettingsFile(path, base, project, home string) (*fileRules, error) {
 				}
 				for _, g := range globs {
 					r.readDeny = append(r.readDeny, fileRule{glob: m[2], re: fileGlobToRegex(g, caseInsensitive),
-						lit:  lastLiteral(strings.TrimSuffix(g, "/")),
 						dir:  fileGlobToRegex(strings.TrimSuffix(g, "/")+"/**", caseInsensitive),
 						bare: isBare(m[2])})
 				}

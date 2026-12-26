@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"unicode/utf8"
 )
 
 // ErrOutside is CheckReadPath's error for a path outside every allowed root
@@ -46,7 +45,7 @@ func (p *Policy) ReadDenied(path string, roots ...string) (glob string, denied b
 
 // StoredReadDeny is ReadDenied for many stored files at once, each with the
 // worktree it was stored from as one more root: rules and roots are read once
-// and each directory is resolved and listed once, with no syscall per file. A file outside every root is matched
+// and each path is resolved with one lstat, its parents from a cache. A file outside every root is matched
 // from its own directory. path is absolute. It returns nil when no settings
 // file has a Read() deny rule.
 func (p *Policy) StoredReadDeny(roots []string) func(path, worktree string) (glob string, denied bool) {
@@ -56,7 +55,7 @@ func (p *Policy) StoredReadDeny(roots []string) func(path, worktree string) (glo
 	}
 	base := p.spellings(roots)
 	realProject, projectErr := filepath.EvalSymlinks(p.projectDir)
-	spells, dirs, listed := map[string][]string{}, map[string]string{}, map[string]map[string]bool{}
+	spells, cache := map[string][]string{}, map[string]string{}
 	return func(path, worktree string) (string, bool) {
 		spelled, ok := spells[worktree]
 		if !ok {
@@ -65,18 +64,13 @@ func (p *Policy) StoredReadDeny(roots []string) func(path, worktree string) (glo
 		}
 		path = filepath.Clean(path)
 		var cands []string
-		if dir := resolveDir(filepath.Dir(path), dirs); dir != "" {
-			real := filepath.Join(dir, filepath.Base(path))
-			links, ok := listed[dir]
-			if !ok {
-				links = linksIn(dir)
-				listed[dir] = links
+		real := resolvePath(path, cache)
+		if real == "" { // the file is gone: its name under the resolved parent
+			if dir := resolvePath(filepath.Dir(path), cache); dir != "" {
+				real = filepath.Join(dir, filepath.Base(path))
 			}
-			if links[strings.ToLower(filepath.Base(path))] {
-				if target, err := filepath.EvalSymlinks(real); err == nil {
-					real = target
-				}
-			}
+		}
+		if real != "" {
 			cands = append(cands, real)
 			// Rules are anchored at the project as spelled (see pathCandidates).
 			if projectErr == nil && realProject != p.projectDir && within(realProject, real, false) {
@@ -92,16 +86,16 @@ func (p *Policy) StoredReadDeny(roots []string) func(path, worktree string) (glo
 	}
 }
 
-// resolveDir is dir's realpath, "" when it does not resolve. Each new dir
+// resolvePath is path's realpath, "" when it does not resolve. Each new path
 // costs one lstat: its parents come from the cache.
-func resolveDir(dir string, cache map[string]string) string {
-	if real, ok := cache[dir]; ok {
+func resolvePath(path string, cache map[string]string) string {
+	if real, ok := cache[path]; ok {
 		return real
 	}
-	real := dir
-	if parent := filepath.Dir(dir); parent != dir {
-		if real = resolveDir(parent, cache); real != "" {
-			real = filepath.Join(real, filepath.Base(dir))
+	real := path
+	if parent := filepath.Dir(path); parent != path {
+		if real = resolvePath(parent, cache); real != "" {
+			real = filepath.Join(real, filepath.Base(path))
 			switch fi, err := os.Lstat(real); {
 			case err != nil:
 				real = ""
@@ -110,20 +104,8 @@ func resolveDir(dir string, cache map[string]string) string {
 			}
 		}
 	}
-	cache[dir] = real
+	cache[path] = real
 	return real
-}
-
-// linksIn is the lowercased names of the symlinks in dir.
-func linksIn(dir string) map[string]bool {
-	links := map[string]bool{}
-	entries, _ := os.ReadDir(dir) // an unlisted dir has no known links
-	for _, e := range entries {
-		if e.Type()&os.ModeSymlink != 0 {
-			links[strings.ToLower(e.Name())] = true
-		}
-	}
-	return links
 }
 
 // spellings is the project and roots, each as given and as its realpath, in
@@ -182,56 +164,15 @@ func (p *Policy) matchReadDeny(cands []string, rules []*fileRules, roots []strin
 			moved = append(moved, m)
 		}
 	}
-	direct, under := foldAll(cands), foldAll(moved)
 	for _, r := range rules {
 		for _, fr := range r.readDeny {
-			match := func(c folded) bool {
-				// The literal test spares most candidates the two regexps.
-				if c.low != "" && !strings.Contains(c.low, fr.lit) {
-					return false
-				}
-				return fr.re.MatchString(c.s) || fr.dir != nil && fr.dir.MatchString(c.s)
-			}
-			if slices.ContainsFunc(direct, match) || fr.bare && slices.ContainsFunc(under, match) {
+			match := func(c string) bool { return fr.re.MatchString(c) || fr.dir != nil && fr.dir.MatchString(c) }
+			if slices.ContainsFunc(cands, match) || fr.bare && slices.ContainsFunc(moved, match) {
 				return fr.glob, true
 			}
 		}
 	}
 	return "", false
-}
-
-// folded is a candidate with the form the literal test reads: lowercased on
-// darwin, "" when (?i) could fold its non-ASCII letters another way.
-type folded struct{ s, low string }
-
-func foldAll(cands []string) []folded {
-	out := make([]folded, len(cands))
-	for i, c := range cands {
-		out[i] = folded{s: c, low: c}
-		if !caseInsensitive {
-			continue
-		}
-		out[i].low = strings.ToLower(c)
-		if strings.IndexFunc(c, func(r rune) bool { return r >= utf8.RuneSelf }) >= 0 {
-			out[i].low = ""
-		}
-	}
-	return out
-}
-
-// lastLiteral is the last run of glob with no wildcard, which every path the
-// glob matches holds.
-func lastLiteral(glob string) string {
-	lit := ""
-	for _, part := range strings.Split(glob, "**/") {
-		for _, run := range strings.FieldsFunc(part, func(r rune) bool { return r == '*' || r == '?' }) {
-			lit = run
-		}
-	}
-	if caseInsensitive {
-		lit = strings.ToLower(lit)
-	}
-	return lit
 }
 
 // resolveIn mirrors node's path.resolve(root, p) for an absolute root.
