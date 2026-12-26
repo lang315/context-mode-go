@@ -67,3 +67,18 @@ func BenchmarkSnippetPage(b *testing.B) {
 		})
 	}
 }
+
+// The tokenizer table's memory never shrinks, so a huge body is not put in it.
+func TestSnippetSkipsTokenizerForHugeBody(t *testing.T) {
+	s := openTest(t)
+	const line = "LỖI không kết nối được"
+	for _, c := range []struct {
+		filler int // lines before the match
+		shown  bool
+	}{{100, true}, {3000, false}} {
+		body := strings.Repeat("INFO step ok: compiled module\n", c.filler) + "\n" + line
+		if got := s.Snippet(body, "loi ket noi", SnippetMaxBytes); strings.Contains(got, line) != c.shown {
+			t.Errorf("%d B body: match shown %v, want %v", len(body), !c.shown, c.shown)
+		}
+	}
+}

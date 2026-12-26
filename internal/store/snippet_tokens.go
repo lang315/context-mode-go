@@ -7,12 +7,21 @@ import (
 	"unicode/utf16"
 )
 
+// shortcut: a body over this gets no tokenizer placement, only the literal
+// one. The in-memory table's pages are never given back, and one unsplit
+// paragraph can be megabytes. Split such chunks before raising it.
+const tokenMatchMaxBytes = 64 << 10
+
 // Snippet is the package Snippet for a hit of this store: a term the chunk
 // does not hold as typed is placed on the words the store tokenizer matches it
 // to (porter stem, accents removed), as the search did (U:store/snippet.ts,
 // #1523).
 func (s *Store) Snippet(body, query string, maxBytes int) string {
-	return highlight(body, query, maxBytes, s.tokenMatches)
+	var match tokenMatch
+	if len(body) <= tokenMatchMaxBytes {
+		match = s.tokenMatches
+	}
+	return highlight(body, query, maxBytes, match)
 }
 
 // matchPositions fills pos for every term with no literal position: the starts
