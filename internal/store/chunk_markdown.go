@@ -13,6 +13,7 @@ import (
 type Chunk struct {
 	Title, Content string
 	HasCode        bool
+	cut            string // the token the chunk's end splits, stored as its title
 }
 
 // ChunkMaxBytes is CHUNK_MAX_BYTES / MAX_CHUNK_BYTES (ST:153).

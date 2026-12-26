@@ -36,6 +36,7 @@ func ChunkSpans(text string, maxBytes int) []Chunk {
 				cut = maxBytes
 			}
 			add(line[:cut])
+			out[len(out)-1].cut = tokenAcross(text, start+cut)
 			line = line[cut:]
 			start += cut
 		}
@@ -45,4 +46,38 @@ func ChunkSpans(text string, maxBytes int) []Chunk {
 		add(text[start:end])
 	}
 	return out
+}
+
+// tokenSideMax bounds the runes tokenAcross takes on each side of a cut.
+const tokenSideMax = 128
+
+// tokenAcross is the token that a chunk cut at byte at splits, "" when the cut
+// falls between two tokens. A split token is whole in neither chunk, so the
+// chunk before the cut is stored with it as its title (insertSource), which
+// both FTS tables index and no reply shows (U:index/chunk.ts tokenAcross, #1596).
+func tokenAcross(s string, at int) string {
+	a, b := at, at
+	for n := 0; a > 0 && n < tokenSideMax; n++ {
+		r, w := utf8.DecodeLastRuneInString(s[:a])
+		if !wordRune(r) {
+			break
+		}
+		a -= w
+	}
+	for n := 0; b < len(s) && n < tokenSideMax; n++ {
+		r, w := utf8.DecodeRuneInString(s[b:])
+		if !wordRune(r) {
+			break
+		}
+		b += w
+	}
+	if a == at || b == at {
+		return ""
+	}
+	return s[a:b]
+}
+
+// wordRune: ASCII letters, digits and "_", and every non-ASCII rune.
+func wordRune(r rune) bool {
+	return r >= utf8.RuneSelf || r == '_' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z'
 }

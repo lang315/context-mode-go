@@ -147,17 +147,19 @@ func splitOversizedPlain(lines []string, titlePrefix string, maxBytes int) []Chu
 			linePart := 1
 			for remaining != "" {
 				slice := byteCappedPrefix(remaining, maxBytes)
+				token := ""
 				if len(slice) < len(remaining) {
 					bp := max(strings.LastIndex(slice, " "), strings.LastIndex(slice, "\n"))
 					if bp >= 0 && float64(u16len(slice[:bp])) > float64(u16len(slice))*whitespaceBreakRatio {
 						slice = slice[:bp]
 					}
+					token = tokenAcross(remaining, len(slice))
 				}
 				title := titlePrefix
 				if part != 1 || linePart != 1 {
 					title = fmt.Sprintf("%s (%d.%d)", titlePrefix, part, linePart)
 				}
-				out = append(out, Chunk{Title: title, Content: slice})
+				out = append(out, Chunk{Title: title, Content: slice, cut: token})
 				remaining = remaining[len(slice):]
 				linePart++
 				part++

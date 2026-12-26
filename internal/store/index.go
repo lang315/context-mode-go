@@ -173,7 +173,11 @@ func insertSource(tx *sql.Tx, k Key, label, indexedAt string, chunks []Chunk) (i
 			if c.HasCode {
 				ct = Code
 			}
-			args := []any{c.Title, c.Content, id, string(ct)}
+			title := c.Title
+			if c.cut != "" {
+				title = c.cut
+			}
+			args := []any{title, c.Content, id, string(ct)}
 			if table == "chunks_trigram" {
 				args = append([]any{ids[i]}, args...)
 			}
