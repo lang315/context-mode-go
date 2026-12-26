@@ -35,6 +35,9 @@ func realGlob(g string) string {
 		slash := strings.LastIndexByte(g[:i], '/')
 		prefix, rest = g[:slash], g[slash:]
 	}
+	if prefix == "" { // "/*.pem": there is no directory to resolve
+		return g
+	}
 	real, ok := realpathNearest(prefix)
 	if !ok || real == prefix {
 		return g

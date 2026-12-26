@@ -408,3 +408,16 @@ func TestBareDenyNestedRoots(t *testing.T) {
 		}
 	}
 }
+
+// A wildcard right under "//" has no directory to resolve.
+func TestReadDenyRootWildcard(t *testing.T) {
+	p, project, home, _ := newTestPolicy(t)
+	writeFile(t, filepath.Join(project, "x.pem"), "")
+	writeFile(t, homeSettings(home), `{"permissions":{"deny":["Read(//*.pem)"]}}`)
+	if _, err := p.CheckReadPath("./x.pem", []string{project}); err != nil {
+		t.Errorf("./x.pem: %v", err)
+	}
+	if _, ok := p.ReadDenied("/x.pem"); !ok {
+		t.Error("/x.pem allowed")
+	}
+}
