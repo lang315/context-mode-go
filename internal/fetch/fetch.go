@@ -88,6 +88,12 @@ func (f *Fetcher) Fetch(ctx context.Context, rawURL string) (Result, error) {
 		return Result{}, fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
 
+	// Go drops the header when it decodes the gzip it asked for; a coding left
+	// here would be indexed as compressed bytes.
+	if ce := resp.Header.Get("Content-Encoding"); ce != "" && !strings.EqualFold(ce, "identity") {
+		return Result{}, fmt.Errorf("Unsupported Content-Encoding: %s", ce)
+	}
+
 	// safeText, S:3067-3077.
 	if resp.ContentLength > f.MaxBody {
 		return Result{}, fmt.Errorf("Response too large: Content-Length %d exceeds %d", resp.ContentLength, f.MaxBody)

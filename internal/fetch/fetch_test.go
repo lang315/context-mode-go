@@ -1,6 +1,8 @@
 package fetch
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"errors"
 	"fmt"
@@ -423,5 +425,32 @@ func TestFetchDeclaredCharset(t *testing.T) {
 		if got := mustFetch(t, testFetcher(false), serve(t, 200, c.ct, c.body)).Body; got != c.want {
 			t.Errorf("%s: body = %q, want %q", c.name, got, c.want)
 		}
+	}
+}
+
+// Go decodes only the gzip it asked for; any other coding left on the body
+// must not be indexed as text.
+func TestFetchRejectsUndecodedContentEncoding(t *testing.T) {
+	enc := func(ce, body string) string {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/plain")
+			w.Header().Set("Content-Encoding", ce)
+			fmt.Fprint(w, body)
+		}))
+		t.Cleanup(srv.Close)
+		return srv.URL
+	}
+	for _, ce := range []string{"br", "deflate", "x-gzip", "zstd"} {
+		wantErr(t, testFetcher(false), enc(ce, "\x8b\x02\x80"), "Unsupported Content-Encoding: "+ce)
+	}
+	if got := mustFetch(t, testFetcher(false), enc("identity", "plain")).Body; got != "plain" {
+		t.Errorf("identity: body = %q", got)
+	}
+	var b bytes.Buffer
+	z := gzip.NewWriter(&b)
+	z.Write([]byte("unzipped"))
+	z.Close()
+	if got := mustFetch(t, testFetcher(false), enc("gzip", b.String())).Body; got != "unzipped" {
+		t.Errorf("gzip: body = %q", got)
 	}
 }
