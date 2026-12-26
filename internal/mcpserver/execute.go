@@ -165,6 +165,10 @@ func finishExecute(d *Deps, lang executor.Language, code, intent string, summary
 		combined += "\n" + holdNote + "\n"
 	}
 	head := headLine(r.ExitCode, len(combined))
+	if r.Signal != "" {
+		isError = true
+		head = signalLine(r.Signal)
+	}
 	echo := ""
 	if summary {
 		echo = "```" + string(lang) + "\n" + code + "\n```\n"
@@ -206,6 +210,12 @@ func finishExecute(d *Deps, lang executor.Language, code, intent string, summary
 // headLine is "exit <code> · <n> B".
 func headLine(exitCode, n int) string {
 	return "exit " + strconv.Itoa(exitCode) + " · " + strconv.Itoa(n) + " B"
+}
+
+// signalLine is v2's KILLED_BY_SIGNAL line (U:contracts/errors.ts:26).
+func signalLine(sig string) string {
+	return "Killed by signal " + sig + ": the process started and the signal ended it. Fix: check what sent " + sig +
+		" (the command itself, a memory limit or a timeout tool); the command and PATH are fine."
 }
 
 // execLabel is "ctx_execute:" + the code's first line, cut to 80 code points.

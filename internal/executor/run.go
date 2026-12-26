@@ -12,6 +12,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // Request is one ctx_execute run or ctx_batch command.
@@ -27,11 +29,12 @@ type Request struct {
 type Result struct {
 	Stdout, Stderr         string
 	ExitCode               int
-	TimedOut, Backgrounded bool  // Backgrounded: started with Background and detached
-	SandboxBytes           int64 // bytes a ctx_execute JS/TS or Python run read through files or the network
-	Measured               bool  // the run was instrumented and exited, so SandboxBytes is a real count (0 may be true)
-	Pid                    int   // the detached process's pid (Background only)
-	Held                   bool  // the process exited while a child still held stdout/stderr open
+	TimedOut, Backgrounded bool   // Backgrounded: started with Background and detached
+	SandboxBytes           int64  // bytes a ctx_execute JS/TS or Python run read through files or the network
+	Measured               bool   // the run was instrumented and exited, so SandboxBytes is a real count (0 may be true)
+	Pid                    int    // the detached process's pid (Background only)
+	Held                   bool   // the process exited while a child still held stdout/stderr open
+	Signal                 string // "SIGKILL" and the like when a signal cmgo did not send ended the process, else ""
 }
 
 // Run writes the script to a fresh temp dir, runs it, and removes the dir unless the
@@ -151,6 +154,12 @@ func (e *Executor) spawn(ctx context.Context, argv []string, cwd string, env []s
 		<-done
 	}
 
+	signal := ""
+	if ps := cmd.ProcessState; ps != nil && !timedOut && ctx.Err() == nil {
+		if ws, ok := ps.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+			signal = unix.SignalName(ws.Signal())
+		}
+	}
 	code := 1 // signaled (ExitCode -1), timed out, or no ProcessState
 	if ps := cmd.ProcessState; ps != nil && ps.ExitCode() >= 0 && !timedOut {
 		code = ps.ExitCode()
@@ -159,9 +168,10 @@ func (e *Executor) spawn(ctx context.Context, argv []string, cwd string, env []s
 	defer out.mu.Unlock()
 	stderr := out.stderr.String()
 	if out.exceeded {
+		signal = ""
 		stderr += fmt.Sprintf("\n[output capped at %.0fMB — process killed]", float64(e.hardCap)/1024/1024)
 	}
-	return Result{Stdout: out.stdout.String(), Stderr: stderr, ExitCode: code, TimedOut: timedOut, Held: held}
+	return Result{Stdout: out.stdout.String(), Stderr: stderr, ExitCode: code, TimedOut: timedOut, Held: held, Signal: signal}
 }
 
 // detach starts argv in its own process group with no output and returns at

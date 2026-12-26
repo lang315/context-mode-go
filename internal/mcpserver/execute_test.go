@@ -39,6 +39,7 @@ func TestExecuteReplies(t *testing.T) {
 		{"timeout", args("language", "shell", "code", "sleep 5", "timeoutMs", 200), "Timed out after 200 ms. Fix: pass background: true.", true},
 		{"held", args("language", "shell", "code", "(sleep 5 &); echo hi"),
 			"hi\n\nnote: the command ended while a background process still held its output; that process was stopped, so output it would write later does not exist.\n", false},
+		{"signal", args("language", "shell", "code", "echo partial; kill -9 $$"), "Killed by signal SIGKILL: the process started and the signal ended it. Fix: check what sent SIGKILL (the command itself, a memory limit or a timeout tool); the command and PATH are fine.\npartial\n", true},
 		{"strict", `{"language":"shell","code":"x","cwd":"/"}`,
 			`ctx_execute: Unknown field "cwd". Fix: use "queries". Correct call: ctx_execute({language:"shell",code:"git log --oneline -5"})`, true},
 	} {
