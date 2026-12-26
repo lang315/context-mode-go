@@ -54,6 +54,11 @@ func elementsFor(els []string) []string {
 	for _, el := range els {
 		out = append(out, el)
 		out = append(out, unwrapForms(el, 0)...)
+		if strings.Contains(el, "$'") {
+			// Added to the plain reading, never instead of it: a stray $' in
+			// odd input must not move where a word ends.
+			out = append(out, unwrap(el, 0, true)...)
+		}
 	}
 	return out
 }
@@ -66,9 +71,9 @@ type word struct {
 }
 
 // shellWords splits el into words: whitespace separates outside quotes, '...'
-// is literal, $'...' decodes its escapes, "..." honours \" and \\, outside quotes a backslash escapes the
+// is literal, with ansi $'...' decodes its escapes, "..." honours \" and \\, outside quotes a backslash escapes the
 // next byte, an unterminated quote runs to the end.
-func shellWords(el string) []word {
+func shellWords(el string, ansi bool) []word {
 	var ws []word
 	for i := 0; i < len(el); {
 		if isSpace(el[i]) {
@@ -84,7 +89,7 @@ func shellWords(el string) []word {
 		for i < len(el) && !isSpace(el[i]) && lineCont(el, i) == 0 {
 			switch c := el[i]; c {
 			case '$':
-				if !strings.HasPrefix(el[i:], "$'") {
+				if !ansi || !strings.HasPrefix(el[i:], "$'") {
 					b.WriteByte(c)
 					i++
 					break
@@ -165,8 +170,11 @@ func isSpace(c byte) bool { return c == ' ' || c == '\t' || c == '\n' || c == '\
 
 // unwrapForms returns the commands hidden behind the wrappers of el, in peel
 // order (spec 8 §2). Forms keep the raw text as written.
-func unwrapForms(el string, depth int) []string {
-	ws := shellWords(el)
+func unwrapForms(el string, depth int) []string { return unwrap(el, depth, false) }
+
+// unwrap is unwrapForms; with ansi, $'...' words are decoded.
+func unwrap(el string, depth int, ansi bool) []string {
+	ws := shellWords(el, ansi)
 	var forms []string
 	i := 0
 	for peels := 0; ; {
@@ -204,13 +212,13 @@ func unwrapForms(el string, depth int) []string {
 		name := asciiLower(ws[i].val)
 		switch name {
 		case "bash", "sh", "zsh", "ksh":
-			return append(forms, shellScriptForms(ws[i+1:], depth)...)
+			return append(forms, shellScriptForms(ws[i+1:], depth, ansi)...)
 		case "eval": // its words, joined, are a script
 			var args []string
 			for _, w := range ws[i+1:] {
 				args = append(args, w.val)
 			}
-			return append(forms, scriptForms(strings.Join(args, " "), depth)...)
+			return append(forms, scriptForms(strings.Join(args, " "), depth, ansi)...)
 		}
 		wr, ok := wrappers[name]
 		if !ok {
@@ -271,7 +279,7 @@ func skipOptions(ws []word, i int, wr wrapper) (int, bool) {
 
 // shellScriptForms handles `bash|sh|zsh|ksh [options] -c script`: the forms
 // are those of the script. Without a c flag the first word is a script file, not unwrapped.
-func shellScriptForms(ws []word, depth int) []string {
+func shellScriptForms(ws []word, depth int, ansi bool) []string {
 	hasC := false
 	for i := 0; i < len(ws); i++ {
 		w := ws[i].val
@@ -289,7 +297,7 @@ func shellScriptForms(ws []word, depth int) []string {
 			if !hasC {
 				return nil
 			}
-			return scriptForms(w, depth)
+			return scriptForms(w, depth, ansi)
 		}
 	}
 	return nil
@@ -297,14 +305,14 @@ func shellScriptForms(ws []word, depth int) []string {
 
 // scriptForms is each element of a nested script followed by its own unwrapped
 // forms.
-func scriptForms(script string, depth int) []string {
+func scriptForms(script string, depth int, ansi bool) []string {
 	if depth >= maxUnwrap {
 		return nil
 	}
 	var forms []string
 	for _, e := range collectCommandElements(script) {
 		forms = append(forms, e)
-		forms = append(forms, unwrapForms(e, depth+1)...)
+		forms = append(forms, unwrap(e, depth+1, ansi)...)
 	}
 	return forms
 }
