@@ -295,3 +295,26 @@ func TestBareToolRules(t *testing.T) {
 		t.Errorf(`bare "Read" allow: %v, want ErrOutside`, err)
 	}
 }
+
+// A deny written through a symlinked directory also applies at the real path.
+func TestReadDenyThroughLinkedDir(t *testing.T) {
+	p, _, home, _ := newTestPolicy(t)
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, "real", "key"), "")
+	writeFile(t, filepath.Join(dir, "real2", "key"), "")
+	if err := os.Symlink(filepath.Join(dir, "real"), filepath.Join(dir, "ln")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, homeSettings(home), `{"permissions":{"deny":["Read(/`+filepath.Join(dir, "ln")+`/**)"]}}`)
+	for _, path := range []string{"ln/key", "real/key"} {
+		if _, ok := p.ReadDenied(filepath.Join(dir, path)); !ok {
+			t.Errorf("%s allowed", path)
+		}
+	}
+	if _, ok := p.ReadDenied(filepath.Join(dir, "real2", "key")); ok {
+		t.Error("a sibling folder's file denied")
+	}
+}

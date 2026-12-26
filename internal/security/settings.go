@@ -209,9 +209,17 @@ func parseSettingsFile(path, base, project, home string) (*fileRules, error) {
 		case "Read":
 			// Intentional difference from TS (server.ts:1222 folds only on win32): fold on darwin so .ENV cannot bypass Read(.env) on APFS.
 			if g := expandReadGlob(m[2], base, project, home, true); g != "" {
-				r.readDeny = append(r.readDeny, fileRule{glob: m[2], re: fileGlobToRegex(g, caseInsensitive),
-					dir:  fileGlobToRegex(strings.TrimSuffix(g, "/")+"/**", caseInsensitive),
-					bare: isBare(m[2])})
+				globs := []string{g}
+				if strings.HasPrefix(m[2], "/") || strings.HasPrefix(m[2], "~/") {
+					if real := realGlob(g); real != g {
+						globs = append(globs, real)
+					}
+				}
+				for _, g := range globs {
+					r.readDeny = append(r.readDeny, fileRule{glob: m[2], re: fileGlobToRegex(g, caseInsensitive),
+						dir:  fileGlobToRegex(strings.TrimSuffix(g, "/")+"/**", caseInsensitive),
+						bare: isBare(m[2])})
+				}
 			}
 		}
 	}
