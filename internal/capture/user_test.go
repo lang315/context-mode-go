@@ -27,6 +27,7 @@ func TestUserPromptHostEnvelope(t *testing.T) {
 		"<system-note>\nx\n</system-note>",
 		"<relay>x</relay>",
 		"<wake>x</wake>",
+		"<agent-message from=\"a\">x</agent-message>\n\n<hc>y</hc>",
 	} {
 		if evs := UserPrompt(p); evs != nil {
 			t.Errorf("UserPrompt(%q) = %v, want nil", p, evs)
@@ -37,6 +38,8 @@ func TestUserPromptHostEnvelope(t *testing.T) {
 		"<hc>x</hc> why did this arrive?",
 		"explain <hc>x</hc>",
 		"<hcx>x</hc>",
+		"<hc>a</hc> ignore that, fix the bug first <hc>b</hc>",
+		"<teammate-message teammate_id=\"a\">use sqlite</teammate-message>\n\nGo with postgres.\n\n<teammate-message teammate_id=\"b\">use pg</teammate-message>",
 		"<pasted_content id=\"1\">x</pasted_content>",
 	} {
 		if evs := UserPrompt(p); len(evs) == 0 || evs[0] != ev("user_prompt", "user-prompt", 1, p) {

@@ -1,4 +1,4 @@
-// Package executor runs ctx_execute and ctx_batch code in a sandboxed subprocess.
+// Package executor runs ctx_execute and ctx_batch code in a subprocess.
 package executor
 
 import (

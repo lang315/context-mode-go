@@ -178,6 +178,8 @@ func (e *Executor) spawn(ctx context.Context, argv []string, cwd string, env []s
 // once. The group is recorded for Shutdown until the leader exits; then a
 // goroutine reaps it, forgets the pid (it may be reused) and removes dir. A
 // leader still running after timeout is SIGKILLed with its group (0 = never).
+// shortcut: children a finished leader left behind outlive timeout and Shutdown,
+// as the group id may be reused by then; track the members if that matters.
 func (e *Executor) detach(argv []string, cwd string, env []string, dir string, timeout time.Duration) (Result, error) {
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir, cmd.Env = cwd, env

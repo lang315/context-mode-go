@@ -17,16 +17,29 @@ var systemPrefixes = []string{"<task-notification>", "<system-reminder>", "<cont
 // teammate-message and the hc terminal manager's tag (v2.2.25 spec E1).
 var hostTags = []string{"task-notification", "agent-message", "cross-session-message", "system-reminder", "system-note", "relay", "wake", "teammate-message", "hc"}
 
-// hostEnvelope tells whether msg is one whole envelope. A typed prompt that
-// only starts with or quotes a tag is not.
+// hostEnvelope tells whether msg is whole envelopes and nothing else. Text
+// before, between or after them, or a tag never closed, makes it a prompt.
 func hostEnvelope(msg string) bool {
+	for msg != "" {
+		rest, ok := cutEnvelope(msg)
+		if !ok {
+			return false
+		}
+		msg = hookio.JSTrim(rest)
+	}
+	return true
+}
+
+// cutEnvelope is msg after the envelope it starts with.
+func cutEnvelope(msg string) (rest string, ok bool) {
 	for _, tag := range hostTags {
-		rest, ok := strings.CutPrefix(msg, "<"+tag)
-		if ok && rest != "" && strings.ContainsRune("> \t\r\n", rune(rest[0])) && strings.HasSuffix(rest, "</"+tag+">") {
-			return true
+		body, ok := strings.CutPrefix(msg, "<"+tag)
+		if ok && body != "" && strings.ContainsRune("> \t\r\n", rune(body[0])) {
+			_, rest, ok = strings.Cut(body, "</"+tag+">")
+			return rest, ok
 		}
 	}
-	return false
+	return "", false
 }
 
 // UserPrompt ports userpromptsubmit.mjs:36-71: nil for a blank or system
