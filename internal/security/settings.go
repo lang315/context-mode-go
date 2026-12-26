@@ -31,10 +31,13 @@ type bashRule struct {
 // fileRule is one `Read(glob)` entry; glob is the text inside the parens.
 // dir, set for deny rules only, matches what is inside a directory the glob
 // names, as in gitignore.
+// bare marks an un-anchored deny glob, which also covers every other root a
+// call may read.
 type fileRule struct {
 	glob string
 	re   *regexp.Regexp
 	dir  *regexp.Regexp
+	bare bool
 }
 
 // fileRules holds the rules parsed from one settings file.
@@ -196,7 +199,8 @@ func parseSettingsFile(path, base, project, home string) (*fileRules, error) {
 			// Intentional difference from TS (server.ts:1222 folds only on win32): fold on darwin so .ENV cannot bypass Read(.env) on APFS.
 			if g := expandReadGlob(m[2], base, project, home, true); g != "" {
 				r.readDeny = append(r.readDeny, fileRule{glob: m[2], re: fileGlobToRegex(g, caseInsensitive),
-					dir: fileGlobToRegex(strings.TrimSuffix(g, "/")+"/**", caseInsensitive)})
+					dir:  fileGlobToRegex(strings.TrimSuffix(g, "/")+"/**", caseInsensitive),
+					bare: isBare(m[2])})
 			}
 		}
 	}

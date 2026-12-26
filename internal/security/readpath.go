@@ -31,16 +31,56 @@ func (p *Policy) CheckReadPath(path string, roots []string) (root string, err er
 			return "", ErrOutside
 		}
 	}
-	if glob, ok := matchFileRules(cands, rules, func(r *fileRules) []fileRule { return r.readDeny }); ok {
+	if glob, ok := p.matchReadDeny(cands, rules, roots); ok {
 		return "", errors.New("File access blocked by security policy: path matches Read deny pattern " + glob)
 	}
 	return root, nil
 }
 
-// ReadDenied is the Read() deny check alone, for the files a folder walk
-// meets: the first matching glob.
-func (p *Policy) ReadDenied(path string) (glob string, denied bool) {
-	return matchFileRules(pathCandidates(path, p.projectDir), p.rules(), func(r *fileRules) []fileRule { return r.readDeny })
+// ReadDenied is the Read() deny check alone, for the files a folder walk or a
+// stored source names: the first matching glob. roots are the dirs the call
+// may read.
+func (p *Policy) ReadDenied(path string, roots ...string) (glob string, denied bool) {
+	return p.matchReadDeny(pathCandidates(path, p.projectDir), p.rules(), roots)
+}
+
+// matchReadDeny is matchFileRules on the deny rules. A bare glob is anchored
+// at the project, so a candidate under another root is also given to it as the
+// same path under the project.
+func (p *Policy) matchReadDeny(cands []string, rules []*fileRules, roots []string) (string, bool) {
+	var moved []string
+	for _, root := range roots {
+		if root == "" || p.projectDir == "" {
+			continue
+		}
+		spellings := []string{root}
+		if real, err := filepath.EvalSymlinks(root); err == nil && real != root {
+			spellings = append(spellings, real)
+		}
+		for _, r := range spellings {
+			for _, c := range cands {
+				if !filepath.IsAbs(c) || !within(r, c, caseInsensitive) {
+					continue
+				}
+				a, b := r, c
+				if caseInsensitive {
+					a, b = strings.ToLower(a), strings.ToLower(b)
+				}
+				if rel, err := filepath.Rel(a, b); err == nil && rel != "." {
+					moved = append(moved, filepath.Join(p.projectDir, rel))
+				}
+			}
+		}
+	}
+	for _, r := range rules {
+		for _, fr := range r.readDeny {
+			match := func(c string) bool { return fr.re.MatchString(c) || fr.dir != nil && fr.dir.MatchString(c) }
+			if slices.ContainsFunc(cands, match) || fr.bare && slices.ContainsFunc(moved, match) {
+				return fr.glob, true
+			}
+		}
+	}
+	return "", false
 }
 
 // resolveIn mirrors node's path.resolve(root, p) for an absolute root.

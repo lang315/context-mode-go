@@ -303,3 +303,31 @@ func TestExecutePreviewKeepsLongLine(t *testing.T) {
 		t.Fatalf("the long line is not intact (isError %v):\n%.300s", isErr, got)
 	}
 }
+
+// An un-anchored Read deny covers every root a call may read, not only the
+// project; an anchored one stays where it points.
+func TestReadDenyInAddedDirectory(t *testing.T) {
+	extra := t.TempDir()
+	os.MkdirAll(filepath.Join(extra, "conf"), 0o755)
+	os.WriteFile(filepath.Join(extra, "conf", ".env"), []byte("SECRET=zebrafish"), 0o644)
+	os.WriteFile(filepath.Join(extra, "conf", "ok.txt"), []byte("plain heron"), 0o644)
+	h, _ := newHarnessWith(t, nil, extra)
+	h.writeSettings("Read(.env)", "Read(/conf/ok.txt)")
+	for _, c := range []struct{ tool, args string }{
+		{"ctx_index", args("path", filepath.Join(extra, "conf", ".env"))},
+		{"ctx_execute", args("language", "shell", "code", `cat "$CTX_FILE"`, "file", filepath.Join(extra, "conf", ".env"))},
+	} {
+		if out, isErr := h.call(c.tool, c.args); !isErr || !strings.Contains(out, "Read deny pattern .env") {
+			t.Errorf("%s: %q, want the Read deny", c.tool, out)
+		}
+	}
+	if out, isErr := h.call("ctx_index", args("path", filepath.Join(extra, "conf"))); isErr {
+		t.Errorf("folder walk: %q", out)
+	}
+	if out, _ := h.call("ctx_search", `{"queries":["heron"]}`); !strings.Contains(out, "plain heron") {
+		t.Errorf("a rule anchored at the project hid a file of another root: %q", out)
+	}
+	if out, _ := h.call("ctx_search", `{"queries":["zebrafish"]}`); strings.Contains(out, "SECRET=") {
+		t.Errorf("walk indexed the denied file: %q", out)
+	}
+}

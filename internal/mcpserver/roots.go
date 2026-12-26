@@ -178,14 +178,20 @@ func askRoots() *mcp.CallToolResult {
 	return &mcp.CallToolResult{InputRequests: mcp.InputRequestMap{"roots": &mcp.ListRootsParams{}}, RequestState: "roots"}
 }
 
-// checkPath checks path against the local roots, then, when the call holds
-// the host's answer, the host roots too. A path outside them all asks the
-// host once when it can; it never asks twice in one call.
-func (d *Deps) checkPath(path string, cr callRoots) (root string, ask *mcp.CallToolResult, err error) {
+// readRoots is the local roots, plus the host's when the call holds its answer.
+func (d *Deps) readRoots(cr callRoots) []string {
 	roots := d.localRoots()
 	if cr.answered {
 		roots = append(roots, cr.host...)
 	}
+	return roots
+}
+
+// checkPath checks path against the local roots, then, when the call holds
+// the host's answer, the host roots too. A path outside them all asks the
+// host once when it can; it never asks twice in one call.
+func (d *Deps) checkPath(path string, cr callRoots) (root string, ask *mcp.CallToolResult, err error) {
+	roots := d.readRoots(cr)
 	root, err = d.Policy.CheckReadPath(path, roots)
 	if errors.Is(err, security.ErrOutside) && cr.canAsk {
 		return "", askRoots(), nil

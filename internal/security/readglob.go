@@ -24,6 +24,16 @@ func expandReadGlob(glob, base, project, home string, deny bool) string {
 	return clean
 }
 
+// isBare reports a glob with no anchor of its own.
+func isBare(glob string) bool {
+	for _, anchor := range []string{"/", "~/", "./", "../"} {
+		if strings.HasPrefix(glob, anchor) {
+			return false
+		}
+	}
+	return true
+}
+
 func anchorReadGlob(glob, base, project, home string, deny bool) string {
 	switch {
 	case strings.HasPrefix(glob, "//"):
