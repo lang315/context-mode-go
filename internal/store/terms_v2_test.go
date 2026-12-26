@@ -86,6 +86,7 @@ func TestSearchOddWords(t *testing.T) {
 }
 
 func TestSnippetV2Units(t *testing.T) {
+	s := openTest(t)
 	for _, c := range loadV2Units(t, "snippet") {
 		var in struct{ Body, Query string }
 		var want string
@@ -95,7 +96,7 @@ func TestSnippetV2Units(t *testing.T) {
 		if err := json.Unmarshal(c.Output, &want); err != nil {
 			t.Fatal(err)
 		}
-		if got := Snippet(in.Body, in.Query, SnippetMaxBytes); got != want {
+		if got := s.Snippet(in.Body, in.Query, SnippetMaxBytes); got != want {
 			t.Errorf("%s:\n got %q\nwant %q", c.ID, got, want)
 		}
 	}

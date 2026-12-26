@@ -600,14 +600,10 @@ func clipLine(row u16, s, e, hit, budget int) string {
 	return string(utf16.Decode(row[start:end]))
 }
 
-// Snippet is v2's highlight: a contiguous block of body chosen by the query's
+// highlight is v2's highlight: a contiguous block of body chosen by the query's
 // terms and grown to whole neighbour blocks within maxBytes (a fenced block may
 // reach 2048 B). Stopwords do not steer the window unless the query is only
 // stopwords.
-func Snippet(body, query string, maxBytes int) string {
-	return highlight(body, query, maxBytes, nil)
-}
-
 func highlight(body, query string, maxBytes int, match tokenMatch) string {
 	words := blankTokens(query)
 	var kept []string

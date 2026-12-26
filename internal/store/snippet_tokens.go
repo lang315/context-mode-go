@@ -12,7 +12,7 @@ import (
 // paragraph can be megabytes. Split such chunks before raising it.
 const tokenMatchMaxBytes = 64 << 10
 
-// Snippet is the package Snippet for a hit of this store: a term the chunk
+// Snippet is the part of a hit's body to show (highlight). A term the chunk
 // does not hold as typed is placed on the words the store tokenizer matches it
 // to (porter stem, accents removed), as the search did (U:store/snippet.ts,
 // #1523).
