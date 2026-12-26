@@ -31,11 +31,11 @@ Seams: `security.Policy` checks, `security.AskCommand`/`AskCode`, the tool repli
 
 ## 3. PR 3: search and fetch
 
-Seams: `ctx_search` replies / `Store.SearchWithFallback` + `store.Snippet`, `store.ChunkSpans`/`ChunkPlainText` through `Index`, `Fetcher.Fetch`.
+Seams: `ctx_search` replies / `Store.SearchWithFallback` + `(*Store).Snippet`, `store.ChunkSpans`/`ChunkPlainText` through `Index`, `Fetcher.Fetch`.
 
-- **S3.** When a query term has no literal position in the chunk, the snippet window is placed on the words the store tokenizer matches (porter stem, accents removed), so `loi ket noi` shows the `LỖI kết nối` line. Terms with a literal position give the same snippet as now.
+- **S3.** When a query term has no literal position in the chunk, the snippet window is placed on the words the store tokenizer matches (porter stem, accents removed), so `loi ket noi` shows the `LỖI kết nối` line. Terms with a literal position give the same snippet as now. A body over 64 KB keeps the old placement, because the in-memory table's pages are never given back.
 - **S2.** A token cut by the chunk limit is put whole (at most 128 characters each side of the cut) in the title of the chunk before the cut, so it is found. Chunk contents do not change, and no reply shows the added title.
-- **S4.** A fetched body is decoded by its declared charset: the header, else the HTML meta in the first 1,024 bytes. None declared, or an unknown one: UTF-8, as today.
+- **S4.** A fetched body is decoded by its declared charset: the header, else the HTML meta in the first 1,024 bytes. None declared, an unknown one, or one of the WHATWG "replacement" labels: UTF-8, as today.
 - **S6.** A response that still carries a non-identity `Content-Encoding` after Go's own gzip handling is an error, not indexed bytes.
 
 ## 4. Not done
