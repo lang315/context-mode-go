@@ -318,3 +318,25 @@ func TestReadDenyThroughLinkedDir(t *testing.T) {
 		t.Error("a sibling folder's file denied")
 	}
 }
+
+// The directory a linked rule names may be made after the settings are read.
+func TestReadDenyThroughLinkedDirMadeLater(t *testing.T) {
+	p, _, home, _ := newTestPolicy(t)
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, "real", "f"), "")
+	if err := os.Symlink(filepath.Join(dir, "real"), filepath.Join(dir, "ln")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, homeSettings(home), `{"permissions":{"deny":["Read(/`+filepath.Join(dir, "ln")+`/later/**)"]}}`)
+	p.ReadDenied(filepath.Join(dir, "real", "f")) // loads the rules
+	writeFile(t, filepath.Join(dir, "real", "later", "key"), "")
+	if _, ok := p.ReadDenied(filepath.Join(dir, "real", "later", "key")); !ok {
+		t.Error("real path allowed")
+	}
+	if _, ok := p.ReadDenied(filepath.Join(dir, "real", "f")); ok {
+		t.Error("a file beside the named dir denied")
+	}
+}

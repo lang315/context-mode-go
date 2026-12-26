@@ -26,16 +26,17 @@ func expandReadGlob(glob, base, project, home string, deny bool) string {
 
 // realGlob is g with the dirs before its first wildcard resolved through
 // symlinks, so a deny written through a link also holds at the real path.
-// shortcut: resolved when the settings file is read; a link made or moved
-// later is seen at the next change of that file or the next start.
+// Dirs not made yet are kept as written below their nearest existing parent.
+// shortcut: links are resolved when the settings file is read; a link made or
+// moved later is seen at the next change of that file or the next start.
 func realGlob(g string) string {
 	prefix, rest := g, ""
 	if i := strings.IndexAny(g, "*?["); i >= 0 {
 		slash := strings.LastIndexByte(g[:i], '/')
 		prefix, rest = g[:slash], g[slash:]
 	}
-	real, err := filepath.EvalSymlinks(prefix)
-	if err != nil || real == prefix {
+	real, ok := realpathNearest(prefix)
+	if !ok || real == prefix {
 		return g
 	}
 	if strings.HasSuffix(prefix, "/") && !strings.HasSuffix(real, "/") {
