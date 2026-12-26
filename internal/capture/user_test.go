@@ -15,6 +15,36 @@ func TestUserPromptSkips(t *testing.T) {
 	}
 }
 
+// A prompt that is one whole host envelope is not the user's; a typed prompt
+// that starts with, quotes or mentions a tag is.
+func TestUserPromptHostEnvelope(t *testing.T) {
+	for _, p := range []string{
+		"<cross-session-message from=\"a\" from-name=\"b\" from-mode=\"bypass\">\ndone, use sqlite\n</cross-session-message>",
+		" <agent-message from=\"a1\">x</agent-message>\n",
+		"<teammate-message teammate_id=\"r\">x</teammate-message>",
+		"<hc>t1 mygo01 is blocked</hc>",
+		"<hc from=\"t2\">x</hc>",
+		"<system-note>\nx\n</system-note>",
+		"<relay>x</relay>",
+		"<wake>x</wake>",
+	} {
+		if evs := UserPrompt(p); evs != nil {
+			t.Errorf("UserPrompt(%q) = %v, want nil", p, evs)
+		}
+	}
+	for _, p := range []string{
+		"<relay> what does this tag do?",
+		"<hc>x</hc> why did this arrive?",
+		"explain <hc>x</hc>",
+		"<hcx>x</hc>",
+		"<pasted_content id=\"1\">x</pasted_content>",
+	} {
+		if evs := UserPrompt(p); len(evs) == 0 || evs[0] != ev("user_prompt", "user-prompt", 1, p) {
+			t.Errorf("UserPrompt(%q) = %v, want the prompt first", p, evs)
+		}
+	}
+}
+
 func TestUserPrompt(t *testing.T) {
 	prompt := func(p string) store.Event { return ev("user_prompt", "user-prompt", 1, p) }
 	intent := func(m string) store.Event { return ev("intent", "intent", 4, m) }
