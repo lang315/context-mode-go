@@ -2,10 +2,10 @@ package store
 
 import "database/sql"
 
-// PurgeSession deletes one session's session_events and session_meta rows
-// and returns how many rows went. Port of the session scope of purgeSession
-// (src/session/purge.ts:196-275); chunks carry no session id here. TS had one
-// DB per project; here the DB is shared, so only project's rows can go.
+// PurgeSession deletes one session's session_events and session_meta rows and
+// the sources it indexed, with their chunks (U:tools/purge.ts:51-58), and
+// returns how many rows went; the count is as in PurgeSource. The DB is shared,
+// so only project's rows can go.
 func (s *Store) PurgeSession(sessionID, project string) (rows int64, err error) {
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -22,7 +22,18 @@ func (s *Store) PurgeSession(sessionID, project string) (rows int64, err error) 
 		}
 		rows += n
 	}
-	return rows, tx.Commit()
+	if sessionID == "" { // sources with no known session belong to none
+		return rows, tx.Commit()
+	}
+	chunks, err := deleteSourceChunks(tx, "session_id = ? AND project = ?", sessionID, project)
+	if err != nil {
+		return 0, err
+	}
+	sources, err := execCount(tx, "DELETE FROM sources WHERE session_id = ? AND project = ?", sessionID, project)
+	if err != nil {
+		return 0, err
+	}
+	return rows + chunks + sources, tx.Commit()
 }
 
 // PurgeProject deletes every source of project with its porter and trigram

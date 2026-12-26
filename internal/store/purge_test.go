@@ -1,6 +1,10 @@
 package store
 
-import "testing"
+import (
+	"slices"
+	"strings"
+	"testing"
+)
 
 func tableCount(t *testing.T, s *Store, query string, args ...any) int {
 	t.Helper()
@@ -35,6 +39,50 @@ func TestPurgeSession(t *testing.T) {
 	}
 	if rows, err := s.PurgeSession("s1", "/p"); err != nil || rows != 0 {
 		t.Fatalf("second PurgeSession = %d, %v", rows, err)
+	}
+}
+
+// A purged session takes the text it indexed with it, in its own project only;
+// a source with no session is no session's.
+func TestPurgeSessionDeletesItsSources(t *testing.T) {
+	s := openTest(t)
+	for _, x := range []struct {
+		k     Key
+		label string
+	}{
+		{Key{Project: "/p", Worktree: "/p", Session: "s1"}, "mine"},
+		{Key{Project: "/p", Worktree: "/p", Session: "s2"}, "other"},
+		{Key{Project: "/q", Worktree: "/q", Session: "s1"}, "elsewhere"},
+		{Key{Project: "/p", Worktree: "/p"}, "nobody"},
+	} {
+		if _, err := s.Index(x.k, x.label, []Chunk{{Content: "zebrafish " + x.label}, {Content: "more"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	labels := func(project string) string {
+		hits, err := s.SearchWithFallback("zebrafish", SearchOpts{Project: project, Scope: "project", Limit: 10})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, h := range hits {
+			out = append(out, h.Source)
+		}
+		slices.Sort(out)
+		return strings.Join(out, " ")
+	}
+	// 2 chunks + 1 source.
+	if rows, err := s.PurgeSession("s1", "/p"); err != nil || rows != 3 {
+		t.Fatalf("PurgeSession = %d, %v, want 3", rows, err)
+	}
+	if got := labels("/p"); got != "nobody other" {
+		t.Errorf("left in /p: %q", got)
+	}
+	if got := labels("/q"); got != "elsewhere" {
+		t.Errorf("left in /q: %q", got)
+	}
+	if rows, err := s.PurgeSession("", "/p"); err != nil || rows != 0 {
+		t.Errorf("PurgeSession(\"\") = %d, %v, want 0", rows, err)
 	}
 }
 
