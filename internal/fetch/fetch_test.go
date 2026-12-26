@@ -420,6 +420,11 @@ func TestFetchDeclaredCharset(t *testing.T) {
 		{"utf-16 BOM, no charset", "text/plain", "\xff\xfeh\x00i\x00", "hi"},
 		{"meta utf-16 means utf-8", "text/html", `<meta charset="utf-16"><p>café</p>`, "café"},
 		{"unknown label", "text/plain; charset=x-nope", "café", "café"},
+		{"junk after charset", "text/plain; charset=iso-8859-1; foo", "caf\xe9", "café"},
+		{"comma for semicolon", "text/plain, charset=iso-8859-1", "caf\xe9", "café"},
+		{"single quotes", "text/plain; charset='iso-8859-1'", "caf\xe9", "café"},
+		{"meta content, comma", "text/html", `<meta http-equiv="content-type" content="text/html, charset=iso-8859-1"><p>caf` + "\xe9</p>", "café"},
+		{"meta content, bare", "text/html", `<meta http-equiv="content-type" content="charset=iso-8859-1"><p>caf` + "\xe9</p>", "café"},
 		{"none declared", "text/plain", "caf\xe9", "caf\uFFFD"},
 	} {
 		if got := mustFetch(t, testFetcher(false), serve(t, 200, c.ct, c.body)).Body; got != c.want {

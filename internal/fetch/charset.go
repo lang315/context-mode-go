@@ -2,7 +2,6 @@ package fetch
 
 import (
 	"bytes"
-	"mime"
 	"strings"
 
 	"golang.org/x/net/html"
@@ -33,9 +32,16 @@ func decodeCharset(body []byte, ct string) ([]byte, error) {
 	return out, err
 }
 
+// charsetParam is what follows "charset=" in a Content-Type value, lowercased.
+// mime.ParseMediaType would drop it when any other part is malformed (U:src/
+// core/sandbox/fetch.ts charsetAfter).
 func charsetParam(ct string) string {
-	_, params, _ := mime.ParseMediaType(ct)
-	return params["charset"]
+	_, v, _ := strings.Cut(strings.ToLower(ct), "charset=")
+	v = strings.TrimLeft(v, `"' `)
+	if end := strings.IndexAny(v, "\"';>/ \t\r\n\f"); end >= 0 {
+		v = v[:end]
+	}
+	return v
 }
 
 // metaCharset reads <meta charset=…> or <meta http-equiv=content-type content=…>.
