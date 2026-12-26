@@ -114,7 +114,8 @@ type settingsPath struct{ path, base string }
 
 // mainCheckout is the root of the repo that holds projectDir, when that is
 // another dir than projectDir and not home: the main checkout of a linked
-// worktree, or the parent of a subdirectory session. The path is lowercased on
+// worktree, or the parent of a subdirectory session. A submodule or a bare
+// repo's worktree has no main checkout; its own root is used. The path is lowercased on
 // darwin (config.Resolve), which the default APFS volume opens alike.
 func (p *Policy) mainCheckout() string {
 	p.mainOnce.Do(func() {
@@ -127,7 +128,12 @@ func (p *Policy) mainCheckout() string {
 			}
 			return config.NormalizeProject(dir)
 		}
-		if root := config.Resolve(p.projectDir).Key; root != norm(p.projectDir) && (p.home == "" || root != norm(p.home)) {
+		id := config.Resolve(p.projectDir)
+		root := id.Key
+		if _, err := os.Stat(filepath.Join(root, ".git")); err != nil { // Key is a gitdir
+			root = id.Worktree
+		}
+		if root != norm(p.projectDir) && (p.home == "" || root != norm(p.home)) {
 			p.main = root
 		}
 	})

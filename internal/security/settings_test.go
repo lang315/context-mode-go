@@ -340,3 +340,17 @@ func TestReadDenyThroughLinkedDirMadeLater(t *testing.T) {
 		t.Error("a file beside the named dir denied")
 	}
 }
+
+// A submodule keeps its local settings at its own root, not beside its gitdir.
+func TestSubmoduleLocalSettings(t *testing.T) {
+	root := t.TempDir()
+	gitdir := filepath.Join(root, "super", ".git", "modules", "sub")
+	sub := filepath.Join(root, "super", "sub")
+	writeFile(t, filepath.Join(gitdir, "HEAD"), "ref: refs/heads/main\n")
+	writeFile(t, filepath.Join(sub, ".git"), "gitdir: "+gitdir+"\n")
+	writeFile(t, localSettings(sub), `{"permissions":{"deny":["Bash(rm *)"]}}`)
+	writeFile(t, filepath.Join(sub, "dir", "f"), "")
+	if ok, _ := NewPolicy(filepath.Join(sub, "dir"), filepath.Join(root, "h")).CheckCommand("rm x"); !ok {
+		t.Error("the submodule's settings.local.json not applied")
+	}
+}
