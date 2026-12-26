@@ -368,7 +368,7 @@ func (s *searcher) hitsReply(fetched [][]hit) (string, error) {
 // explicit source with no row in the scope, where it is stored or which
 // sources are. n counts mem only in timeline mode (decision 11).
 func (s *searcher) zeroHits(offset int) (string, error) {
-	inScope, err := s.d.Store.CountSources(s.k, s.scope, s.label())
+	inScope, err := s.d.Store.CountSources(s.k, s.scope, s.label(), s.denied...)
 	if err != nil {
 		return "", err
 	}
@@ -383,7 +383,7 @@ func (s *searcher) zeroHits(offset int) (string, error) {
 	if s.pick.ID != 0 {
 		wider := "project"
 		if s.scope == "session" {
-			c, err := s.d.Store.CountSources(s.k, "worktree", s.label())
+			c, err := s.d.Store.CountSources(s.k, "worktree", s.label(), s.denied...)
 			if err != nil {
 				return "", err
 			}

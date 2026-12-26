@@ -689,3 +689,16 @@ func TestSearchDenyThroughLinkedProject(t *testing.T) {
 		t.Errorf("denied source shown: %q", out)
 	}
 }
+
+// The source count of a zero-hit reply leaves out the hidden sources.
+func TestZeroHitsCountLeavesOutDenied(t *testing.T) {
+	h := newHarness(t, nil)
+	for _, name := range []string{"open.txt", "secret.txt"} {
+		os.WriteFile(filepath.Join(h.Project, name), []byte("heron"), 0o644)
+		h.call("ctx_index", args("path", name))
+	}
+	h.writeSettings("Read(secret.txt)")
+	if out, _ := h.call("ctx_search", `{"queries":["walrus"]}`); out != `No hits in scope "worktree" across 1 source(s).` {
+		t.Errorf("zero hits: %q", out)
+	}
+}

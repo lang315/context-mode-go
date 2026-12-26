@@ -93,9 +93,12 @@ func (s *Store) pickIn(k Key, scope, given string, suffix bool) (Pick, error) {
 	return Pick{Label: given}, nil
 }
 
-// CountSources counts the rows in scope with label ("" = all labels).
-func (s *Store) CountSources(k Key, scope, label string) (int, error) {
+// CountSources counts the rows in scope with label ("" = all labels), without
+// the exclude ids.
+func (s *Store) CountSources(k Key, scope, label string, exclude ...int64) (int, error) {
 	where, args := scopeWhere("", scope, k)
+	not, nargs := notIn("id", exclude)
+	where, args = where+not, append(args, nargs...)
 	q := "SELECT count(*) FROM sources WHERE project = ?" + where
 	args = append([]any{k.Project}, args...)
 	if label != "" {
