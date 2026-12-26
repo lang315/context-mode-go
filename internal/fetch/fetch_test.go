@@ -405,3 +405,23 @@ func TestFollowRedirectDowngrade(t *testing.T) {
 		})
 	}
 }
+
+func TestFetchDeclaredCharset(t *testing.T) {
+	for _, c := range []struct{ name, ct, body, want string }{
+		{"header", "text/plain; charset=iso-8859-1", "caf\xe9 d\xe9ploiement", "café déploiement"},
+		{"shift_jis", "text/plain; charset=Shift_JIS", "\x93\x8c\x8b\x9e", "東京"},
+		{"meta", "text/html", `<html><head><meta charset="windows-1252"></head><body><p>caf` + "\xe9</p></body></html>", "café"},
+		{"meta http-equiv", "text/html", `<meta http-equiv="Content-Type" content="text/html; charset=windows-1258"><p>n` + "\xf4i</p>", "nôi"},
+		{"header beats meta", "text/html; charset=utf-8", `<meta charset="windows-1252"><p>café</p>`, "café"},
+		{"utf-16le", "text/plain; charset=utf-16le", "h\x00i\x00 \x00w\x00", "hi w"},
+		{"utf-16 big endian BOM", "text/plain; charset=utf-16", "\xfe\xff\x00h\x00i", "hi"},
+		{"utf-16 BOM, no charset", "text/plain", "\xff\xfeh\x00i\x00", "hi"},
+		{"meta utf-16 means utf-8", "text/html", `<meta charset="utf-16"><p>café</p>`, "café"},
+		{"unknown label", "text/plain; charset=x-nope", "café", "café"},
+		{"none declared", "text/plain", "caf\xe9", "caf\uFFFD"},
+	} {
+		if got := mustFetch(t, testFetcher(false), serve(t, 200, c.ct, c.body)).Body; got != c.want {
+			t.Errorf("%s: body = %q, want %q", c.name, got, c.want)
+		}
+	}
+}

@@ -99,10 +99,12 @@ func (f *Fetcher) Fetch(ctx context.Context, rawURL string) (Result, error) {
 	if int64(len(b)) > f.MaxBody {
 		return Result{}, fmt.Errorf("Response too large: %d bytes exceeds %d", len(b), f.MaxBody)
 	}
-	// resp.text() decodes UTF-8, dropping a BOM and replacing invalid bytes.
-	text := strings.ToValidUTF8(strings.TrimPrefix(string(b), "\uFEFF"), "\uFFFD")
-
 	ct := resp.Header.Get("Content-Type") // TS matches substrings case-sensitively; so do we
+	if b, err = decodeCharset(b, ct); err != nil {
+		return Result{}, err
+	}
+	// As resp.text(): a BOM is dropped and invalid bytes are replaced.
+	text := strings.ToValidUTF8(strings.TrimPrefix(string(b), "\uFEFF"), "\uFFFD")
 	var res Result
 	switch {
 	case strings.Contains(ct, "application/json") || strings.Contains(ct, "+json"):
