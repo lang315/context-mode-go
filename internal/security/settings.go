@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/lang315/context-mode-go/internal/config"
 )
 
 // caseInsensitive mirrors TS `process.platform === "darwin"` (win32 dropped).
@@ -57,6 +59,9 @@ type Policy struct {
 	home       string // expands "~/" in Read rules
 	warn       io.Writer
 
+	mainOnce sync.Once
+	main     string // see mainCheckout
+
 	mu    sync.Mutex
 	cache map[string]cacheEntry
 }
@@ -90,6 +95,11 @@ func (p *Policy) settingsPaths() []settingsPath {
 			settingsPath{filepath.Join(p.projectDir, ".claude", "settings.local.json"), p.projectDir},
 			settingsPath{filepath.Join(p.projectDir, ".claude", "settings.json"), p.projectDir})
 	}
+	// Claude Code keeps local settings at the main checkout; its "/x" rules
+	// apply to the session's own checkout.
+	if m := p.mainCheckout(); m != "" {
+		paths = append(paths, settingsPath{filepath.Join(m, ".claude", "settings.local.json"), p.projectDir})
+	}
 	if p.claudeDir != "" {
 		paths = append(paths, settingsPath{filepath.Join(p.claudeDir, "settings.json"), p.claudeDir})
 	}
@@ -97,6 +107,28 @@ func (p *Policy) settingsPaths() []settingsPath {
 }
 
 type settingsPath struct{ path, base string }
+
+// mainCheckout is the root of the repo that holds projectDir, when that is
+// another dir than projectDir and not home: the main checkout of a linked
+// worktree, or the parent of a subdirectory session. The path is lowercased on
+// darwin (config.Resolve), which the default APFS volume opens alike.
+func (p *Policy) mainCheckout() string {
+	p.mainOnce.Do(func() {
+		if p.projectDir == "" {
+			return
+		}
+		norm := func(dir string) string {
+			if real, err := filepath.EvalSymlinks(dir); err == nil {
+				dir = real
+			}
+			return config.NormalizeProject(dir)
+		}
+		if root := config.Resolve(p.projectDir).Key; root != norm(p.projectDir) && (p.home == "" || root != norm(p.home)) {
+			p.main = root
+		}
+	})
+	return p.main
+}
 
 // rules returns the parsed rules of every readable settings file in
 // precedence order. Each file costs one stat; it is re-parsed only when its

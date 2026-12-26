@@ -237,3 +237,34 @@ func TestParseSettingsBOM(t *testing.T) {
 		t.Errorf("unexpected warning: %q", warn.String())
 	}
 }
+
+// A session in a linked worktree or a repo subdirectory also applies the main
+// checkout's settings.local.json, never its settings.json.
+func TestMainCheckoutLocalSettings(t *testing.T) {
+	root := t.TempDir()
+	main := filepath.Join(root, "main")
+	writeFile(t, filepath.Join(main, ".git", "HEAD"), "ref: refs/heads/main\n")
+	writeFile(t, localSettings(main), `{"permissions":{"deny":["Bash(git push *)"]}}`)
+	writeFile(t, sharedSettings(main), `{"permissions":{"deny":["Bash(curl *)"]}}`)
+	sub := filepath.Join(main, "sub")
+	wt := filepath.Join(root, "wt")
+	writeFile(t, filepath.Join(sub, "f"), "")
+	entry := filepath.Join(main, ".git", "worktrees", "wt")
+	writeFile(t, filepath.Join(entry, "commondir"), "../..\n")
+	writeFile(t, filepath.Join(entry, "HEAD"), "ref: refs/heads/wt\n")
+	writeFile(t, filepath.Join(entry, "gitdir"), filepath.Join(wt, ".git")+"\n")
+	writeFile(t, filepath.Join(wt, ".git"), "gitdir: "+entry+"\n")
+	for name, dir := range map[string]string{"subdir": sub, "worktree": wt} {
+		p := NewPolicy(dir, filepath.Join(root, "h"))
+		if ok, _ := p.CheckCommand("git push origin x"); !ok {
+			t.Errorf("%s session: main checkout's settings.local.json not applied", name)
+		}
+		if ok, _ := p.CheckCommand("curl x"); ok {
+			t.Errorf("%s session: main checkout's settings.json applied", name)
+		}
+	}
+	// The home directory is not a checkout whose local settings apply elsewhere.
+	if ok, _ := NewPolicy(sub, main).CheckCommand("git push origin x"); ok {
+		t.Error("repo root that is home: settings.local.json applied")
+	}
+}
