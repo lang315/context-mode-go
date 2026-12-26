@@ -106,17 +106,34 @@ func batchTool(ctx context.Context, d *Deps, rawArgs []byte) (*mcp.CallToolResul
 		rawText[c.ID] = span{c.ID, strings.TrimSuffix(c.Content, "\n"), cut}
 	}
 
-	last := blocks[len(blocks)-1]
-	exitLine, notice := "", last.stop
-	if last.stop == "" && last.exitCode != 0 {
-		exitLine = "exit " + strconv.Itoa(last.exitCode)
+	// Non-zero exits, the ones before the last command by position, then the
+	// commands a stop left unrun, so no hits on their output is not read as "ran,
+	// found nothing" (U:tools/batch.ts:261-267).
+	var notices []string
+	for i, b := range blocks {
+		if b.stop != "" || b.exitCode == 0 {
+			continue
+		}
+		l := "exit " + strconv.Itoa(b.exitCode)
+		if i < len(blocks)-1 {
+			l += " (command " + strconv.Itoa(i+1) + ")"
+		}
+		notices = append(notices, l)
+	}
+	switch n := len(commands); n - len(blocks) {
+	case 0:
+	case 1:
+		notices = append(notices, "Not run: command "+strconv.Itoa(n)+".")
+	default:
+		notices = append(notices, "Not run: commands "+strconv.Itoa(len(blocks)+1)+" to "+strconv.Itoa(n)+".")
+	}
+	if stop := blocks[len(blocks)-1].stop; stop != "" {
+		notices = append(notices, stop)
 	}
 	footer := "more: ctx_search({queries:[...], source:" + string(hookio.QuoteString(label)) + "})"
 	fixed := len(footer)
-	for _, l := range []string{exitLine, notice} {
-		if l != "" {
-			fixed += len(l) + 1
-		}
+	for _, l := range notices {
+		fixed += len(l) + 1
 	}
 	share := (outputCap - fixed) / len(queries)
 	sections, seen, err := answerQueries(d, label, queries, share, shown)
@@ -132,13 +149,7 @@ func batchTool(ctx context.Context, d *Deps, rawArgs []byte) (*mcp.CallToolResul
 			unseenBytes += len(rawText[c.ID].text) + 1
 		}
 	}
-	var lines []string
-	for _, l := range []string{exitLine, notice} {
-		if l != "" {
-			lines = append(lines, l)
-		}
-	}
-	lines = append(lines, sections...)
+	lines := append(notices, sections...)
 	switch {
 	case len(unseen) == 0:
 	case unseenBytes <= len(footer)+1:
@@ -151,7 +162,7 @@ func batchTool(ctx context.Context, d *Deps, rawArgs []byte) (*mcp.CallToolResul
 
 // runBatch runs the commands one at a time under one deadline. A command that
 // times out, cannot start or is cancelled stops the batch; its block is the
-// head plus the error line.
+// head plus the error line. One a signal ends stops it too and keeps its output.
 func runBatch(ctx context.Context, ex *executor.Executor, commands []string) ([]batchBlock, int64) {
 	deadline := time.Now().Add(batchDeadline)
 	timeout := "Timed out after " + strconv.FormatInt(batchDeadline.Milliseconds(), 10) + timeoutFix
@@ -185,7 +196,13 @@ func runBatch(ctx context.Context, ex *executor.Executor, commands []string) ([]
 			raw += int64(len(r.Stderr))
 		}
 		b.text, b.exitCode = b.head+out, r.ExitCode
+		if r.Signal != "" {
+			b.stop = signalLine(r.Signal)
+		}
 		blocks = append(blocks, b)
+		if b.stop != "" {
+			break
+		}
 	}
 	return blocks, raw
 }

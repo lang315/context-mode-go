@@ -30,6 +30,9 @@ func TestBatchReplies(t *testing.T) {
 		// v2 merges both blocks into one chunk and shows "$ exit 4" too (golden b-exit); cmgo's blocks are
 		// separate spans and the second shows nothing.
 		{"exit line", []string{"echo a", "exit 4"}, []string{"a"}, "exit 4\n## a\na"},
+		{"earlier exits", []string{"exit 3", "echo a", "exit 4", "exit 5"}, []string{"a"}, "exit 3 (command 1)\nexit 4 (command 3)\nexit 5\n## a\na"},
+		{"signal, one not run", []string{"echo a; kill -9 $$", "echo b"}, []string{"a"},
+			"Not run: command 2.\nKilled by signal SIGKILL: the process started and the signal ended it. Fix: check what sent SIGKILL (the command itself, a memory limit or a timeout tool); the command and PATH are fine.\n## a\na"},
 		{"seen", []string{"echo alpha"}, []string{"alpha", "alpha"}, "## alpha\nalpha\n## alpha\nNo new section."},
 		{"empty output", []string{"true", "echo hi"}, []string{"hi"}, "## hi\nhi"},
 	} {
@@ -46,8 +49,8 @@ func TestBatchStop(t *testing.T) {
 	batchDeadline = 200 * time.Millisecond
 	t.Cleanup(func() { batchDeadline = old })
 	h := newHarness(t, nil)
-	got, isErr := h.call("ctx_batch", batchCall([]string{"sleep 5", "touch m"}, []string{"x"}))
-	if first, _, _ := strings.Cut(got, "\n"); first != "Timed out after 200 ms. Fix: pass background: true." || isErr {
+	got, isErr := h.call("ctx_batch", batchCall([]string{"sleep 5", "touch m", "true"}, []string{"x"}))
+	if !strings.HasPrefix(got, "Not run: commands 2 to 3.\nTimed out after 200 ms. Fix: pass background: true.\n## x\n") || isErr {
 		t.Fatalf("got %q (isError %v)", got, isErr)
 	}
 	if _, err := os.Stat(filepath.Join(h.Project, "m")); err == nil {

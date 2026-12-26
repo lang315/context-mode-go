@@ -46,3 +46,4 @@ are unit-tested against cmgo's engine until PR 6.
 | snippet:lower-case | none | Note only | Go's `strings.ToLower` keeps the byte length for characters like `İ`, where JS `toLowerCase` grows it, so the snippet match window can differ for such text. |
 | batch:cut-notice | none | Note only | v2 prints the `ctx_batch` cut notice as `<cause> Indexed <n> of <total> B.` cmgo prints the cause only, because it has no ingest budget to report. |
 | execute:hold-note-after-failure | none | Note only | v2 adds `BACKGROUND_HOLD_NOTE` also after a non-zero exit; cmgo does not (`internal/executor/run.go`, the `shortcut:` comment: Go reports a held pipe, `ErrWaitDelay`, only for a zero exit). |
+| execute:signal-output | none | Note only | After a signal death v2 replies with the `Killed by signal` line only; cmgo adds the output printed before it. |

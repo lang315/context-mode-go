@@ -31,7 +31,7 @@ const (
 var executeSpec = toolSpec{
 	Name: "ctx_execute",
 	Desc: "Example: `ctx_execute({language:\"shell\",code:\"git log --oneline -5\"})`. Required: language, code.\n" +
-		"Write code that prints only the answer, not the raw data. Runs code in a sandboxed subprocess in the project directory (javascript, typescript, python, shell, ruby, go, rust, php, perl, r, elixir or csharp); only what the code prints comes back. For a large file, set `file` to its local path: the code gets it in the CTX_FILE environment variable. Set `intent` when output may be large: the matching sections come back and the full output is indexed for ctx_search. `timeoutMs` defaults to and caps at 600000; then the whole process tree is killed.",
+		"Write code that prints only the answer, not the raw data. Runs code on the host as the user, in the project directory (javascript, typescript, python, shell, ruby, go, rust, php, perl, r, elixir or csharp); only what the code prints comes back. For a large file, set `file` to its local path: the code gets it in the CTX_FILE environment variable. Set `intent` when output may be large: the matching sections come back and the full output is indexed for ctx_search. `timeoutMs` defaults to and caps at 600000; then the whole process tree is killed.",
 	Fields: []field{
 		{Name: "language", Kind: kindString, Required: true, Enum: languageNames()},
 		{Name: "code", Kind: kindString, Required: true, MinLen: 1},
@@ -57,7 +57,7 @@ var execAnnotations = &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint:
 func registerExecute(s *mcp.Server, d *Deps) {
 	s.AddTool(&mcp.Tool{
 		Name:        executeSpec.Name,
-		Title:       "Run code in a sandbox (executes the supplied code)",
+		Title:       "Run code (executes the supplied code)",
 		Description: executeSpec.Desc,
 		Annotations: execAnnotations,
 		InputSchema: executeSpec.inputSchema(),
@@ -85,6 +85,8 @@ func executeTool(ctx context.Context, d *Deps, rawArgs []byte, cr callRoots, raw
 	timeoutMS := int64(execTimeoutMS)
 	if ms, ok := a["timeoutMs"].(int64); ok {
 		timeoutMS = ms
+	} else if background { // no bound unless the caller sets one
+		timeoutMS = 0
 	}
 
 	// Deny checks run before anything (PR 1, H10): the path, then the code.
@@ -165,6 +167,10 @@ func finishExecute(d *Deps, lang executor.Language, code, intent string, summary
 		combined += "\n" + holdNote + "\n"
 	}
 	head := headLine(r.ExitCode, len(combined))
+	if r.Signal != "" {
+		isError = true
+		head = signalLine(r.Signal)
+	}
 	echo := ""
 	if summary {
 		echo = "```" + string(lang) + "\n" + code + "\n```\n"
@@ -206,6 +212,12 @@ func finishExecute(d *Deps, lang executor.Language, code, intent string, summary
 // headLine is "exit <code> · <n> B".
 func headLine(exitCode, n int) string {
 	return "exit " + strconv.Itoa(exitCode) + " · " + strconv.Itoa(n) + " B"
+}
+
+// signalLine is v2's KILLED_BY_SIGNAL line (U:contracts/errors.ts:26).
+func signalLine(sig string) string {
+	return "Killed by signal " + sig + ": the process started and the signal ended it. Fix: check what sent " + sig +
+		" (the command itself, a memory limit or a timeout tool); the command and PATH are fine."
 }
 
 // execLabel is "ctx_execute:" + the code's first line, cut to 80 code points.

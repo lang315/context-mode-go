@@ -12,12 +12,42 @@ import (
 // systemPrefixes mark prompts Claude Code generated (userpromptsubmit.mjs:40-43).
 var systemPrefixes = []string{"<task-notification>", "<system-reminder>", "<context_guidance>", "<tool-result>"}
 
+// hostTags are the envelopes a host sends through the prompt hook as a message
+// of its own: upstream's Claude Code list (U:contracts/constants.ts:298), plus
+// teammate-message and the hc terminal manager's tag (v2.2.25 spec E1).
+var hostTags = []string{"task-notification", "agent-message", "cross-session-message", "system-reminder", "system-note", "relay", "wake", "teammate-message", "hc"}
+
+// hostEnvelope tells whether msg is whole envelopes and nothing else. Text
+// before, between or after them, or a tag never closed, makes it a prompt.
+func hostEnvelope(msg string) bool {
+	for msg != "" {
+		rest, ok := cutEnvelope(msg)
+		if !ok {
+			return false
+		}
+		msg = hookio.JSTrim(rest)
+	}
+	return true
+}
+
+// cutEnvelope is msg after the envelope it starts with.
+func cutEnvelope(msg string) (rest string, ok bool) {
+	for _, tag := range hostTags {
+		body, ok := strings.CutPrefix(msg, "<"+tag)
+		if ok && body != "" && strings.ContainsRune("> \t\r\n", rune(body[0])) {
+			_, rest, ok = strings.Cut(body, "</"+tag+">")
+			return rest, ok
+		}
+	}
+	return "", false
+}
+
 // UserPrompt ports userpromptsubmit.mjs:36-71: nil for a blank or system
-// prompt, else user_prompt with the raw prompt, then extractUserEvents
+// prompt or a host envelope, else user_prompt with the raw prompt, then extractUserEvents
 // (X:2758-2774) on the trimmed prompt, without extractData.
 func UserPrompt(prompt string) []store.Event {
 	msg := hookio.JSTrim(prompt)
-	if msg == "" {
+	if msg == "" || hostEnvelope(msg) {
 		return nil
 	}
 	for _, p := range systemPrefixes {

@@ -4,7 +4,9 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -39,6 +41,7 @@ func TestExecuteReplies(t *testing.T) {
 		{"timeout", args("language", "shell", "code", "sleep 5", "timeoutMs", 200), "Timed out after 200 ms. Fix: pass background: true.", true},
 		{"held", args("language", "shell", "code", "(sleep 5 &); echo hi"),
 			"hi\n\nnote: the command ended while a background process still held its output; that process was stopped, so output it would write later does not exist.\n", false},
+		{"signal", args("language", "shell", "code", "echo partial; kill -9 $$"), "Killed by signal SIGKILL: the process started and the signal ended it. Fix: check what sent SIGKILL (the command itself, a memory limit or a timeout tool); the command and PATH are fine.\npartial\n", true},
 		{"strict", `{"language":"shell","code":"x","cwd":"/"}`,
 			`ctx_execute: Unknown field "cwd". Fix: use "queries". Correct call: ctx_execute({language:"shell",code:"git log --oneline -5"})`, true},
 	} {
@@ -59,6 +62,22 @@ func TestExecuteBackground(t *testing.T) {
 	}
 	if d := time.Since(start); d > 2*time.Second {
 		t.Fatalf("took %v", d)
+	}
+}
+
+// A background run ends, children included, at the timeoutMs the caller gave.
+func TestExecuteBackgroundTimeout(t *testing.T) {
+	h := newHarness(t, nil)
+	got, _ := h.call("ctx_execute", args("language", "shell", "code", "sleep 30 & sleep 30", "background", true, "timeoutMs", 300))
+	t.Cleanup(h.Deps.Exec.Shutdown)
+	pid, err := strconv.Atoi(strings.TrimPrefix(got, "started in background, pid "))
+	if err != nil {
+		t.Fatalf("got %q", got)
+	}
+	for deadline := time.Now().Add(5 * time.Second); syscall.Kill(-pid, 0) != syscall.ESRCH; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("group %d still running 5 s after a 300 ms timeoutMs", pid)
+		}
 	}
 }
 

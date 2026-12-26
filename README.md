@@ -1,6 +1,6 @@
 # cmgo
 
-A Go rewrite of the [context-mode](https://github.com/lang315/context-mode) Claude Code plugin. It keeps large tool output out of the model's context window: code runs in a sandbox, big output is indexed into SQLite FTS5, and the model gets a short answer or search results instead of raw bytes.
+A Go rewrite of the [context-mode](https://github.com/lang315/context-mode) Claude Code plugin. It keeps large tool output out of the model's context window: code runs in a subprocess, big output is indexed into SQLite FTS5, and the model gets a short answer or search results instead of raw bytes.
 
 cmgo is a personal tool: one user, Claude Code only, macOS (Linux code paths exist but are untested). Tool names, parameters, thresholds and output text match the TypeScript plugin (commit `a5e6dd31`), so existing routing rules and model habits keep working. The tool prefix changes from `mcp__plugin_context-mode_context-mode__` to `mcp__cmgo__`.
 
@@ -94,7 +94,7 @@ Each installed `SKILL.md` ends with a `cmgo-skill` line that holds the sha256 of
 
 | Tool | Purpose |
 |---|---|
-| `ctx_execute` | Run code (shell, JS, TS, Python, Go, Rust, Ruby, Perl, …) in a sandbox, optionally on one file (`file`, read as `$CTX_FILE`); only what it prints comes back |
+| `ctx_execute` | Run code (shell, JS, TS, Python, Go, Rust, Ruby, Perl, …) on the host as the user, optionally on one file (`file`, read as `$CTX_FILE`); only what it prints comes back |
 | `ctx_batch` | Run several shell commands, index their output, answer search queries in one call |
 | `ctx_index` | Fetch a URL (SSRF-guarded), convert HTML to Markdown, index it |
 | `ctx_search` | BM25 + trigram search over indexed content; `sort: "timeline"` adds session memory and auto-memory |
