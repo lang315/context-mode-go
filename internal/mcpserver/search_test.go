@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lang315/context-mode-go/internal/config"
+	"github.com/lang315/context-mode-go/internal/security"
 	"github.com/lang315/context-mode-go/internal/store"
 )
 
@@ -633,5 +635,57 @@ func TestSearchLeavesOutDeniedSources(t *testing.T) {
 	}
 	if out, _ := h.call("ctx_search", `{"queries":["zebrafish"],"source":"nope"}`); strings.Contains(out, `"secret`) || !strings.Contains(out, "open.txt") {
 		t.Errorf("stored sources list: %q", out)
+	}
+}
+
+// ctx_search hides a stored file exactly when reading it now is denied: a rule
+// relative to a root does not match the dirs above it.
+func TestSearchDenyFollowsReadRoots(t *testing.T) {
+	old := t.TempDir() // a root the session no longer has
+	os.MkdirAll(filepath.Join(old, "conf"), 0o755)
+	os.WriteFile(filepath.Join(old, "conf", ".env"), []byte("zebrafish secret"), 0o644)
+	h := newHarness(t, nil)
+	above := filepath.Base(filepath.Dir(h.Project)) // a dir above the project
+	os.WriteFile(filepath.Join(h.Project, "open.txt"), []byte("a zebrafish swims"), 0o644)
+	h.call("ctx_index", args("path", "open.txt"))
+	d, _ := newHarnessWith(t, nil, old)
+	d.call("ctx_index", args("path", filepath.Join(old, "conf", ".env")))
+	h.writeSettings("Read(" + above + "/**)")
+	if out, _ := h.call("ctx_search", `{"queries":["zebrafish"]}`); !strings.Contains(out, "swims") {
+		t.Errorf("a rule naming a dir above the project hid its file: %q", out)
+	}
+	d.writeSettings("Read(.env)")
+	if out, _ := d.call("ctx_search", `{"queries":["zebrafish"]}`); strings.Contains(out, "secret") {
+		t.Errorf("a file outside every root is not covered by its name: %q", out)
+	}
+}
+
+// Labels are relative to the project as spelled.
+func TestSearchDenyThroughLinkedProject(t *testing.T) {
+	h := newHarness(t, nil)
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	real := filepath.Join(base, "deep", "er", "project")
+	os.MkdirAll(real, 0o755)
+	os.MkdirAll(filepath.Join(base, "other"), 0o755)
+	os.WriteFile(filepath.Join(base, "other", "key.txt"), []byte("zebrafish secret"), 0o644)
+	link := filepath.Join(base, "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	h.Project, h.Deps.Cfg.ProjectDir, h.Deps.Cfg.WorktreeDir = link, link, link
+	h.Deps.Cfg.Worktree = config.NormalizeProject(real)
+	h.Deps.Policy = security.NewPolicy(link, h.Deps.Cfg.Home)
+	os.MkdirAll(h.Deps.Cfg.ClaudeDir, 0o755)
+	allow := `{"permissions":{"allow":["Read(/` + base + `/other/**)"]}}`
+	os.WriteFile(filepath.Join(h.Deps.Cfg.ClaudeDir, "settings.json"), []byte(allow), 0o644)
+	if out, isErr := h.call("ctx_index", args("path", filepath.Join(base, "other", "key.txt"))); isErr || !strings.Contains(out, "Label: ../other/key.txt") {
+		t.Fatal(out)
+	}
+	h.writeSettings("Read(/" + base + "/other/**)")
+	if out, _ := h.call("ctx_search", `{"queries":["zebrafish"]}`); strings.Contains(out, "secret") {
+		t.Errorf("denied source shown: %q", out)
 	}
 }

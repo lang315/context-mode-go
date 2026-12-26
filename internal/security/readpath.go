@@ -31,50 +31,106 @@ func (p *Policy) CheckReadPath(path string, roots []string) (root string, err er
 			return "", ErrOutside
 		}
 	}
-	if glob, ok := p.matchReadDeny(cands, rules, roots); ok {
+	if glob, ok := p.matchReadDeny(cands, rules, p.spellings(roots), false); ok {
 		return "", errors.New("File access blocked by security policy: path matches Read deny pattern " + glob)
 	}
 	return root, nil
 }
 
-// ReadDenied is the Read() deny check alone, for the files a folder walk or a
-// stored source names: the first matching glob. roots are the dirs the call
-// may read.
+// ReadDenied is the Read() deny check alone, for the files a folder walk
+// meets: the first matching glob. roots are the dirs the call may read.
 func (p *Policy) ReadDenied(path string, roots ...string) (glob string, denied bool) {
-	return p.matchReadDeny(pathCandidates(path, p.projectDir), p.rules(), roots)
+	return p.matchReadDeny(pathCandidates(path, p.projectDir), p.rules(), p.spellings(roots), false)
 }
 
-// HasReadDeny reports whether any settings file has a Read() deny rule.
-func (p *Policy) HasReadDeny() bool {
-	return slices.ContainsFunc(p.rules(), func(r *fileRules) bool { return len(r.readDeny) > 0 })
+// StoredReadDeny is ReadDenied for many stored files at once, each with the
+// worktree it was stored from as one more root: rules and roots are read once
+// and each directory is resolved once. A file outside every root is matched
+// from its own directory. path is absolute. It returns nil when no settings
+// file has a Read() deny rule.
+func (p *Policy) StoredReadDeny(roots []string) func(path, worktree string) (glob string, denied bool) {
+	rules := p.rules()
+	if !slices.ContainsFunc(rules, func(r *fileRules) bool { return len(r.readDeny) > 0 }) {
+		return nil
+	}
+	base := p.spellings(roots)
+	realProject, projectErr := filepath.EvalSymlinks(p.projectDir)
+	spells, dirs := map[string][]string{}, map[string]string{}
+	return func(path, worktree string) (string, bool) {
+		spelled, ok := spells[worktree]
+		if !ok {
+			spelled = append(p.spellings([]string{worktree}), base...)
+			spells[worktree] = spelled
+		}
+		path = filepath.Clean(path)
+		cands := []string{path}
+		dir, ok := dirs[filepath.Dir(path)]
+		if !ok {
+			dir, _ = filepath.EvalSymlinks(filepath.Dir(path)) // "" when it is gone
+			dirs[filepath.Dir(path)] = dir
+		}
+		if dir != "" {
+			real := filepath.Join(dir, filepath.Base(path))
+			if fi, err := os.Lstat(real); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+				if target, err := filepath.EvalSymlinks(real); err == nil {
+					real = target
+				}
+			}
+			cands = append(cands, real)
+			// Rules are anchored at the project as spelled (see pathCandidates).
+			if projectErr == nil && realProject != p.projectDir && within(realProject, real, false) {
+				if rel, err := filepath.Rel(realProject, real); err == nil {
+					cands = append(cands, filepath.Join(p.projectDir, rel))
+				}
+			}
+		}
+		return p.matchReadDeny(cands, rules, spelled, true)
+	}
+}
+
+// spellings is the project and roots, each as given and as its realpath.
+func (p *Policy) spellings(roots []string) []string {
+	var out []string
+	for _, root := range append([]string{p.projectDir}, roots...) {
+		if root == "" {
+			continue
+		}
+		out = append(out, root)
+		if real, err := filepath.EvalSymlinks(root); err == nil && real != root {
+			out = append(out, real)
+		}
+	}
+	return out
 }
 
 // matchReadDeny is matchFileRules on the deny rules. A bare glob is anchored
-// at the project, so a candidate under another root is also given to it as the
-// same path under the project.
-func (p *Policy) matchReadDeny(cands []string, rules []*fileRules, roots []string) (string, bool) {
+// at the project, so a candidate is also given to it as its path from the
+// innermost root that holds it, put under the project. With byDir, a candidate
+// no root holds is matched from its own directory.
+func (p *Policy) matchReadDeny(cands []string, rules []*fileRules, roots []string, byDir bool) (string, bool) {
 	var moved []string
-	for _, root := range roots {
-		if root == "" || p.projectDir == "" {
+	for _, c := range cands {
+		if p.projectDir == "" || !filepath.IsAbs(c) {
 			continue
 		}
-		spellings := []string{root}
-		if real, err := filepath.EvalSymlinks(root); err == nil && real != root {
-			spellings = append(spellings, real)
-		}
-		for _, r := range spellings {
-			for _, c := range cands {
-				if !filepath.IsAbs(c) || !within(r, c, caseInsensitive) {
-					continue
-				}
-				a, b := r, c
-				if caseInsensitive {
-					a, b = strings.ToLower(a), strings.ToLower(b)
-				}
-				if rel, err := filepath.Rel(a, b); err == nil && rel != "." {
-					moved = append(moved, filepath.Join(p.projectDir, rel))
-				}
+		root := ""
+		for _, r := range roots {
+			if len(r) > len(root) && within(r, c, caseInsensitive) {
+				root = r
 			}
+		}
+		if root == "" && byDir {
+			root = filepath.Dir(c)
+		}
+		if root == "" {
+			continue
+		}
+		a, b := root, c
+		if caseInsensitive {
+			a, b = strings.ToLower(a), strings.ToLower(b)
+		}
+		if rel, err := filepath.Rel(a, b); err == nil && rel != "." {
+			moved = append(moved, filepath.Join(p.projectDir, rel))
 		}
 	}
 	for _, r := range rules {

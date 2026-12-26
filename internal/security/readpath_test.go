@@ -387,3 +387,24 @@ func TestReadDenied(t *testing.T) {
 		t.Errorf("plain file: %q %v", glob, denied)
 	}
 }
+
+// A bare deny rule is matched from the innermost root that holds the file, so a
+// root that contains the project does not hide the project's own files.
+func TestBareDenyNestedRoots(t *testing.T) {
+	p, project, _, _ := newTestPolicy(t)
+	main := project
+	wt := filepath.Join(main, ".claude", "worktrees", "x")
+	writeFile(t, filepath.Join(wt, "a.txt"), "")
+	writeFile(t, filepath.Join(wt, ".env"), "")
+	writeFile(t, sharedSettings(wt), `{"permissions":{"deny":["Read(.claude/**)","Read(.env)"]}}`)
+	p = NewPolicy(wt, p.home)
+	roots := []string{wt, main}
+	if _, err := p.CheckReadPath("a.txt", roots); err != nil {
+		t.Errorf("the session's own file: %v", err)
+	}
+	for _, path := range []string{".env", filepath.Join(main, ".env")} {
+		if _, err := p.CheckReadPath(path, roots); err == nil {
+			t.Errorf("%s allowed", path)
+		}
+	}
+}

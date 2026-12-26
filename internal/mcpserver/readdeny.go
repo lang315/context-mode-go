@@ -13,7 +13,8 @@ var generatedLabels = []string{"ctx_execute:", "ctx_batch:", "bash:", "http://",
 // stored under a custom label cannot be traced. With no Read deny rule it does
 // no work.
 func (d *Deps) deniedSources(project string) (map[int64]string, error) {
-	if !d.Policy.HasReadDeny() {
+	match := d.Policy.StoredReadDeny(d.localRoots())
+	if match == nil {
 		return nil, nil
 	}
 	origins, err := d.Store.SourceOrigins(project)
@@ -30,15 +31,15 @@ next:
 		}
 		path := filepath.FromSlash(o.Label)
 		if !filepath.IsAbs(path) {
+			// Labels are relative to the worktree as spelled, which is known
+			// only for this session's ('' is a row of an older binary).
 			base := o.Worktree
-			if base == "" { // a row of an older binary
+			if base == "" || base == d.Cfg.Worktree {
 				base = d.rootDir()
 			}
 			path = filepath.Join(base, path)
 		}
-		// Every stored file was once inside a root, which may be gone now, so
-		// an un-anchored rule covers it wherever it is.
-		if glob, ok := d.Policy.ReadDenied(path, string(filepath.Separator)); ok {
+		if glob, ok := match(path, o.Worktree); ok {
 			denied[o.ID] = glob
 		}
 	}
