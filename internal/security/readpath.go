@@ -31,16 +31,148 @@ func (p *Policy) CheckReadPath(path string, roots []string) (root string, err er
 			return "", ErrOutside
 		}
 	}
-	if glob, ok := matchFileRules(cands, rules, func(r *fileRules) []fileRule { return r.readDeny }); ok {
+	if glob, ok := p.matchReadDeny(cands, rules, p.spellings(roots), false); ok {
 		return "", errors.New("File access blocked by security policy: path matches Read deny pattern " + glob)
 	}
 	return root, nil
 }
 
 // ReadDenied is the Read() deny check alone, for the files a folder walk
-// meets: the first matching glob.
-func (p *Policy) ReadDenied(path string) (glob string, denied bool) {
-	return matchFileRules(pathCandidates(path, p.projectDir), p.rules(), func(r *fileRules) []fileRule { return r.readDeny })
+// meets: the first matching glob. roots are the dirs the call may read.
+func (p *Policy) ReadDenied(path string, roots ...string) (glob string, denied bool) {
+	return p.matchReadDeny(pathCandidates(path, p.projectDir), p.rules(), p.spellings(roots), false)
+}
+
+// StoredReadDeny is ReadDenied for many stored files at once, each with the
+// worktree it was stored from as one more root: rules and roots are read once
+// and each path is resolved with one lstat, its parents from a cache. A file outside every root is matched
+// from its own directory. path is absolute. It returns nil when no settings
+// file has a Read() deny rule.
+func (p *Policy) StoredReadDeny(roots []string) func(path, worktree string) (glob string, denied bool) {
+	rules := p.rules()
+	if !slices.ContainsFunc(rules, func(r *fileRules) bool { return len(r.readDeny) > 0 }) {
+		return nil
+	}
+	base := p.spellings(roots)
+	realProject, projectErr := filepath.EvalSymlinks(p.projectDir)
+	spells, cache := map[string][]string{}, map[string]string{}
+	return func(path, worktree string) (string, bool) {
+		spelled, ok := spells[worktree]
+		if !ok {
+			spelled = append(p.spellings([]string{worktree}), base...)
+			spells[worktree] = spelled
+		}
+		path = filepath.Clean(path)
+		var cands []string
+		real := resolvePath(path, cache)
+		if real == "" { // the file is gone: its name under the resolved parent
+			if dir := resolvePath(filepath.Dir(path), cache); dir != "" {
+				real = filepath.Join(dir, filepath.Base(path))
+			}
+		}
+		if real != "" {
+			cands = append(cands, real)
+			// Rules are anchored at the project as spelled (see pathCandidates).
+			if projectErr == nil && realProject != p.projectDir && within(realProject, real, false) {
+				if rel, err := filepath.Rel(realProject, real); err == nil {
+					cands = append(cands, filepath.Join(p.projectDir, rel))
+				}
+			}
+		}
+		if !slices.Contains(cands, path) {
+			cands = append(cands, path)
+		}
+		return p.matchReadDeny(cands, rules, spelled, true)
+	}
+}
+
+// resolvePath is path's realpath, "" when it does not resolve. Each new path
+// costs one lstat: its parents come from the cache.
+func resolvePath(path string, cache map[string]string) string {
+	if real, ok := cache[path]; ok {
+		return real
+	}
+	real := path
+	if parent := filepath.Dir(path); parent != path {
+		if real = resolvePath(parent, cache); real != "" {
+			real = filepath.Join(real, filepath.Base(path))
+			switch fi, err := os.Lstat(real); {
+			case err != nil:
+				real = ""
+			case fi.Mode()&os.ModeSymlink != 0:
+				real, _ = filepath.EvalSymlinks(real) // "" when it dangles
+			}
+		}
+	}
+	cache[path] = real
+	return real
+}
+
+// spellings is the project and roots, each as given and as its realpath, in
+// the form matchReadDeny compares: folded on darwin, no trailing "/".
+func (p *Policy) spellings(roots []string) []string {
+	var out []string
+	add := func(root string) {
+		if caseInsensitive {
+			root = strings.ToLower(root)
+		}
+		out = append(out, strings.TrimSuffix(filepath.Clean(root), "/"))
+	}
+	for _, root := range append([]string{p.projectDir}, roots...) {
+		if root == "" {
+			continue
+		}
+		add(root)
+		if real, err := filepath.EvalSymlinks(root); err == nil && real != root {
+			add(real)
+		}
+	}
+	return out
+}
+
+// matchReadDeny is matchFileRules on the deny rules. A bare glob is anchored
+// at the project, so a candidate is also given to it as its path from the
+// innermost root that holds it, put under the project. With byDir, a candidate
+// no root holds is matched from its own directory.
+func (p *Policy) matchReadDeny(cands []string, rules []*fileRules, roots []string, byDir bool) (string, bool) {
+	var moved []string
+	project := strings.TrimSuffix(p.projectDir, "/")
+	for _, c := range cands {
+		if p.projectDir == "" || !filepath.IsAbs(c) {
+			continue
+		}
+		lc := filepath.Clean(c)
+		if caseInsensitive {
+			lc = strings.ToLower(lc)
+		}
+		n := -1 // length of the innermost root's prefix, its "/" left out
+		for _, r := range roots {
+			if len(r) > n && len(lc) > len(r) && lc[len(r)] == '/' && lc[:len(r)] == r {
+				n = len(r)
+			}
+		}
+		switch {
+		case slices.ContainsFunc(roots, func(r string) bool { return r == lc }):
+			continue // c is a root itself
+		case n < 0 && byDir:
+			n = strings.LastIndexByte(lc, '/')
+		case n < 0:
+			continue
+		}
+		// Most files are under the project, where this repeats a candidate.
+		if m := project + lc[n:]; m != lc && !slices.Contains(moved, m) {
+			moved = append(moved, m)
+		}
+	}
+	for _, r := range rules {
+		for _, fr := range r.readDeny {
+			match := func(c string) bool { return fr.re.MatchString(c) || fr.dir != nil && fr.dir.MatchString(c) }
+			if slices.ContainsFunc(cands, match) || fr.bare && slices.ContainsFunc(moved, match) {
+				return fr.glob, true
+			}
+		}
+	}
+	return "", false
 }
 
 // resolveIn mirrors node's path.resolve(root, p) for an absolute root.

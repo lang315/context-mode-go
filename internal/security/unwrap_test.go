@@ -143,3 +143,38 @@ func TestUnwrapCanStrengthen(t *testing.T) {
 		t.Errorf("EvaluateCommand = %q, %q; want deny, Bash(rm -rf *)", got, pat)
 	}
 }
+
+// exec, eval, ksh -c and $'...' words put a command behind them.
+func TestUnwrapExecEvalAnsiC(t *testing.T) {
+	p, _, home, _ := newTestPolicy(t)
+	writeFile(t, homeSettings(home), `{"permissions":{"deny":["Bash(rm *)"]}}`)
+	for _, c := range []string{
+		`exec rm -rf x`,
+		`exec -a name rm -rf x`,
+		`eval "rm -rf x"`,
+		`eval rm -rf x`,
+		`eval 'cd y && rm -rf x'`,
+		`ksh -c 'rm -rf x'`,
+		`$'rm' -rf x`,
+		`$'\x72m' -rf x`,
+		`$'\162\155' -rf x`,
+		`sudo $'rm' -rf x`,
+		`bash -c $'rm -rf x'`,
+	} {
+		if ok, _ := p.CheckCommand(c); !ok {
+			t.Errorf("missed: %q", c)
+		}
+	}
+	for _, c := range []string{
+		`echo exec rm -rf x`,
+		`eval "echo rm x"`,
+		`echo $'rm' -rf x`,
+		`echo "$'rm' x"`,
+		`exec ls`,
+		`ksh script.sh rm x`,
+	} {
+		if ok, _ := p.CheckCommand(c); ok {
+			t.Errorf("over-blocked: %q", c)
+		}
+	}
+}

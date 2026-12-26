@@ -2,6 +2,8 @@ package mcpserver
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -213,7 +215,12 @@ func runBatch(ctx context.Context, ex *executor.Executor, commands []string) ([]
 // already shown is not repeated.
 func answerQueries(d *Deps, label string, queries []string, share int, own map[int64]span) ([]string, map[int64]bool, error) {
 	k := d.key()
-	wide := store.SearchOpts{Project: k.Project, Worktree: k.Worktree, Session: k.Session, Scope: "session", Limit: batchSearchLimit}
+	denied, err := d.deniedSources(k.Project)
+	if err != nil {
+		return nil, nil, err
+	}
+	wide := store.SearchOpts{Project: k.Project, Worktree: k.Worktree, Session: k.Session, Scope: "session", Limit: batchSearchLimit,
+		Exclude: slices.Collect(maps.Keys(denied))}
 	if k.Session == "" {
 		wide.Scope = "worktree"
 	}

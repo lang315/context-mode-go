@@ -20,7 +20,7 @@ func (p *Policy) AskCode(language, code string) string {
 	if language == "shell" {
 		return askMatch(p.rules(), code)
 	}
-	cmds := extractShellCommands(code, language)
+	cmds := embeddedCommands(code, language)
 	if len(cmds) == 0 {
 		return ""
 	}

@@ -11,10 +11,11 @@ import (
 // SearchOpts scopes a search. Project is always applied.
 type SearchOpts struct {
 	Project, Worktree, Session string
-	Scope                      string // "session" | "worktree" | "project"; "" = "project"
-	Source                     string // "" = all
-	SourceExact                bool   // true: label = ?, false: label LIKE %x% ESCAPE '\'
-	SourceID                   int64  // non-zero: that source only, set for a handle (spec 7a §2)
+	Scope                      string  // "session" | "worktree" | "project"; "" = "project"
+	Source                     string  // "" = all
+	SourceExact                bool    // true: label = ?, false: label LIKE %x% ESCAPE '\'
+	SourceID                   int64   // non-zero: that source only, set for a handle (spec 7a §2)
+	Exclude                    []int64 // source ids left out
 	Limit                      int
 	Offset                     int // skip this many hits of the tier-sorted pool
 }
@@ -78,7 +79,8 @@ func scopeSQL(o SearchOpts) (string, []any) {
 		where += " AND sources.id = ?"
 		args = append(args, o.SourceID)
 	}
-	return where, args
+	not, nargs := notIn("sources.id", o.Exclude)
+	return where + not, append(args, nargs...)
 }
 
 // RankChunks scores the chunks of one source against query with the porter

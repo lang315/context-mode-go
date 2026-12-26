@@ -237,3 +237,120 @@ func TestParseSettingsBOM(t *testing.T) {
 		t.Errorf("unexpected warning: %q", warn.String())
 	}
 }
+
+// A session in a linked worktree or a repo subdirectory also applies the main
+// checkout's settings.local.json, never its settings.json.
+func TestMainCheckoutLocalSettings(t *testing.T) {
+	root := t.TempDir()
+	main := filepath.Join(root, "main")
+	writeFile(t, filepath.Join(main, ".git", "HEAD"), "ref: refs/heads/main\n")
+	writeFile(t, localSettings(main), `{"permissions":{"deny":["Bash(git push *)"]}}`)
+	writeFile(t, sharedSettings(main), `{"permissions":{"deny":["Bash(curl *)"]}}`)
+	sub := filepath.Join(main, "sub")
+	wt := filepath.Join(root, "wt")
+	writeFile(t, filepath.Join(sub, "f"), "")
+	entry := filepath.Join(main, ".git", "worktrees", "wt")
+	writeFile(t, filepath.Join(entry, "commondir"), "../..\n")
+	writeFile(t, filepath.Join(entry, "HEAD"), "ref: refs/heads/wt\n")
+	writeFile(t, filepath.Join(entry, "gitdir"), filepath.Join(wt, ".git")+"\n")
+	writeFile(t, filepath.Join(wt, ".git"), "gitdir: "+entry+"\n")
+	for name, dir := range map[string]string{"subdir": sub, "worktree": wt} {
+		p := NewPolicy(dir, filepath.Join(root, "h"))
+		if ok, _ := p.CheckCommand("git push origin x"); !ok {
+			t.Errorf("%s session: main checkout's settings.local.json not applied", name)
+		}
+		if ok, _ := p.CheckCommand("curl x"); ok {
+			t.Errorf("%s session: main checkout's settings.json applied", name)
+		}
+	}
+	// The home directory is not a checkout whose local settings apply elsewhere.
+	if ok, _ := NewPolicy(sub, main).CheckCommand("git push origin x"); ok {
+		t.Error("repo root that is home: settings.local.json applied")
+	}
+}
+
+// A bare tool name matches every call. A bare allow rule is still not read: it
+// would open every path.
+func TestBareToolRules(t *testing.T) {
+	p, project, home, _ := newTestPolicy(t)
+	writeFile(t, homeSettings(home), `{"permissions":{"deny":["Bash","Read"]}}`)
+	if ok, pat := p.CheckCommand("echo hi"); !ok || pat != "Bash" {
+		t.Errorf(`bare "Bash" deny: %v %q`, ok, pat)
+	}
+	if ok, _ := p.CheckCode("python", `print("hi")`); ok {
+		t.Error(`bare "Bash" deny blocked code with no command`)
+	}
+	if ok, _ := p.CheckCode("python", `os.system("ls")`); !ok {
+		t.Error(`bare "Bash" deny allowed an embedded command`)
+	}
+	if _, ok := p.ReadDenied(project + "/a.txt"); !ok {
+		t.Error(`bare "Read" deny: a.txt allowed`)
+	}
+
+	writeFile(t, homeSettings(home), `{"permissions":{"ask":["Bash"],"allow":["Read"]}}`)
+	if pat := p.AskCommand("echo hi"); pat != "Bash" {
+		t.Errorf(`bare "Bash" ask: %q`, pat)
+	}
+	if _, err := p.CheckReadPath("/etc/hosts", []string{project}); err != ErrOutside {
+		t.Errorf(`bare "Read" allow: %v, want ErrOutside`, err)
+	}
+}
+
+// A deny written through a symlinked directory also applies at the real path.
+func TestReadDenyThroughLinkedDir(t *testing.T) {
+	p, _, home, _ := newTestPolicy(t)
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, "real", "key"), "")
+	writeFile(t, filepath.Join(dir, "real2", "key"), "")
+	if err := os.Symlink(filepath.Join(dir, "real"), filepath.Join(dir, "ln")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, homeSettings(home), `{"permissions":{"deny":["Read(/`+filepath.Join(dir, "ln")+`/**)"]}}`)
+	for _, path := range []string{"ln/key", "real/key"} {
+		if _, ok := p.ReadDenied(filepath.Join(dir, path)); !ok {
+			t.Errorf("%s allowed", path)
+		}
+	}
+	if _, ok := p.ReadDenied(filepath.Join(dir, "real2", "key")); ok {
+		t.Error("a sibling folder's file denied")
+	}
+}
+
+// The directory a linked rule names may be made after the settings are read.
+func TestReadDenyThroughLinkedDirMadeLater(t *testing.T) {
+	p, _, home, _ := newTestPolicy(t)
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, "real", "f"), "")
+	if err := os.Symlink(filepath.Join(dir, "real"), filepath.Join(dir, "ln")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, homeSettings(home), `{"permissions":{"deny":["Read(/`+filepath.Join(dir, "ln")+`/later/**)"]}}`)
+	p.ReadDenied(filepath.Join(dir, "real", "f")) // loads the rules
+	writeFile(t, filepath.Join(dir, "real", "later", "key"), "")
+	if _, ok := p.ReadDenied(filepath.Join(dir, "real", "later", "key")); !ok {
+		t.Error("real path allowed")
+	}
+	if _, ok := p.ReadDenied(filepath.Join(dir, "real", "f")); ok {
+		t.Error("a file beside the named dir denied")
+	}
+}
+
+// A submodule keeps its local settings at its own root, not beside its gitdir.
+func TestSubmoduleLocalSettings(t *testing.T) {
+	root := t.TempDir()
+	gitdir := filepath.Join(root, "super", ".git", "modules", "sub")
+	sub := filepath.Join(root, "super", "sub")
+	writeFile(t, filepath.Join(gitdir, "HEAD"), "ref: refs/heads/main\n")
+	writeFile(t, filepath.Join(sub, ".git"), "gitdir: "+gitdir+"\n")
+	writeFile(t, localSettings(sub), `{"permissions":{"deny":["Bash(rm *)"]}}`)
+	writeFile(t, filepath.Join(sub, "dir", "f"), "")
+	if ok, _ := NewPolicy(filepath.Join(sub, "dir"), filepath.Join(root, "h")).CheckCommand("rm x"); !ok {
+		t.Error("the submodule's settings.local.json not applied")
+	}
+}

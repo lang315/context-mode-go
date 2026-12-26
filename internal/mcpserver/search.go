@@ -3,6 +3,8 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -70,6 +72,7 @@ type searcher struct {
 	pick             *store.Pick // the stored source named; nil = no source, or session-events
 	arg              string      // the source a paging line repeats: the handle of a long label, else the given text
 	note             string      // the collision line, or ""
+	denied           []int64     // sources a Read deny rule covers
 	mem              []store.TimelineRow
 	hasSource, isErr bool
 }
@@ -111,10 +114,19 @@ func searchTool(d *Deps, raw json.RawMessage) *mcp.CallToolResult {
 }
 
 func (s *searcher) answer() (string, error) {
+	denied, err := s.d.deniedSources(s.k.Project)
+	if err != nil {
+		return "", err
+	}
+	s.denied = slices.Collect(maps.Keys(denied))
 	if s.hasSource && s.source != sessionEventsSource {
 		p, err := s.d.Store.ResolveSource(s.k, s.scope, s.source, true)
 		if err != nil {
 			return "", err
+		}
+		if glob, ok := denied[p.ID]; ok {
+			s.isErr = true
+			return "File access blocked by security policy: path matches Read deny pattern " + glob, nil
 		}
 		s.pick = &p
 		if p.ID != 0 && isLongLabel(s.source) {
@@ -167,7 +179,7 @@ func (s *searcher) search(q string, offset, limit int) ([]hit, error) {
 	if s.pick != nil {
 		o.Source, o.SourceExact = s.pick.Label, true
 	}
-	o.SourceID = s.handleID()
+	o.SourceID, o.Exclude = s.handleID(), s.denied
 	res, err := s.d.Store.SearchWithFallback(q, o)
 	if err != nil {
 		return nil, err
@@ -356,7 +368,7 @@ func (s *searcher) hitsReply(fetched [][]hit) (string, error) {
 // explicit source with no row in the scope, where it is stored or which
 // sources are. n counts mem only in timeline mode (decision 11).
 func (s *searcher) zeroHits(offset int) (string, error) {
-	inScope, err := s.d.Store.CountSources(s.k, s.scope, s.label())
+	inScope, err := s.d.Store.CountSources(s.k, s.scope, s.label(), s.denied...)
 	if err != nil {
 		return "", err
 	}
@@ -371,7 +383,7 @@ func (s *searcher) zeroHits(offset int) (string, error) {
 	if s.pick.ID != 0 {
 		wider := "project"
 		if s.scope == "session" {
-			c, err := s.d.Store.CountSources(s.k, "worktree", s.label())
+			c, err := s.d.Store.CountSources(s.k, "worktree", s.label(), s.denied...)
 			if err != nil {
 				return "", err
 			}
@@ -384,7 +396,7 @@ func (s *searcher) zeroHits(offset int) (string, error) {
 	}
 	s.isErr = true
 	line := "Source " + string(hookio.QuoteString(s.arg)) + ` is not a stored source in scope "` + s.scope + `".`
-	rows, err := s.d.Store.StoredSources(s.k, s.scope, 6)
+	rows, err := s.d.Store.StoredSources(s.k, s.scope, 6, s.denied...)
 	if err != nil {
 		return head + "\n" + line, err
 	}
@@ -485,7 +497,7 @@ func (s *searcher) timeline() (string, error) {
 			s.mem = append(s.mem, store.TimelineRow{TS: ts, Label: "memory " + f.Label, Text: f.Text, Kind: 2})
 		}
 	}
-	rows, more, err := s.d.Store.Timeline(s.k, s.scope, s.label(), s.handleID(), s.after, searchPageSize, s.mem)
+	rows, more, err := s.d.Store.Timeline(s.k, s.scope, s.label(), s.handleID(), s.after, searchPageSize, s.mem, s.denied...)
 	if err != nil {
 		return "", err
 	}

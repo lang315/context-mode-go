@@ -24,6 +24,40 @@ func expandReadGlob(glob, base, project, home string, deny bool) string {
 	return clean
 }
 
+// realGlob is g with the dirs before its first wildcard resolved through
+// symlinks, so a deny written through a link also holds at the real path.
+// Dirs not made yet are kept as written below their nearest existing parent.
+// shortcut: links are resolved when the settings file is read; a link made or
+// moved later is seen at the next change of that file or the next start.
+func realGlob(g string) string {
+	prefix, rest := g, ""
+	if i := strings.IndexAny(g, "*?["); i >= 0 {
+		slash := strings.LastIndexByte(g[:i], '/')
+		prefix, rest = g[:slash], g[slash:]
+	}
+	if prefix == "" { // "/*.pem": there is no directory to resolve
+		return g
+	}
+	real, ok := realpathNearest(prefix)
+	if !ok || real == prefix {
+		return g
+	}
+	if strings.HasSuffix(prefix, "/") && !strings.HasSuffix(real, "/") {
+		real += "/"
+	}
+	return real + rest
+}
+
+// isBare reports a glob with no anchor of its own.
+func isBare(glob string) bool {
+	for _, anchor := range []string{"/", "~/", "./", "../"} {
+		if strings.HasPrefix(glob, anchor) {
+			return false
+		}
+	}
+	return true
+}
+
 func anchorReadGlob(glob, base, project, home string, deny bool) string {
 	switch {
 	case strings.HasPrefix(glob, "//"):

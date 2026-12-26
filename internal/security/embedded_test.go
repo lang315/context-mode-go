@@ -128,3 +128,59 @@ func TestEmbeddedRubyStrayBacktickFalsePositive(t *testing.T) {
 		t.Error("the known false positive no longer happens: update the shortcut: comment and drop this test")
 	}
 }
+
+// A command given as separate arguments is checked joined, as Python's list is.
+func TestCheckCodeArgv(t *testing.T) {
+	p, _, home, _ := newTestPolicy(t)
+	writeFile(t, homeSettings(home), `{"permissions":{"deny":["Bash(git push *)"],"ask":["Bash(git pull *)"]}}`)
+	for _, c := range [][2]string{
+		{"javascript", `execFileSync("git", ["push", "origin"])`},
+		{"typescript", `spawnSync('git', ['push', 'origin'], {stdio: "inherit"})`},
+		{"ruby", `system("git", "push", "origin")`},
+		{"go", `exec.Command("git", "push", "origin")`},
+	} {
+		if ok, _ := p.CheckCode(c[0], c[1]); !ok {
+			t.Errorf("missed %s: %s", c[0], c[1])
+		}
+	}
+	for _, c := range [][2]string{
+		{"javascript", `execFileSync("echo", ["git", "push", "origin"])`},
+		{"go", `exec.Command("git", "status"); log("push")`},
+	} {
+		if ok, _ := p.CheckCode(c[0], c[1]); ok {
+			t.Errorf("over-blocked %s: %s", c[0], c[1])
+		}
+	}
+	if pat := p.AskCode("javascript", `execFileSync("git", ["pull", "origin"])`); pat != "Bash(git pull *)" {
+		t.Errorf("ask: %q", pat)
+	}
+}
+
+// An argument stays one word when a list is joined.
+func TestCheckCodeArgvQuoting(t *testing.T) {
+	p, _, home, _ := newTestPolicy(t)
+	writeFile(t, homeSettings(home), `{"permissions":{"deny":["Bash(git push *)","Bash(rm -rf /tmp/*)"]}}`)
+	for _, c := range [][2]string{
+		{"javascript", `spawnSync("bash", ["-c", "git push origin x"])`},
+		{"go", `exec.Command("sh", "-c", "git push origin x")`},
+		{"ruby", `system("sh", "-c", "git push origin x")`},
+		{"python", `subprocess.run(["bash", "-c", "git push origin x"])`},
+		{"go", `exec.CommandContext(ctx, "git", "push", "origin")`},
+		{"go", `exec.CommandContext(context.Background(), "git", "push")`},
+		{"python", `subprocess.run(["rm", "-rf", "/tmp/my dir"])`},
+		{"javascript", `spawnSync("bash", ["-c", "echo 'a'; git push origin x"])`},
+	} {
+		if ok, _ := p.CheckCode(c[0], c[1]); !ok {
+			t.Errorf("missed %s: %s", c[0], c[1])
+		}
+	}
+	for _, c := range [][2]string{
+		{"javascript", `spawnSync("git", ["commit", "-m", "wip; git push origin later"])`},
+		{"go", `exec.Command("git", "commit", "-m", "wip && git push origin later")`},
+		{"ruby", `system("git", "commit", "-m", "it's; git push origin later")`},
+	} {
+		if ok, _ := p.CheckCode(c[0], c[1]); ok {
+			t.Errorf("over-blocked %s: %s", c[0], c[1])
+		}
+	}
+}

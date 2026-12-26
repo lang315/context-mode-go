@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/lang315/context-mode-go/internal/config"
 )
 
 // caseInsensitive mirrors TS `process.platform === "darwin"` (win32 dropped).
@@ -29,10 +31,13 @@ type bashRule struct {
 // fileRule is one `Read(glob)` entry; glob is the text inside the parens.
 // dir, set for deny rules only, matches what is inside a directory the glob
 // names, as in gitignore.
+// bare marks an un-anchored deny glob, which also covers every other root a
+// call may read.
 type fileRule struct {
 	glob string
 	re   *regexp.Regexp
 	dir  *regexp.Regexp
+	bare bool
 }
 
 // fileRules holds the rules parsed from one settings file.
@@ -56,6 +61,9 @@ type Policy struct {
 	claudeDir  string
 	home       string // expands "~/" in Read rules
 	warn       io.Writer
+
+	mainOnce sync.Once
+	main     string // see mainCheckout
 
 	mu    sync.Mutex
 	cache map[string]cacheEntry
@@ -90,6 +98,11 @@ func (p *Policy) settingsPaths() []settingsPath {
 			settingsPath{filepath.Join(p.projectDir, ".claude", "settings.local.json"), p.projectDir},
 			settingsPath{filepath.Join(p.projectDir, ".claude", "settings.json"), p.projectDir})
 	}
+	// Claude Code keeps local settings at the main checkout; its "/x" rules
+	// apply to the session's own checkout.
+	if m := p.mainCheckout(); m != "" {
+		paths = append(paths, settingsPath{filepath.Join(m, ".claude", "settings.local.json"), p.projectDir})
+	}
 	if p.claudeDir != "" {
 		paths = append(paths, settingsPath{filepath.Join(p.claudeDir, "settings.json"), p.claudeDir})
 	}
@@ -97,6 +110,34 @@ func (p *Policy) settingsPaths() []settingsPath {
 }
 
 type settingsPath struct{ path, base string }
+
+// mainCheckout is the root of the repo that holds projectDir, when that is
+// another dir than projectDir and not home: the main checkout of a linked
+// worktree, or the parent of a subdirectory session. A submodule or a bare
+// repo's worktree has no main checkout; its own root is used. The path is lowercased on
+// darwin (config.Resolve), which the default APFS volume opens alike.
+func (p *Policy) mainCheckout() string {
+	p.mainOnce.Do(func() {
+		if p.projectDir == "" {
+			return
+		}
+		norm := func(dir string) string {
+			if real, err := filepath.EvalSymlinks(dir); err == nil {
+				dir = real
+			}
+			return config.NormalizeProject(dir)
+		}
+		id := config.Resolve(p.projectDir)
+		root := id.Key
+		if _, err := os.Stat(filepath.Join(root, ".git")); err != nil { // Key is a gitdir
+			root = id.Worktree
+		}
+		if root != norm(p.projectDir) && (p.home == "" || root != norm(p.home)) {
+			p.main = root
+		}
+	})
+	return p.main
+}
 
 // rules returns the parsed rules of every readable settings file in
 // precedence order. Each file costs one stat; it is re-parsed only when its
@@ -134,6 +175,9 @@ func (p *Policy) rules() []*fileRules {
 // toolPattern ports parseToolPattern (security.ts:37-44).
 var toolPattern = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^(\w+)\((.+)\)$`) })
 
+// everyBash is the bare `Bash` rule.
+var everyBash = bashRule{pattern: "Bash", re: regexp.MustCompile(`(?s)`)}
+
 // parseSettingsFile ports readSingleSettings + readToolPermissionPatterns
 // extractGlobs (security.ts:321-351, 434-461): permissions.deny Bash()/Read(),
 // permissions.allow Bash()/Read() and permissions.ask Bash() entries are kept.
@@ -153,6 +197,14 @@ func parseSettingsFile(path, base, project, home string) (*fileRules, error) {
 	perms, _ := root["permissions"].(map[string]any)
 	r := &fileRules{}
 	for _, entry := range stringsOf(perms["deny"]) {
+		switch entry { // a bare tool name matches every call
+		case "Bash":
+			r.bashDeny = append(r.bashDeny, everyBash)
+			continue
+		case "Read":
+			r.readDeny = append(r.readDeny, fileRule{glob: "**", re: fileGlobToRegex("**", false)})
+			continue
+		}
 		m := toolPattern().FindStringSubmatch(entry)
 		if m == nil {
 			continue
@@ -163,8 +215,17 @@ func parseSettingsFile(path, base, project, home string) (*fileRules, error) {
 		case "Read":
 			// Intentional difference from TS (server.ts:1222 folds only on win32): fold on darwin so .ENV cannot bypass Read(.env) on APFS.
 			if g := expandReadGlob(m[2], base, project, home, true); g != "" {
-				r.readDeny = append(r.readDeny, fileRule{glob: m[2], re: fileGlobToRegex(g, caseInsensitive),
-					dir: fileGlobToRegex(strings.TrimSuffix(g, "/")+"/**", caseInsensitive)})
+				globs := []string{g}
+				if strings.HasPrefix(m[2], "/") || strings.HasPrefix(m[2], "~/") {
+					if real := realGlob(g); real != g {
+						globs = append(globs, real)
+					}
+				}
+				for _, g := range globs {
+					r.readDeny = append(r.readDeny, fileRule{glob: m[2], re: fileGlobToRegex(g, caseInsensitive),
+						dir:  fileGlobToRegex(strings.TrimSuffix(g, "/")+"/**", caseInsensitive),
+						bare: isBare(m[2])})
+				}
 			}
 		}
 	}
@@ -183,6 +244,9 @@ func parseSettingsFile(path, base, project, home string) (*fileRules, error) {
 		}
 	}
 	for _, entry := range stringsOf(perms["ask"]) {
+		if entry == "Bash" {
+			r.bashAsk = append(r.bashAsk, everyBash)
+		}
 		if m := toolPattern().FindStringSubmatch(entry); m != nil && m[1] == "Bash" {
 			r.bashAsk = append(r.bashAsk, bashRule{pattern: entry, re: globToRegex(m[2], caseInsensitive)})
 		}

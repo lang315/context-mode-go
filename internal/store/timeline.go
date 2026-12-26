@@ -32,8 +32,8 @@ func msOf(col string) string {
 // keeps events only; another source keeps that exact label's sources only,
 // and a non-zero sourceID (a handle, spec 7a §2) that one source of them.
 // The page is limit rows run to the end of the last timestamp group; more
-// reports rows past it.
-func (s *Store) Timeline(k Key, scope, source string, sourceID, afterMs int64, limit int, mem []TimelineRow) ([]TimelineRow, bool, error) {
+// reports rows past it. The exclude source ids are left out.
+func (s *Store) Timeline(k Key, scope, source string, sourceID, afterMs int64, limit int, mem []TimelineRow, exclude ...int64) ([]TimelineRow, bool, error) {
 	fetch := limit + timelineFetch
 	var rows []TimelineRow
 	cut := false
@@ -63,6 +63,8 @@ func (s *Store) Timeline(k Key, scope, source string, sourceID, afterMs int64, l
 			q += " AND id = ?"
 			args = append(args, sourceID)
 		}
+		not, nargs := notIn("id", exclude)
+		q, args = q+not, append(args, nargs...)
 		got, err := s.timelineRows(q+" ORDER BY indexed_at, id LIMIT ?", append(args, fetch), 1)
 		if err != nil {
 			return nil, false, err

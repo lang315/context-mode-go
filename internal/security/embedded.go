@@ -62,7 +62,59 @@ var (
 		return regexp.MustCompile(`subprocess\.(?:run|call|Popen|check_output|check_call)\(\s*\[([^\]]+)\]`)
 	})
 	quotedString = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(q2) })
+	anyQuoted    = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(q3) })
 )
+
+// argvCalls matches a call and its leading string arguments, the list bracket
+// of exec("git", ["push"]) and Go's context argument included.
+var argvCalls = sync.OnceValue(func() map[string]*regexp.Regexp {
+	const str = `(?:'[^'\n]*'|"[^"\n]*"|` + "`[^`\n]*`" + `)`
+	const list = `(` + str + `(?:\s*,\s*\[?\s*` + str + `)*)`
+	const args = `\(\s*` + list
+	js := regexp.MustCompile(`(?:exec(?:Sync|File|FileSync)?|spawn(?:Sync)?)` + args)
+	return map[string]*regexp.Regexp{
+		"javascript": js,
+		"typescript": js,
+		"ruby":       regexp.MustCompile(`system` + args),
+		"go":         regexp.MustCompile(`exec\.Command(?:\(\s*|Context\(\s*(?:[^,()\n]|\([^()\n]*\))+,\s*)` + list),
+		// The ported join of a Python list is unquoted; this one is added to it.
+		"python": regexp.MustCompile(`subprocess\.(?:run|call|Popen|check_output|check_call)\(\s*\[\s*` + list),
+	}
+})
+
+// embeddedCommands is every shell command found in code: the ported ones, then
+// each argument list as a shell line, one word per argument.
+func embeddedCommands(code, language string) []string {
+	cmds := extractShellCommands(code, language)
+	re := argvCalls()[language]
+	if re == nil {
+		return cmds
+	}
+	for _, m := range re.FindAllStringSubmatch(code, -1) {
+		var args []string
+		for _, a := range anyQuoted().FindAllStringSubmatch(m[1], -1) {
+			args = append(args, shellQuote(firstGroup(a)))
+		}
+		if len(args) > 1 { // one string is a command line, checked above
+			cmds = append(cmds, strings.Join(args, " "))
+		}
+	}
+	return cmds
+}
+
+var plainWord = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./-]+$`) })
+
+// shellQuote writes arg as one shell word, so a separator in it splits nothing
+// and `sh -c` still hands its script to the unwrapper.
+func shellQuote(arg string) string {
+	switch {
+	case plainWord().MatchString(arg):
+		return arg
+	case !strings.Contains(arg, "'"):
+		return "'" + arg + "'"
+	}
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, "$", `\$`, "`", "\\`").Replace(arg) + `"`
+}
 
 // firstGroup returns the first non-empty capture group (the command body).
 func firstGroup(m []string) string {
@@ -122,7 +174,7 @@ func (p *Policy) CheckCodeMatch(language, code string) (blocked bool, cmd, patte
 		blocked, pattern = p.CheckCommand(code)
 		return blocked, "", pattern
 	}
-	cmds := extractShellCommands(code, language)
+	cmds := embeddedCommands(code, language)
 	if len(cmds) == 0 {
 		return false, "", ""
 	}
