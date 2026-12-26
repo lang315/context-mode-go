@@ -2,6 +2,7 @@ package security
 
 import (
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -33,6 +34,7 @@ var wrappers = map[string]wrapper{
 	"command": {refuse: "vV"},
 	"xargs":   {shorts: "aEdILnPsJR", longs: []string{"--arg-file", "--delimiter", "--max-args", "--max-procs", "--max-chars"}},
 	"nohup":   {}, "builtin": {}, "noglob": {},
+	"exec":   {shorts: "a"},
 	"stdbuf": {shorts: "ioe", longs: []string{"--input", "--output", "--error"}},
 }
 
@@ -59,10 +61,12 @@ func elementsFor(els []string) []string {
 type word struct {
 	start int    // byte offset of the raw word in the element
 	val   string // dequoted value
+	end   int    // byte offset past the raw word
+	ansi  bool   // holds a $'...' part
 }
 
 // shellWords splits el into words: whitespace separates outside quotes, '...'
-// is literal, "..." honours \" and \\, outside quotes a backslash escapes the
+// is literal, $'...' decodes its escapes, "..." honours \" and \\, outside quotes a backslash escapes the
 // next byte, an unterminated quote runs to the end.
 func shellWords(el string) []word {
 	var ws []word
@@ -79,6 +83,14 @@ func shellWords(el string) []word {
 		var b strings.Builder
 		for i < len(el) && !isSpace(el[i]) && lineCont(el, i) == 0 {
 			switch c := el[i]; c {
+			case '$':
+				if !strings.HasPrefix(el[i:], "$'") {
+					b.WriteByte(c)
+					i++
+					break
+				}
+				i = ansiC(&b, el, i+2)
+				w.ansi = true
 			case '\'':
 				i++
 				for i < len(el) && el[i] != '\'' {
@@ -107,10 +119,34 @@ func shellWords(el string) []word {
 				i++
 			}
 		}
-		w.val = b.String()
+		w.val, w.end = b.String(), min(i, len(el))
 		ws = append(ws, w)
 	}
 	return ws
+}
+
+// ansiC writes the decoded body of a $'...' word that starts at el[i] and
+// returns the offset past its closing quote. An escape strconv does not know
+// stays as written.
+func ansiC(b *strings.Builder, el string, i int) int {
+	for i < len(el) && el[i] != '\'' {
+		if el[i] == '\\' && i+1 < len(el) {
+			if r, multibyte, tail, err := strconv.UnquoteChar(el[i:], '\''); err == nil {
+				if multibyte {
+					b.WriteRune(r)
+				} else {
+					b.WriteByte(byte(r))
+				}
+				i = len(el) - len(tail)
+				continue
+			}
+			b.WriteByte(el[i])
+			i++
+		}
+		b.WriteByte(el[i])
+		i++
+	}
+	return i + 1
 }
 
 // lineCont is the length of a backslash-newline at el[i] (outside quotes it
@@ -162,10 +198,19 @@ func unwrapForms(el string, depth int) []string {
 		if skipped {
 			forms = append(forms, strings.TrimSpace(el[ws[i].start:]))
 		}
+		if ws[i].ansi { // the decoded name, then the rest as written
+			forms = append(forms, strings.TrimSpace(ws[i].val+el[ws[i].end:]))
+		}
 		name := asciiLower(ws[i].val)
 		switch name {
-		case "bash", "sh", "zsh":
+		case "bash", "sh", "zsh", "ksh":
 			return append(forms, shellScriptForms(ws[i+1:], depth)...)
+		case "eval": // its words, joined, are a script
+			var args []string
+			for _, w := range ws[i+1:] {
+				args = append(args, w.val)
+			}
+			return append(forms, scriptForms(strings.Join(args, " "), depth)...)
 		}
 		wr, ok := wrappers[name]
 		if !ok {
@@ -224,9 +269,8 @@ func skipOptions(ws []word, i int, wr wrapper) (int, bool) {
 	return i, true
 }
 
-// shellScriptForms handles `bash|sh|zsh [options] -c script`: the forms are
-// each element of the script followed by its own unwrapped forms. Without a
-// c flag the first word is a script file, not unwrapped.
+// shellScriptForms handles `bash|sh|zsh|ksh [options] -c script`: the forms
+// are those of the script. Without a c flag the first word is a script file, not unwrapped.
 func shellScriptForms(ws []word, depth int) []string {
 	hasC := false
 	for i := 0; i < len(ws); i++ {
@@ -242,18 +286,27 @@ func shellScriptForms(ws []word, depth int) []string {
 				hasC = true
 			}
 		default:
-			if !hasC || depth >= maxUnwrap {
+			if !hasC {
 				return nil
 			}
-			var forms []string
-			for _, e := range collectCommandElements(w) {
-				forms = append(forms, e)
-				forms = append(forms, unwrapForms(e, depth+1)...)
-			}
-			return forms
+			return scriptForms(w, depth)
 		}
 	}
 	return nil
+}
+
+// scriptForms is each element of a nested script followed by its own unwrapped
+// forms.
+func scriptForms(script string, depth int) []string {
+	if depth >= maxUnwrap {
+		return nil
+	}
+	var forms []string
+	for _, e := range collectCommandElements(script) {
+		forms = append(forms, e)
+		forms = append(forms, unwrapForms(e, depth+1)...)
+	}
+	return forms
 }
 
 func contains(list []string, s string) bool {
